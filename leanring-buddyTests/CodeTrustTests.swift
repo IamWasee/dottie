@@ -131,4 +131,29 @@ struct CodeTrustTests {
         #expect(DottieCodeTrust.reasonNotToLoadLibrary(at: URL(fileURLWithPath: "/bin/ls"), appBundleURL: bundleURL)
             == "the library isn't inside Dottie.app")
     }
+
+    // MARK: The engine uses the check
+
+    @Test func engineRefusedByItsCheckNeverOpensTheLibrary() async throws {
+        let folderURL = try makeTemporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folderURL) }
+        let plantedLibraryURL = folderURL.appendingPathComponent("libneedle3.dylib")
+        try Data("planted".utf8).write(to: plantedLibraryURL)
+        let weightsURL = folderURL.appendingPathComponent("needle3.cact")
+        try Data().write(to: weightsURL)
+        let engine = DottieNeedleEngine(
+            libraryURL: plantedLibraryURL,
+            needleWeightsURL: weightsURL,
+            whistleWeightsURL: nil,
+            reasonNotToLoadLibrary: { libraryURL in
+                DottieCodeTrust.reasonNotToLoadLibrary(at: libraryURL, appBundleURL: URL(fileURLWithPath: "/Applications/Dottie.app"))
+            }
+        )
+
+        let isReady = await engine.prepare()
+        let failureReason = await engine.lastFailureReason
+
+        #expect(!isReady)
+        #expect(failureReason == "Dottie didn't load the Needle engine because the library isn't inside Dottie.app.")
+    }
 }
