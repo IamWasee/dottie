@@ -172,10 +172,19 @@ enum HomeSkillsPlan {
     }
 
     /// A category from the words in a name and summary; Work & office when none fit.
+    /// A keyword counts only as a whole word (or its plural), or as the start of a
+    /// word when it's five letters or more, so "report" isn't read as "repo".
     static func category(forWords text: String) -> Category {
         let lowercasedText = text.lowercased()
+        let textWords = lowercasedText.split { !$0.isLetter && !$0.isNumber }.map(String.init)
+        func textMentions(_ keyword: String) -> Bool {
+            if keyword.contains(" ") { return lowercasedText.contains(keyword) }
+            return textWords.contains { textWord in
+                textWord == keyword || textWord == keyword + "s" || (keyword.count >= 5 && textWord.hasPrefix(keyword))
+            }
+        }
         let wordsByCategory: [(Category, [String])] = [
-            (.coding, ["code", "git", "repo", "database", "sql", "javascript", "python", "terminal", "programs", "deploy", "errors", "crash", "api"]),
+            (.coding, ["code", "git", "repo", "repositor", "database", "sql", "javascript", "python", "terminal", "programs", "deploy", "errors", "crash", "api"]),
             (.design, ["design", "figma", "picture", "image", "photo", "canva", "webflow", "colour", "color"]),
             (.files, ["file", "folder", "pdf", "drive", "dropbox", "download", "cloud storage", "trash", "finder"]),
             (.dataEntry, ["spreadsheet", "sheet", "csv", "json", "yaml", "data", "airtable", "form", "chart"]),
@@ -184,7 +193,7 @@ enum HomeSkillsPlan {
             (.study, ["learn", "study", "summar", "explain"]),
             (.fun, ["game", "music", "video", "audio", "youtube", "spotify", "fun"])
         ]
-        for (category, categoryWords) in wordsByCategory where categoryWords.contains(where: { lowercasedText.contains($0) }) {
+        for (category, categoryWords) in wordsByCategory where categoryWords.contains(where: textMentions) {
             return category
         }
         return .workAndOffice

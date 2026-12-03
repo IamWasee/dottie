@@ -86,6 +86,8 @@ struct SkillsMarketplaceTests {
         #expect(HomeSkillsPlan.category(forWords: "Merges, splits and unlocks PDFs") == .files)
         #expect(HomeSkillsPlan.category(forWords: "Your Figma designs") == .design)
         #expect(HomeSkillsPlan.category(forWords: "Calendar and meetings") == .workAndOffice)
+        #expect(HomeSkillsPlan.category(forWords: "weekly-report Write the weekly report") == .writing, "report is not repo")
+        #expect(HomeSkillsPlan.category(forWords: "Summarizes long articles") == .study)
     }
 
     // MARK: - Filters and sort
