@@ -188,7 +188,7 @@ struct HomeSpaceRootView: View {
                 case .smartHome:
                     HomeSmartHomeView(smartHome: companionManager.smartHome)
                 case .skills:
-                    HomeSkillsView(clickyRoster: clickyRoster, skillLibrary: clickyRoster.skillLibrary)
+                    HomeSkillsView(companionManager: companionManager, clickyRoster: clickyRoster, skillLibrary: clickyRoster.skillLibrary)
                 case .brain:
                     HomeBrainView(brain: companionManager.brain)
                 case .meetings:
