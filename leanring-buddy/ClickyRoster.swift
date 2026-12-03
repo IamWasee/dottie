@@ -178,7 +178,7 @@ final class ClickyRoster: ObservableObject {
     private var skillFolderNamesBeforeTurnByAgentID: [UUID: Set<String>] = [:]
     private var routineSchedulerTimer: Timer?
     private let networkPathMonitor = NWPathMonitor()
-    private var isNetworkAvailable = true
+    @Published private(set) var isNetworkAvailable = true
     private let rosterDirectoryURL: URL
     private var rosterFileURL: URL { rosterDirectoryURL.appendingPathComponent("roster.json") }
     /// Gemini CLI's home for all agents (settings and saved sessions).

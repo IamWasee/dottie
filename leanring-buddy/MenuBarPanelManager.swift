@@ -32,7 +32,7 @@ final class MenuBarPanelManager: NSObject {
     private var dismissPanelObserver: NSObjectProtocol?
 
     private let companionManager: CompanionManager
-    private let panelWidth: CGFloat = 320
+    private let panelWidth: CGFloat = 272
     private let panelHeight: CGFloat = 380
 
     init(companionManager: CompanionManager) {
@@ -180,6 +180,8 @@ final class MenuBarPanelManager: NSObject {
         menuBarPanel.isFloatingPanel = true
         menuBarPanel.level = .floating
         menuBarPanel.isOpaque = false
+        // The panel is always dark in the revamp, like the notch.
+        menuBarPanel.appearance = NSAppearance(named: .darkAqua)
         menuBarPanel.backgroundColor = .clear
         // The window server's shadow follows the panel's rounded shape, like
         // a system menu bar extra. A SwiftUI shadow was clipped by the

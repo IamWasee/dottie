@@ -44,7 +44,7 @@ struct NotchRootView: View {
     private var islandOutline: DottieIslandShape {
         DottieIslandShape(
             shoulderRadius: shoulderRadius,
-            bottomCornerRadius: isExpanded ? 24 : 12
+            bottomCornerRadius: isExpanded ? 22 : 12
         )
     }
 
@@ -340,37 +340,60 @@ struct NotchRootView: View {
         return planSteps[notchPresenter.screenTaskPlanStepIndex] + " — " + stepText
     }
 
+    /// "Working on your screen", keeping "· 2 more next" when jobs are waiting.
+    private var screenTaskHeadingText: String {
+        notchPresenter.screenTaskTitle.replacingOccurrences(of: "on it", with: "Working on your screen")
+    }
+
+    /// The screen job card (design step 6, 10-notch.js "Card · screen job
+    /// running"): Dottie's eyes with the job and its progress, the step
+    /// it's on, a progress bar when the plan is known, Add a hint and Stop.
     private var screenTaskContent: some View {
-        HStack(spacing: 12) {
-            NotchEyeView(mood: .thinking)
-            VStack(alignment: .leading, spacing: 1) {
-                // A long job's plan: "on it · step 2 of 4", then the step.
-                Text([notchPresenter.screenTaskTitle, notchPresenter.screenTaskPlanProgressText].compactMap { $0 }.joined(separator: " · "))
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundColor(.white.opacity(0.55))
-                    .lineLimit(1)
-                Text(screenTaskLineText)
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundColor(.white.opacity(0.9))
-                    .lineLimit(2)
-                    .truncationMode(.tail)
-                    .fixedSize(horizontal: false, vertical: true)
+        let planSteps = notchPresenter.screenTaskPlanSteps
+        let planStepIndex = notchPresenter.screenTaskPlanStepIndex
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 10) {
+                NotchEyeView(mood: .thinking)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(screenTaskHeadingText)
+                        .dottieTextStyle(.bodyEmphasised)
+                        .foregroundColor(DS.Colors.floatTextPrimary)
+                        .lineLimit(1)
+                    if let planProgressText = notchPresenter.screenTaskPlanProgressText {
+                        Text(planProgressText.prefix(1).uppercased() + planProgressText.dropFirst())
+                            .dottieTextStyle(.caption)
+                            .foregroundColor(DS.Colors.floatTextTertiary)
+                            .lineLimit(1)
+                    }
+                }
+                Spacer(minLength: 0)
             }
-            .help(notchPresenter.screenTaskPlanSummary)
-            Spacer(minLength: 0)
-            Button(action: { notchPresenter.stopScreenTask() }) {
-                Text("stop")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundColor(.white)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 4)
-                    .background(Capsule().fill(Color.white.opacity(0.16)))
+            Text(screenTaskLineText)
+                .dottieTextStyle(.body)
+                .foregroundColor(DS.Colors.floatTextSecondary)
+                .lineLimit(2)
+                .truncationMode(.tail)
+                .fixedSize(horizontal: false, vertical: true)
+                .help(notchPresenter.screenTaskPlanSummary)
+            if planSteps.count > 1 {
+                GeometryReader { geometryProxy in
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(DS.Colors.floatHairline)
+                        Capsule()
+                            .fill(DS.Colors.floatProgress)
+                            .frame(width: geometryProxy.size.width * CGFloat(min(planStepIndex + 1, planSteps.count)) / CGFloat(planSteps.count))
+                    }
+                }
+                .frame(height: 4)
             }
-            .buttonStyle(.plain)
-            .pointerCursor()
-            .help("Stop (or press Escape)")
+            HStack(spacing: 8) {
+                NotchCardButton(title: "Add a hint", kind: .secondary) { notchPresenter.openTextInput() }
+                    .help("Type a tip for the job, like \u{201C}use the search bar\u{201D}")
+                NotchCardButton(title: "Stop", kind: .danger) { notchPresenter.stopScreenTask() }
+                    .help("Stop (or press Escape)")
+            }
         }
-        .padding(.top, 8)
+        .padding(.top, 10)
     }
 
     /// Live help in a meeting: what they asked, the suggested answer as
@@ -760,45 +783,21 @@ private struct NotchTextResponseSurface: View {
     }
 
     private var computerUseRequestButtons: some View {
-        HStack(spacing: 10) {
-            Text("wants to use your Mac")
-                .font(.system(size: 11))
-                .foregroundColor(.white.opacity(0.55))
-            Spacer(minLength: 0)
-            Button("Not now") { notchPresenter.answerComputerUseRequest(isAllowed: false) }
-                .buttonStyle(.plain)
-                .font(.system(size: 11, weight: .medium))
-                .foregroundColor(.white.opacity(0.7))
-                .pointerCursor()
-            Button("Always") { notchPresenter.answerComputerUseRequest(isAllowed: true, alwaysAllow: true) }
-                .buttonStyle(.plain)
-                .font(.system(size: 11, weight: .medium))
-                .foregroundColor(.white.opacity(0.7))
-                .pointerCursor()
-                .help("Let Dots use your Mac without asking")
-            Button(action: { notchPresenter.answerComputerUseRequest(isAllowed: true) }) {
-                Text("Allow")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundColor(.white)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 4)
-                    .background(Capsule().fill(DS.Colors.overlayCursorBlue))
+        HStack(spacing: 8) {
+            NotchCardButton(title: "Allow", kind: .primary) { notchPresenter.answerComputerUseRequest(isAllowed: true) }
+            NotchCardButton(title: "Always allow", kind: .secondary) {
+                notchPresenter.answerComputerUseRequest(isAllowed: true, alwaysAllow: true)
             }
-            .buttonStyle(.plain)
-            .pointerCursor()
+            .help("Let Dots use your Mac without asking")
+            NotchCardButton(title: "Not now", kind: .plain) { notchPresenter.answerComputerUseRequest(isAllowed: false) }
+            Spacer(minLength: 0)
         }
     }
 
     private var learnedWordButtons: some View {
         HStack(spacing: 14) {
-            Button(action: { notchPresenter.removeLearnedDictionaryWord() }) {
-                Label("Remove", systemImage: "minus.circle")
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundColor(.white.opacity(0.7))
-            }
-            .buttonStyle(.plain)
-            .pointerCursor()
-            .help("Remove this word from your dictionary")
+            NotchCardButton(title: "Remove", kind: .plain) { notchPresenter.removeLearnedDictionaryWord() }
+                .help("Remove this word from your dictionary")
 
             Spacer(minLength: 0)
 
@@ -814,35 +813,12 @@ private struct NotchTextResponseSurface: View {
     }
 
     private var responseButtons: some View {
-        HStack(spacing: 14) {
+        HStack(spacing: 8) {
             if let cardActionLabel = notchPresenter.cardActionLabel {
-                Button(action: { notchPresenter.runCardAction() }) {
-                    Text(cardActionLabel)
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundColor(.white)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 4)
-                        .background(Capsule().fill(DS.Colors.overlayCursorBlue))
-                }
-                .buttonStyle(.plain)
-                .pointerCursor()
+                NotchCardButton(title: cardActionLabel, kind: .primary) { notchPresenter.runCardAction() }
             }
-
-            Button(action: copyResponse) {
-                Label(didJustCopy ? "Copied" : "Copy", systemImage: didJustCopy ? "checkmark" : "doc.on.doc")
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundColor(.white.opacity(0.7))
-            }
-            .buttonStyle(.plain)
-            .pointerCursor()
-
-            Button(action: { notchPresenter.openTextInput() }) {
-                Label("Follow up", systemImage: "arrowshape.turn.up.right.fill")
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundColor(.white.opacity(0.7))
-            }
-            .buttonStyle(.plain)
-            .pointerCursor()
+            NotchCardButton(title: didJustCopy ? "Copied" : "Copy", kind: notchPresenter.cardActionLabel == nil ? .secondary : .plain, action: copyResponse)
+            NotchCardButton(title: "Follow up", kind: .plain) { notchPresenter.openTextInput() }
 
             Spacer(minLength: 0)
 
@@ -883,6 +859,57 @@ private struct NotchTextResponseSurface: View {
         didJustCopy = true
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
             didJustCopy = false
+        }
+    }
+}
+
+// MARK: - Card buttons
+
+/// The notch cards' buttons (design step 6, 10-notch.js): primary is white
+/// with dark words, secondary a faint fill, plain and danger just words.
+struct NotchCardButton: View {
+    enum Kind {
+        case primary
+        case secondary
+        case plain
+        case danger
+    }
+
+    let title: String
+    var kind: Kind = .secondary
+    let action: () -> Void
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            Text(title)
+                .dottieTextStyle(kind == .primary || kind == .secondary ? .captionEmphasised : .caption)
+                .foregroundColor(textColour)
+                .lineLimit(1)
+                .padding(.horizontal, kind == .plain || kind == .danger ? 6 : 12)
+                .frame(height: 28)
+                .background(RoundedRectangle(cornerRadius: DSRadius.medium, style: .continuous).fill(fillColour))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
+        .pointerCursor()
+    }
+
+    private var textColour: Color {
+        switch kind {
+        case .primary: return DS.Colors.floatPanel
+        case .secondary: return DS.Colors.floatTextPrimary
+        case .plain: return isHovered ? DS.Colors.floatTextPrimary : DS.Colors.floatTextSecondary
+        case .danger: return DS.Colors.floatFailed
+        }
+    }
+
+    private var fillColour: Color {
+        switch kind {
+        case .primary: return isHovered ? DS.Colors.floatTextSecondary : DS.Colors.floatTextPrimary
+        case .secondary: return isHovered ? Color.white.opacity(0.18) : DS.Colors.floatHairline
+        case .plain, .danger: return isHovered ? Color.white.opacity(0.06) : Color.clear
         }
     }
 }
