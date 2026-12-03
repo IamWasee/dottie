@@ -125,7 +125,12 @@ enum DottieJevQuickCommands {
     /// The shortcuts that fit where the user is: everywhere, plus the
     /// browser's on any browser, YouTube's on YouTube and Finder's in
     /// Finder. A risky one only when the request asks for that kind of thing.
-    static func commands(forTask taskText: String, isBrowserInFront: Bool, frontSiteHost: String?, frontAppBundleIdentifier: String?) -> [DottieJevQuickCommand] {
+    /// `placeCommands`: the user's own shortcuts for the place in front
+    /// (DottieUserShortcuts), offered first so their meaning wins.
+    static func commands(
+        forTask taskText: String, isBrowserInFront: Bool, frontSiteHost: String?, frontAppBundleIdentifier: String?,
+        placeCommands: [DottieJevQuickCommand] = []
+    ) -> [DottieJevQuickCommand] {
         let paddedTask = " " + DottieJevDriverPlan.comparableWords(taskText) + " "
         let isOnYouTube = frontSiteHost.map { host in
             let lowercasedHost = host.lowercased()
@@ -133,7 +138,7 @@ enum DottieJevQuickCommands {
         } ?? false
         let isFinderInFront = frontAppBundleIdentifier == finderBundleIdentifier
         var seenKeys = Set<String>()
-        return all.filter { command in
+        return (placeCommands + all).filter { command in
             switch command.scope {
             case .everywhere: break
             case .browser: guard isBrowserInFront || isOnYouTube else { return false }
@@ -149,6 +154,12 @@ enum DottieJevQuickCommands {
     /// Whether these keys are one of the risky shortcuts, wherever they came from.
     static func isRisky(keys: String) -> Bool {
         all.contains { $0.isRisky && $0.keys == keys.lowercased() }
+    }
+
+    /// Whether a key move is risky: its keys are, or its meaning carries the
+    /// danger label (a user's own shortcut named "Delete message").
+    static func isRisky(keys: String, meaning: String) -> Bool {
+        isRisky(keys: keys) || meaning.hasPrefix(dangerLabel)
     }
 
     private static func requestAsks(for command: DottieJevQuickCommand, paddedComparableTask: String) -> Bool {

@@ -8,6 +8,8 @@
 //  its card on how it works, the named tasks there (how often each worked,
 //  its problems, forget one), watched how-tos, and notes or a tour the user
 //  types, which a model turns into the card and tasks (DottieAppNotes).
+//  Also why Jev got stuck (DottieJevBoss) and the user's keyboard
+//  shortcuts per app or site (HomeShortcutsAdminSection).
 //
 
 import SwiftUI
@@ -63,6 +65,18 @@ struct HomeAppTasksAdminSection: View {
             .padding(16)
             .background(cardBackground)
 
+            sectionTitle("Why Jev gets stuck")
+            VStack(alignment: .leading, spacing: 8) {
+                hintText("When Jev isn't sure it looks again, then Claude (the boss, who sees the screen but has no hands) gives it one move, then Dottie asks you. The job is handed over only after that.")
+                Text(DottieJevBossPlan.totalsText(DottieJevBossPlan.totals(of: jobReports.reports)))
+                    .font(.system(size: 12))
+                    .foregroundColor(DS.Colors.textPrimary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+            }
+            .padding(16)
+            .background(cardBackground)
+
             sectionTitle("Apps and sites Dottie knows")
             VStack(alignment: .leading, spacing: 10) {
                 Text("Teach Dottie about an app or site")
@@ -84,6 +98,10 @@ struct HomeAppTasksAdminSection: View {
             .padding(16)
             .background(cardBackground)
 
+            HomeShortcutsAdminSection(knownPlaces: knownPlaces)
+                .padding(16)
+                .background(cardBackground)
+
             if knownPlaces.isEmpty {
                 hintText("Nothing yet. Apps and sites show up here once Dottie remembers their pages, finishes a job there, watches you or gets your notes.")
             }
@@ -103,7 +121,7 @@ struct HomeAppTasksAdminSection: View {
             }
             Button("Cancel", role: .cancel) { placeToForget = nil }
         } message: {
-            Text("Its remembered pages, tasks, how it works, watched how-tos and your notes are removed. Dottie learns it again only if she uses it or you teach her.")
+            Text("Its remembered pages, tasks, how it works, watched how-tos, keyboard shortcuts and your notes are removed. Dottie learns it again only if she uses it or you teach her.")
         }
     }
 
@@ -222,6 +240,9 @@ struct HomeAppTasksAdminSection: View {
                 }
             }
         }
+
+        subTitle("Keyboard shortcuts")
+        DottiePlaceShortcutsList(placeKey: place.placeKey, appName: place.appName)
 
         subTitle("Add notes or a tour")
         notesEditor(text: Binding(

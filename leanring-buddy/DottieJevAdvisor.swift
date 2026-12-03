@@ -5,8 +5,9 @@
 //  Jev's advisor. Jev drives every screen-job step fast, but it picks from
 //  a list and can't judge ("the newest email", "the most viewed video"),
 //  reason or wait (Wasee's tests, 27 Nov). The advisor (Claude Haiku
-//  through the Worker's "advisor" role, text only: the screen's words and
-//  Jev's options, never a screenshot) reads the task once, at the same
+//  through the Worker's "advisor" role: the screen's words and Jev's
+//  options, plus the screenshot only while Jev is stuck, when it acts as
+//  Jev's boss, DottieJevBoss) reads the task once, at the same
 //  moment Jev starts, and writes the steps plus the moments it will be
 //  needed. Dottie watches for those moments on the Mac with no model call;
 //  only then, or when Jev is unsure, a move failed, the user gave a hint or
@@ -81,6 +82,9 @@ enum DottieJevAdvisorPlan {
         /// (27 Nov) the box right of "DOB" had no name, so Jev never had a
         /// move for it and the advisor could only pick from Jev's list.
         case clickThing(description: String, typeText: String?)
+        /// The boss can't tell what this step needs either: ask the user
+        /// this (DottieJevBoss).
+        case ask(question: String)
         case none
     }
 
@@ -197,11 +201,12 @@ enum DottieJevAdvisorPlan {
 
     /// When Jev is stuck, a note doesn't move it: on the OpenEMR demo (27
     /// Nov) the advisor wrote "find and click the new patient form" and Jev,
-    /// still unsure, handed the job over. A stuck job needs a move.
+    /// still unsure, handed the job over. A stuck job needs a move, from
+    /// the boss who sees the screen but has no hands (DottieJevBoss).
     static func stuckLine(for trigger: Trigger) -> String {
         switch trigger {
         case .jevUnsure, .moveFailed:
-            return "\nJev is stuck and can't act on a note: answer with pick or click (name the exact thing to click), or done or wait."
+            return "\n" + DottieJevBossPlan.bossLine
         case .checkpoint, .userHint, .timeShown:
             return ""
         }
@@ -230,6 +235,9 @@ enum DottieJevAdvisorPlan {
                 typeText = String(givenText.prefix(maximumTypedCharacters))
             }
             return .clickThing(description: String(thing.prefix(maximumNoteCharacters)), typeText: typeText)
+        case "ask":
+            guard let question = (object["question"] as? String).flatMap(DottieJevBossPlan.trimmedQuestion) else { return nil }
+            return .ask(question: question)
         case "none":
             return Advice.none
         default:
@@ -384,7 +392,8 @@ enum DottieJevAdvisorPlan {
             return askedOnSameScreen ? .wait(seconds: seconds) : .nothing
         case .clickThing(let description, let typeText):
             return askedOnSameScreen ? .clickThing(description: description, typeText: typeText) : .nothing
-        case .noted, .noHelp:
+        case .noted, .noHelp, .askUser:
+            // A question to the user is only asked while Jev waits for the boss.
             return .nothing
         }
     }
@@ -443,14 +452,38 @@ enum DottieJevAdvisor {
         return brief
     }
 
-    static func advise(prompt: String, optionCount: Int) async -> DottieJevAdvisorPlan.Advice? {
+    /// `screenshotJPEG`: the boss's look at the screen, only while Jev is
+    /// stuck (DottieJevBoss); every other ask is text only.
+    static func advise(prompt: String, optionCount: Int, screenshotJPEG: Data? = nil) async -> DottieJevAdvisorPlan.Advice? {
+        var parts: [[String: Any]] = [["text": prompt]]
+        if let screenshotJPEG {
+            parts.insert(["inlineData": ["mimeType": "image/jpeg", "data": screenshotJPEG.base64EncodedString()]], at: 0)
+        }
+        let requestBody: [String: Any] = [
+            "provider": "advisor",
+            "contents": [["role": "user", "parts": parts]],
+            "generationConfig": ["maxOutputTokens": 200]
+        ]
+        guard let answerText = await DottieChat.send(requestBody, timeout: 10) else { return nil }
+        return DottieJevAdvisorPlan.advice(fromAnswer: answerText, optionCount: optionCount)
+    }
+
+    /// A question job's answer, read off the screen's words (text only):
+    /// nil when it isn't there or the advisor didn't answer (DottieJevBoss).
+    static func answerFromScreen(taskText: String, screenTexts: [DottieJevDriverPlan.ScreenText]) async -> String? {
+        let prompt = DottieJevBossPlan.screenAnswerPrompt(
+            taskText: taskText,
+            screenLines: screenTexts.map { (text: $0.text, centerX: $0.centerX / 1000, centerY: $0.centerY / 1000) }
+        )
         let requestBody: [String: Any] = [
             "provider": "advisor",
             "contents": [["role": "user", "parts": [["text": prompt]]]],
             "generationConfig": ["maxOutputTokens": 150]
         ]
         guard let answerText = await DottieChat.send(requestBody, timeout: 10) else { return nil }
-        return DottieJevAdvisorPlan.advice(fromAnswer: answerText, optionCount: optionCount)
+        let answer = DottieJevBossPlan.screenAnswer(fromAnswer: answerText)
+        DottieLog.notice("🧭 The advisor \(answer == nil ? "couldn't find the answer on the screen" : "read the answer off the screen")")
+        return answer
     }
 }
 
@@ -465,6 +498,8 @@ final class DottieJevAdvisorSession {
         case noted
         /// Click the described thing (and type), found on screen by Jev.
         case clickThing(description: String, typeText: String?)
+        /// The boss's question for the user (DottieJevBoss).
+        case askUser(question: String)
         case noHelp
     }
 
@@ -520,7 +555,8 @@ final class DottieJevAdvisorSession {
         options: [DottieJevDriverPlan.Option],
         jobStateText: String,
         hasRoundsLeft: Bool,
-        roundHasMoves: Bool
+        roundHasMoves: Bool,
+        screenshotJPEG: Data? = nil
     ) async -> Help {
         guard adviceCallsLeft > 0 else {
             DottieLog.notice("🧭 The advisor has no advice calls left for this job")
@@ -532,7 +568,7 @@ final class DottieJevAdvisorSession {
             screenLines: screenTexts.map { (text: $0.text, centerX: $0.centerX / 1000, centerY: $0.centerY / 1000) },
             optionDescriptions: options.map(\.textForModels), jobStateText: jobStateText, appKnowledge: appKnowledge
         )
-        guard let advice = await DottieJevAdvisor.advise(prompt: prompt, optionCount: options.count) else {
+        guard let advice = await DottieJevAdvisor.advise(prompt: prompt, optionCount: options.count, screenshotJPEG: screenshotJPEG) else {
             DottieLog.notice("🧭 The advisor didn't answer")
             return .noHelp
         }
@@ -560,6 +596,9 @@ final class DottieJevAdvisorSession {
             }
             DottieLog.notice("🧭 The advisor said the job is done")
             return .decision(decision)
+        case .ask(let question):
+            DottieLog.notice("🧭 The boss can't tell either and asks the user: \(question)")
+            return .askUser(question: question)
         case .none:
             return .noHelp
         }
