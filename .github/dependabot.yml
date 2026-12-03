@@ -31,3 +31,16 @@ updates:
     groups:
       workflow-actions:
         patterns: ["*"]
+
+  # The app's Swift packages (PostHog, FluidAudio for Kokoro), from the
+  # Xcode project's Package.resolved, so a security fix in one shows up too.
+  - package-ecosystem: swift
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    groups:
+      swift-packages:
+        patterns: ["*"]
+        update-types: [minor, patch]
