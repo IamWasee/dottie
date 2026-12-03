@@ -391,6 +391,9 @@ final class DottieScreenTaskRunner {
                     } else {
                         _ = await self?.performOpenURL(address: address, browserName: nil, stepNumber: stepNumber)
                     }
+                },
+                askUser: { [weak self] question, stepNumber in
+                    await self?.waitForUserAnswer(question: question, kind: "missing_info", stepNumber: stepNumber)
                 }
             )
             let jevOutcome = await DottieJevDriver.run(taskText: taskText, knownHowTo: lessonsText, startKnowledge: startKnowledge,
@@ -405,6 +408,10 @@ final class DottieScreenTaskRunner {
                 DottieScreenLessons.shared.recordOutcome(lessonIDs: lessonSelection.lessonIDs, succeeded: true)
                 lastReplayReport = "🎯 Jev did it alone in \(stepCount) step\(stepCount == 1 ? "" : "s")"
                 return .finished(answer: "Done.")
+            case .answered(let answer, let stepCount):
+                DottieScreenLessons.shared.recordOutcome(lessonIDs: lessonSelection.lessonIDs, succeeded: true)
+                lastReplayReport = "🎯 Jev got there in \(stepCount) step\(stepCount == 1 ? "" : "s") and the answer was read off the screen"
+                return .finished(answer: answer)
             case .handedOver(let note):
                 if !note.isEmpty { lessonsText += "\n" + note }
             case .notTried:
@@ -968,6 +975,20 @@ final class DottieScreenTaskRunner {
 
     /// Asks the user once and waits for the answer. Returns what to tell
     /// the model, or nil when no answer came (or the job was stopped).
+    /// Puts the question to the user (notch, or phone while away) and
+    /// waits for their answer; nil when none came in time.
+    private func waitForUserAnswer(question: String, kind: String, stepNumber: Int) async -> String? {
+        DottieLog.notice("🙋 Screen job asks: \(question)")
+        onProgress?(stepNumber, "waiting for you: \(question)")
+        onAskUser?(question, kind)
+        // Away, the question is on the user's phone and may take a while.
+        let answerWaitSeconds = DottieAwayMode.shared.questionsGoToPhone ? DottieAwayMode.phoneAnswerWaitSeconds : Self.answerWaitSeconds
+        guard let answer = await DottieScreenJobQuestions.shared.waitForAnswer(to: question, timeoutSeconds: answerWaitSeconds),
+              !Task.isCancelled else { return nil }
+        onProgress?(stepNumber, "got it, carrying on")
+        return answer
+    }
+
     private func askUser(_ arguments: [String: Any], stepNumber: Int) async -> String? {
         let question = arguments.dottieString("question") ?? "What should I do next?"
         let kind = arguments.dottieString("kind")?.lowercased() ?? "missing_info"
@@ -979,14 +1000,7 @@ final class DottieScreenTaskRunner {
             onProgress?(stepNumber, "using your saved \(DottieFormDetails.fieldKey(formField).replacingOccurrences(of: "_", with: " "))")
             return "from the user's saved form details, \(DottieFormDetails.fieldKey(formField)): \(savedValue). Use it; don't ask the user."
         }
-        DottieLog.notice("🙋 Screen job asks: \(question)")
-        onProgress?(stepNumber, "waiting for you: \(question)")
-        onAskUser?(question, kind)
-        // Away, the question is on the user's phone and may take a while.
-        let answerWaitSeconds = DottieAwayMode.shared.questionsGoToPhone ? DottieAwayMode.phoneAnswerWaitSeconds : Self.answerWaitSeconds
-        guard let answer = await DottieScreenJobQuestions.shared.waitForAnswer(to: question, timeoutSeconds: answerWaitSeconds),
-              !Task.isCancelled else { return nil }
-        onProgress?(stepNumber, "got it, carrying on")
+        guard let answer = await waitForUserAnswer(question: question, kind: kind, stepNumber: stepNumber) else { return nil }
         switch kind {
         case "password", "code":
             let placeholder = "{{\(kind)}}"
