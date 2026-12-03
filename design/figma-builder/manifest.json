@@ -1,0 +1,26 @@
+{
+  "name": "Dottie builder (local)",
+  "id": "dottie-builder-local",
+  "api": "1.0.0",
+  "main": "code.js",
+  "editorType": ["figma"],
+  "documentAccess": "dynamic-page",
+  "menu": [
+    { "name": "Build notch states", "command": "notch" },
+    { "name": "Build foundations sheet", "command": "foundations" },
+    { "name": "Tidy overlapping labels", "command": "labels" },
+    { "name": "Build Home: Conversation", "command": "conversation" },
+    { "name": "Build Home: Apps, Notes, Connections", "command": "sections" },
+    { "name": "Build Home: Dots", "command": "dots" },
+    { "name": "Build Home: Skills marketplace", "command": "skills" },
+    { "name": "Build menu bar panel", "command": "menubar" },
+    { "name": "Build Settings window", "command": "settings" },
+    { "name": "Build drawings + notes board", "command": "drawings" },
+    { "name": "Build surfaces: notch sizes, dock, on-screen", "command": "surfaces" },
+    { "name": "Build states + assets", "command": "states" },
+    { "name": "Build reusable components", "command": "components" },
+    { "name": "Build flows A–H", "command": "flows" },
+    { "name": "Link the prototype", "command": "prototype" },
+    { "name": "Export tokens as Swift", "command": "tokens" }
+  ]
+}

@@ -319,6 +319,13 @@ App Info.plist keys: `ClickyWorkerBaseURL`, `ClickyAppSharedSecret`, `Onboarding
 | `DottieRoundReplay.swift` | ~260 | Rounds 2 to N of a repeated job done from round 1's own moves. Wasee (28 Nov): adding 3 patients took 9 minutes, about 100 Jev steps, because every round asked Jev again for the moves it had just made. Now round 1's recorded steps are done again for each later round with that round's details ("(2) John Smith, 02/03/1985" types John where round 1 typed Jane), with no model call per step. |
 | `DottieFormFill.swift` | ~100 | A form's boxes filled in one go. Adding a patient was eight or more Jev steps, each a screenshot, a Jev call and a wait, for boxes whose values were already known (the speed review, 28 Nov). |
 
+## Design revamp
+
+The new look for the whole app (Home, Settings, notch, menu bar panel, Dots dock, drawings, first
+run) lives in `design/`. Before changing any UI, read `design/README.md`. It has the owner's
+decisions, which Swift file each screen goes in, the order of work, and how to read exact sizes and
+colours from the Figma plugin source in `design/figma-builder/src/`.
+
 ## Build & Run
 
 ```bash
