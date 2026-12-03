@@ -262,6 +262,13 @@ App Info.plist keys: `ClickyWorkerBaseURL`, `ClickyAppSharedSecret`, `CompanionV
 | `DottieKnownPlaces.swift` | ~230 | Where things are on this Mac, learned as they're opened, so "open my resume" or "open the coffee site folder" is instant the second time. Whenever a document or a Finder folder comes to the front (opened by the user, by Dottie, by a screen job, anything), its path is noted with its name. |
 | `DottieSketchArtist.swift` | ~87 | Free drawing for explain_on_screen's "sketch" step: "draw a horse", "a plant cell", "a guitar". A quick model call plans the picture as pen strokes (outline first, then details) inside a 0-1000 square, and DottieTeaching draws them one by one like a marker, so Dottie can draw anything, not only lines, shapes and graphs. |
 
+## Design revamp
+
+The new look for the whole app (Home, Settings, notch, menu bar panel, Dots dock, drawings, first
+run) lives in `design/`. Before changing any UI, read `design/README.md`. It has the owner's
+decisions, which Swift file each screen goes in, the order of work, and how to read exact sizes and
+colours from the Figma plugin source in `design/figma-builder/src/`.
+
 ## Build & Run
 
 ```bash
