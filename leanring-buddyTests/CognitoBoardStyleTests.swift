@@ -2,10 +2,11 @@
 //  CognitoBoardStyleTests.swift
 //  leanring-buddyTests
 //
-//  Tests for the teaching board's Cognito look: white paper, muted colors
-//  that read on white, grey as the plain pen, accents that relax back to
-//  grey once the next step is drawn, and marks over the screen left in
-//  their bright colors.
+//  Tests for the teaching board's look (Cognito, then the revamp's design
+//  step 7): white paper, muted colors that read on white, the plain pen in
+//  Dottie's blue while it's the newest thing and grey after, colors that
+//  keep their meaning for the whole drawing, and marks over the screen
+//  left in their bright colors.
 //
 
 import CoreGraphics
@@ -38,9 +39,10 @@ struct CognitoBoardStyleTests {
 
     // MARK: - Colors on paper
 
-    @Test func thePlainPensAreCognitosTwoGreys() {
+    @Test func thePlainPensAreTheWorkingGreyAndTheOldWorkGrey() {
         #expect(DottieInk.white.paperHex == 0x585858)
-        #expect(DottieInk.grey.paperHex == 0x9F9F9F)
+        #expect(DottieInk.grey.paperHex == 0x8E8E93)
+        #expect(DottieInk.freshPaperHex == 0x0066CC)
     }
 
     @Test func redIsCognitosMaroonForActingOnSomething() {
@@ -117,57 +119,83 @@ struct CognitoBoardStyleTests {
         #expect(DottieFigure.boardRects(in: [line(at: .zero, ink: .gold)]).isEmpty)
     }
 
-    // MARK: - Highlight, then relax
+    // MARK: - Blue while new, then grey
 
-    @Test func aRelaxedLineGoesToTheLineGrey() {
-        let relaxedLine = line(at: CGPoint(x: 300, y: 300), ink: .orange).relaxed()
+    @Test func aNewPlainPenWritesInDottiesBlue() {
+        let newLine = line(at: CGPoint(x: 300, y: 300), ink: .grey)
+        #expect(newLine.showsFreshPen)
+        #expect(newLine.paperColorHex == DottieInk.freshPaperHex)
+    }
+
+    @Test func aRelaxedPlainPenGoesToItsGrey() {
+        let relaxedLine = line(at: CGPoint(x: 300, y: 300), ink: .grey).relaxed()
         #expect(relaxedLine.isRelaxed)
-        #expect(relaxedLine.shownInk == .grey)
-        #expect(relaxedLine.ink == .orange)
+        #expect(!relaxedLine.showsFreshPen)
+        #expect(relaxedLine.paperColorHex == 0x8E8E93)
+        #expect(label(at: CGPoint(x: 100, y: 100), ink: .white).relaxed().paperColorHex == 0x585858)
     }
 
-    @Test func relaxedWritingGoesToTheWorkingGrey() {
-        #expect(label(at: CGPoint(x: 100, y: 100), ink: .green).relaxed().shownInk == .white)
-    }
-
-    @Test func plainPensAndTheBoardNeverChange() {
-        let plainLine = line(at: CGPoint(x: 300, y: 300), ink: .white)
-        #expect(plainLine.relaxed() == plainLine)
+    @Test func aColorKeepsItsMeaningAndTheBoardNeverChanges() {
+        let coloredLine = line(at: CGPoint(x: 300, y: 300), ink: .pink)
+        #expect(coloredLine.relaxed() == coloredLine)
+        #expect(coloredLine.paperColorHex == DottieInk.pink.paperHex)
         let boardFigure = DottieFigure(shape: .board(rect: board))
         #expect(boardFigure.relaxed() == boardFigure)
     }
 
-    @Test func aNewAccentShowsInItsColor() {
-        #expect(line(at: CGPoint(x: 300, y: 300), ink: .blue).shownInk == .blue)
-    }
-
     @Test func relaxingKeepsEachFiguresIdentity() {
-        let accentLine = line(at: CGPoint(x: 300, y: 300), ink: .blue)
-        #expect(accentLine.relaxed().id == accentLine.id)
+        let plainLine = line(at: CGPoint(x: 300, y: 300), ink: .white)
+        #expect(plainLine.relaxed().id == plainLine.id)
     }
 
     @Test func aResizedBoardKeepsRelaxedFiguresGrey() {
-        let relaxedLine = line(at: CGPoint(x: 300, y: 300), ink: .blue).relaxed()
+        let relaxedLine = line(at: CGPoint(x: 300, y: 300), ink: .grey).relaxed()
         let refitted = relaxedLine.refitted(from: board, to: CGRect(x: 0, y: 0, width: 900, height: 900))
         #expect(refitted.isRelaxed)
-        #expect(refitted.shownInk == .grey)
+        #expect(refitted.paperColorHex == 0x8E8E93)
     }
 
-    @Test func onlyAccentsOnABoardRelax() {
+    @Test func onlyPlainPensOnABoardRelax() {
         let figures = [
             DottieFigure(shape: .board(rect: board)),
-            line(at: CGPoint(x: 300, y: 300), ink: .blue),
-            line(at: CGPoint(x: 1200, y: 300), ink: .blue)
+            line(at: CGPoint(x: 300, y: 300), ink: .grey),
+            line(at: CGPoint(x: 1200, y: 300), ink: .grey),
+            line(at: CGPoint(x: 300, y: 200), ink: .blue)
         ]
-        let relaxedFigures = DottieDrawingOverlayManager.relaxingAccentsOnBoards(figures)
-        #expect(relaxedFigures[1].isRelaxed, "the accent on the board relaxes")
+        let relaxedFigures = DottieDrawingOverlayManager.relaxingEarlierWorkOnBoards(figures)
+        #expect(relaxedFigures[1].isRelaxed, "plain work on the board goes grey")
         #expect(!relaxedFigures[2].isRelaxed, "a mark over the screen keeps its color")
+        #expect(!relaxedFigures[3].isRelaxed, "a color on the board keeps its meaning")
         #expect(relaxedFigures[0] == figures[0])
     }
 
     @Test func withNoBoardNothingRelaxes() {
-        let figures = [line(at: CGPoint(x: 300, y: 300), ink: .blue)]
-        #expect(DottieDrawingOverlayManager.relaxingAccentsOnBoards(figures) == figures)
+        let figures = [line(at: CGPoint(x: 300, y: 300), ink: .grey)]
+        #expect(DottieDrawingOverlayManager.relaxingEarlierWorkOnBoards(figures) == figures)
+    }
+
+    @Test func eachPlainPenTurnsGreyWhenTheNextThingStarts() {
+        var axes = line(at: CGPoint(x: 300, y: 300), ink: .grey)
+        axes.delay = 0
+        var axisLabel = label(at: CGPoint(x: 100, y: 100), ink: .white)
+        axisLabel.delay = 0.8
+        var curve = line(at: CGPoint(x: 300, y: 200), ink: .pink)
+        curve.delay = 1.4
+        let fading = DottieFigure.turningGreyWhenTheNextStarts([axes, axisLabel, curve])
+        #expect(fading[0].freshPenSeconds == 0.8)
+        #expect(fading[1].freshPenSeconds == 1.4)
+        #expect(fading[2].freshPenSeconds == nil, "a color never fades")
+        let lastPlain = DottieFigure.turningGreyWhenTheNextStarts([axes])
+        #expect(lastPlain[0].freshPenSeconds == nil, "the newest thing stays blue until the next step")
+    }
+
+    @Test func aSavedDrawingIsCaptionedWithItsDateAndSteps() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC") ?? .current
+        let fourthOfDecember = Date(timeIntervalSince1970: 1_796_396_400)
+        #expect(DottieBoardSnapshotPlan.caption(drawnAt: fourthOfDecember, stepCount: 6, calendar: calendar) == "Drawing from 4 Dec \u{00B7} 6 steps")
+        #expect(DottieBoardSnapshotPlan.caption(drawnAt: fourthOfDecember, stepCount: 1, calendar: calendar) == "Drawing from 4 Dec \u{00B7} 1 step")
+        #expect(DottieBoardSnapshotPlan.caption(drawnAt: fourthOfDecember, stepCount: 0, calendar: calendar) == "Drawing from 4 Dec")
     }
 
     @Test func linesOnPaperAreAQuarterThinner() {
@@ -191,27 +219,30 @@ struct CognitoBoardStyleTests {
 
     // MARK: - Journey: two steps on the board
 
-    @Test func theFirstStepsColorRelaxesWhenTheSecondIsDrawn() throws {
+    @Test func theFirstStepGoesGreyAndItsColorStaysWhenTheSecondIsDrawn() throws {
         let plan = try #require(DottieTeaching.Plan(arguments: ["steps": [
-            ["kind": "line", "points": ["100,500", "900,500"], "color": "orange", "text": "amplitude"],
-            ["kind": "line", "points": ["100,300", "900,300"], "color": "green", "text": "wavelength"]
+            ["kind": "line", "points": ["100,500", "900,500"], "text": "simple"],
+            ["kind": "curve", "points": ["100,500", "500,400", "900,100"], "color": "pink", "text": "compound"]
         ]]))
         let space = DottieTeaching.Space(boardRect: board, anchorFrames: [:], screenPoint: { _, _ in nil })
         let firstStep = try #require(DottieTeaching.draw(plan.steps[0], in: space))
         let secondStep = try #require(DottieTeaching.draw(plan.steps[1], in: space))
 
         // What the overlay holds as the lesson goes: the board, then each
-        // step added with earlier accents relaxed.
+        // step added with earlier plain work relaxed.
         var onScreen = [DottieFigure(shape: .board(rect: board))]
-        onScreen = DottieDrawingOverlayManager.relaxingAccentsOnBoards(onScreen) + firstStep.figures
-        #expect(onScreen.dropFirst().allSatisfy { $0.shownInk == .orange }, "the newest step is in its color")
-        onScreen = DottieDrawingOverlayManager.relaxingAccentsOnBoards(onScreen) + secondStep.figures
+        onScreen = DottieDrawingOverlayManager.relaxingEarlierWorkOnBoards(onScreen) + firstStep.figures
+        #expect(onScreen.dropFirst().allSatisfy(\.showsFreshPen), "the newest step writes in blue")
+        onScreen = DottieDrawingOverlayManager.relaxingEarlierWorkOnBoards(onScreen) + secondStep.figures
 
         let firstStepFigures = onScreen.filter { figure in firstStep.figures.contains { $0.id == figure.id } }
         let secondStepFigures = onScreen.filter { figure in secondStep.figures.contains { $0.id == figure.id } }
         #expect(!firstStepFigures.isEmpty)
-        #expect(firstStepFigures.allSatisfy { $0.isRelaxed && !$0.shownInk.isAccent }, "the first step went back to grey")
-        #expect(secondStepFigures.allSatisfy { $0.shownInk == .green }, "the second step stands out")
+        #expect(firstStepFigures.allSatisfy { $0.isRelaxed && !$0.showsFreshPen }, "the first step went grey")
+        #expect(secondStepFigures.allSatisfy { $0.paperColorHex == DottieInk.pink.paperHex }, "the colored step keeps its color")
+        onScreen = DottieDrawingOverlayManager.relaxingEarlierWorkOnBoards(onScreen)
+        #expect(onScreen.filter { figure in secondStep.figures.contains { $0.id == figure.id } }
+            .allSatisfy { $0.paperColorHex == DottieInk.pink.paperHex }, "and still does after the next step")
     }
 
     // MARK: - Speed
@@ -222,7 +253,7 @@ struct CognitoBoardStyleTests {
             figures.append(line(at: CGPoint(x: CGFloat(index % 600), y: CGFloat(index % 500)), ink: index.isMultiple(of: 2) ? .blue : .white))
         }
         let startedAt = Date()
-        let relaxedFigures = DottieDrawingOverlayManager.relaxingAccentsOnBoards(figures)
+        let relaxedFigures = DottieDrawingOverlayManager.relaxingEarlierWorkOnBoards(figures)
         #expect(relaxedFigures.count == figures.count)
         #expect(Date().timeIntervalSince(startedAt) < 0.2)
     }

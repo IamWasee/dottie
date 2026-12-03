@@ -2,8 +2,8 @@
 //  DottieNotesBoard.swift
 //  leanring-buddy
 //
-//  Dottie's notes board (write_notes): a dark notebook window beside the
-//  screen where she writes worked math and study notes as she explains:
+//  Dottie's notes board (write_notes): a notebook window beside the
+//  screen (dark or white paper, picked in its More menu; design step 7) where she writes worked math and study notes as she explains:
 //  headings, subheadings, paragraphs, bullet and numbered lists, equations
 //  in real math symbols, parts of the text in other colors or highlighted,
 //  and pictures (a screenshot of the screen, a part of it, or a picture
@@ -54,6 +54,12 @@ final class DottieNotesBoard: ObservableObject {
     @Published private(set) var rows: [DottieNoteRow] = []
     /// The block to scroll to once it's on the board.
     @Published private(set) var newestBlockID: UUID?
+    /// Dark or white paper (DottieNotesPagePlan); Wasee hasn't picked one.
+    @Published private(set) var pageStyle = DottieNotesPagePlan.pageStyle()
+    /// Blocks are still going onto the page.
+    @Published private(set) var isWriting = false
+    /// The page has been saved as Markdown at least once.
+    @Published private(set) var hasSavedFile = false
 
     private var notesPanel: NSPanel?
     private var notesFileURL: URL?
@@ -72,7 +78,7 @@ final class DottieNotesBoard: ObservableObject {
     /// The window's height before it was folded, to unfold to.
     private var heightBeforeMinimizing: CGFloat?
     /// Height of the board folded down: the header alone.
-    static let minimizedHeight: CGFloat = 34
+    static let minimizedHeight: CGFloat = 44
 
     /// Where Dottie can put the board when asked to move it.
     enum Position: String, CaseIterable {
@@ -121,6 +127,7 @@ final class DottieNotesBoard: ObservableObject {
     /// dividers always start a new line.
     func write(_ placedBlocks: [PlacedBlock]) {
         show()
+        isWriting = true
         let earlierWritingTask = writingTask
         writingTask = Task { [weak self] in
             await earlierWritingTask?.value
@@ -129,7 +136,9 @@ final class DottieNotesBoard: ObservableObject {
                 self.append(placedBlock)
                 try? await Task.sleep(nanoseconds: UInt64(Self.secondsBetweenBlocks * 1_000_000_000))
             }
-            self?.saveMarkdown()
+            guard let self, !Task.isCancelled else { return }
+            self.saveMarkdown()
+            self.isWriting = false
         }
     }
 
@@ -156,11 +165,26 @@ final class DottieNotesBoard: ObservableObject {
     func startNewPage(title newTitle: String?) {
         writingTask?.cancel()
         writingTask = nil
+        isWriting = false
         rows.removeAll()
         newestBlockID = nil
         lastWrittenBatchSignature = []
         title = newTitle?.isEmpty == false ? newTitle! : "Notes"
         notesFileURL = nil
+        hasSavedFile = false
+    }
+
+    /// White or dark paper, from the board's More menu. Kept for next time.
+    func setPageStyle(_ newPageStyle: DottieNotesPagePlan.PageStyle) {
+        DottieNotesPagePlan.choosePageStyle(newPageStyle)
+        pageStyle = newPageStyle
+        applyPageStyle(to: notesPanel)
+    }
+
+    private func applyPageStyle(to panel: NSPanel?) {
+        guard let panel else { return }
+        panel.appearance = NSAppearance(named: pageStyle.isDark ? .darkAqua : .aqua)
+        panel.backgroundColor = NSDottieInk.color(hex: pageStyle.backgroundHex)
     }
 
     // MARK: - The window
@@ -199,8 +223,7 @@ final class DottieNotesBoard: ObservableObject {
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         panel.isReleasedWhenClosed = false
         panel.hidesOnDeactivate = false
-        panel.appearance = NSAppearance(named: .darkAqua)
-        panel.backgroundColor = NSColor(red: 0.08, green: 0.09, blue: 0.12, alpha: 0.97)
+        applyPageStyle(to: panel)
         panel.contentView = NSHostingView(rootView: DottieNotesBoardView(notesBoard: self))
         panel.orderFrontRegardless()
         notesPanel = panel
@@ -282,6 +305,7 @@ final class DottieNotesBoard: ObservableObject {
         guard let notesFileURL else { return }
         try? FileManager.default.createDirectory(at: Self.notesFolderURL, withIntermediateDirectories: true)
         DottieFileSaver.save(text: markdown, to: notesFileURL)
+        hasSavedFile = true
     }
 
     func revealSavedNotes() {
@@ -299,15 +323,21 @@ final class DottieNotesBoard: ObservableObject {
 private struct DottieNotesBoardView: View {
     @ObservedObject var notesBoard: DottieNotesBoard
 
+    private var pageStyle: DottieNotesPagePlan.PageStyle { notesBoard.pageStyle }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             header
             if !notesBoard.isMinimized {
+                Rectangle()
+                    .fill(DottieInk.color(hex: pageStyle.hairlineHex))
+                    .frame(height: 1)
                 notesScroll
             }
         }
         .frame(minWidth: 360, minHeight: DottieNotesBoard.minimizedHeight, alignment: .topLeading)
-        .background(Color(red: 0.08, green: 0.09, blue: 0.12))
+        .background(DottieInk.color(hex: pageStyle.backgroundHex))
+        .environment(\.colorScheme, pageStyle.isDark ? .dark : .light)
     }
 
     private var notesScroll: some View {
@@ -319,14 +349,16 @@ private struct DottieNotesBoardView: View {
                     ForEach(notesBoard.rows) { row in
                         HStack(alignment: .firstTextBaseline, spacing: 36) {
                             ForEach(row.blocks) { block in
-                                DottieNoteBlockView(block: block)
+                                DottieNoteBlockView(block: block, pageStyle: pageStyle)
                                     .id(block.id)
                             }
                         }
                     }
                 }
-                .padding(.horizontal, 28)
-                .padding(.vertical, 20)
+                // The design's page: a 64 pt left margin, 36 pt down.
+                .padding(.leading, 64)
+                .padding(.trailing, 40)
+                .padding(.vertical, 36)
                 .frame(minWidth: 0, alignment: .topLeading)
             }
             .onChange(of: notesBoard.newestBlockID) { _, newestBlockID in
@@ -338,43 +370,86 @@ private struct DottieNotesBoardView: View {
         }
     }
 
+    /// The title bar (96-notes-board.js): the page's title in the middle,
+    /// the saved status, Share and More on the right.
     private var header: some View {
-        HStack(spacing: 10) {
+        ZStack {
             Text(notesBoard.title)
-                .font(.system(size: 13, weight: .semibold, design: .rounded))
-                .foregroundColor(.white.opacity(0.75))
+                .dottieTextStyle(.bodyEmphasised)
+                .foregroundColor(DottieInk.color(hex: pageStyle.primaryTextHex))
                 .lineLimit(1)
-            Spacer()
-            headerButton(systemImageName: notesBoard.isMinimized ? "chevron.down" : "minus",
-                         helpText: notesBoard.isMinimized ? "Show the notes" : "Minimize the notes") {
-                if notesBoard.isMinimized { notesBoard.restore() } else { notesBoard.minimize() }
-            }
-            headerButton(systemImageName: "folder", helpText: "Show saved notes") {
-                notesBoard.revealSavedNotes()
-            }
-            headerButton(systemImageName: "doc.on.doc", helpText: "Copy the notes") {
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(notesBoard.markdown, forType: .string)
-            }
-            headerButton(systemImageName: "trash", helpText: "Clear the page") {
-                notesBoard.startNewPage(title: nil)
+                .padding(.horizontal, 150)
+            HStack(spacing: 8) {
+                Spacer()
+                if let savedStatusText = DottieNotesPagePlan.savedStatusText(hasSavedFile: notesBoard.hasSavedFile, isWriting: notesBoard.isWriting) {
+                    HStack(spacing: 4) {
+                        Image(systemName: notesBoard.isWriting ? "pencil" : "checkmark")
+                            .font(.system(size: 10, weight: .semibold))
+                        Text(savedStatusText)
+                            .dottieTextStyle(.caption)
+                    }
+                    .foregroundColor(DottieInk.color(hex: pageStyle.tertiaryTextHex))
+                    .fixedSize()
+                }
+                ShareLink(item: notesBoard.markdown) {
+                    headerIcon(systemImageName: "square.and.arrow.up")
+                }
+                .buttonStyle(.plain)
+                .help("Share the notes")
+                .pointerCursor()
+                headerButton(systemImageName: notesBoard.isMinimized ? "chevron.down" : "minus",
+                             helpText: notesBoard.isMinimized ? "Show the notes" : "Minimize the notes") {
+                    if notesBoard.isMinimized { notesBoard.restore() } else { notesBoard.minimize() }
+                }
+                moreMenu
             }
         }
-        // Room for the window's close button on the left.
+        // Room for the window's traffic lights on the left.
         .padding(.leading, 78)
-        .padding(.trailing, 14)
-        .frame(height: 30)
+        .padding(.trailing, 12)
+        .frame(height: DottieNotesBoard.minimizedHeight)
         // The header is the handle that moves the window.
         .background(DottieWindowDragArea())
     }
 
+    private var moreMenu: some View {
+        Menu {
+            Picker("Page", selection: Binding(get: { notesBoard.pageStyle }, set: { notesBoard.setPageStyle($0) })) {
+                ForEach(DottieNotesPagePlan.PageStyle.allCases, id: \.self) { pageStyle in
+                    Text(pageStyle.title).tag(pageStyle)
+                }
+            }
+            .pickerStyle(.inline)
+            Divider()
+            Button("Copy the notes") {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(notesBoard.markdown, forType: .string)
+            }
+            Button("Show saved notes") { notesBoard.revealSavedNotes() }
+            Divider()
+            Button("Clear the page") { notesBoard.startNewPage(title: nil) }
+        } label: {
+            headerIcon(systemImageName: "ellipsis")
+        }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help("More")
+        .pointerCursor()
+    }
+
+    private func headerIcon(systemImageName: String) -> some View {
+        Image(systemName: systemImageName)
+            .font(.system(size: 13, weight: .medium))
+            .foregroundColor(DottieInk.color(hex: pageStyle.secondaryTextHex))
+            .frame(width: 28, height: 28)
+            .contentShape(Rectangle())
+    }
+
     private func headerButton(systemImageName: String, helpText: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Image(systemName: systemImageName)
-                .font(.system(size: 12, weight: .medium))
-                .foregroundColor(.white.opacity(0.7))
-                .frame(width: 24, height: 22)
-                .contentShape(Rectangle())
+            headerIcon(systemImageName: systemImageName)
         }
         .buttonStyle(.plain)
         .help(helpText)
@@ -385,15 +460,29 @@ private struct DottieNotesBoardView: View {
 /// One block, written in left to right like a pen.
 private struct DottieNoteBlockView: View {
     let block: DottieNoteBlock
+    let pageStyle: DottieNotesPagePlan.PageStyle
     @State private var writingProgress: CGFloat = 0
 
-    /// Paragraphs and list items wrap at this width; equations never do.
-    private static let wrappingWidth: CGFloat = 520
+    /// Paragraphs and list items wrap at the design's 600 pt page width;
+    /// equations never do.
+    private static let wrappingWidth: CGFloat = 600
 
+    /// Equations in a handwritten face, the rest in the system font
+    /// (the brief: SF Pro everywhere, handwritten-looking math).
     private static func handwriting(size: CGFloat) -> Font {
         NSFont(name: "Noteworthy-Bold", size: size) != nil
             ? .custom("Noteworthy-Bold", size: size)
             : .system(size: size, weight: .semibold, design: .rounded)
+    }
+
+    /// The plain pens follow the page; a color keeps its meaning, muted on
+    /// white paper the way the drawings are.
+    private var inkColor: Color {
+        switch block.ink {
+        case .white: return DottieInk.color(hex: pageStyle.primaryTextHex)
+        case .grey: return DottieInk.color(hex: pageStyle.secondaryTextHex)
+        default: return pageStyle.isDark ? block.ink.color : block.ink.color(onPaper: true)
+        }
     }
 
     var body: some View {
@@ -426,67 +515,70 @@ private struct DottieNoteBlockView: View {
         let indent = CGFloat(block.indentLevel) * 24
         switch block.kind {
         case .heading:
-            writtenText(size: 30)
+            writtenText(font: .system(size: 26, weight: .bold))
                 .padding(.top, 10)
-                .frame(maxWidth: Self.wrappingWidth + 160, alignment: .leading)
+                .frame(maxWidth: Self.wrappingWidth, alignment: .leading)
                 .fixedSize(horizontal: false, vertical: true)
         case .subheading:
-            writtenText(size: 23)
-                .opacity(0.95)
+            writtenText(font: .system(size: 19, weight: .semibold))
                 .padding(.top, 4)
-                .frame(maxWidth: Self.wrappingWidth + 80, alignment: .leading)
+                .frame(maxWidth: Self.wrappingWidth, alignment: .leading)
                 .fixedSize(horizontal: false, vertical: true)
         case .paragraph:
-            writtenText(size: 19)
+            writtenText(font: .system(size: 15))
+                .lineSpacing(3)
                 .frame(maxWidth: Self.wrappingWidth, alignment: .leading)
                 .fixedSize(horizontal: false, vertical: true)
         case .bullet, .numbered:
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(block.kind == .numbered ? "\(block.number ?? 1)." : (block.indentLevel == 0 ? "•" : "◦"))
-                    .font(Self.handwriting(size: 19))
-                    .foregroundColor(block.ink.color.opacity(0.8))
-                writtenText(size: 19)
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Text(block.kind == .numbered ? "\(block.number ?? 1)." : (block.indentLevel == 0 ? "\u{2022}" : "\u{25E6}"))
+                    .font(.system(size: 15))
+                    .foregroundColor(DottieInk.color(hex: pageStyle.secondaryTextHex))
+                writtenText(font: .system(size: 15))
                     .frame(maxWidth: Self.wrappingWidth - indent, alignment: .leading)
                     .fixedSize(horizontal: false, vertical: true)
             }
             .padding(.leading, indent)
         case .equation:
             // One line, never broken: a long one scrolls sideways.
-            writtenText(size: 25)
+            writtenText(font: Self.handwriting(size: 30))
                 .fixedSize()
                 .padding(.leading, indent)
         case .code:
             DottieNotesCodeBlockView(code: block.text)
                 .padding(.leading, indent)
         case .picture:
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: 8) {
                 if let picture = block.picture {
                     Image(nsImage: picture)
                         .resizable()
                         .aspectRatio(contentMode: .fit)
-                        .frame(maxWidth: 460, maxHeight: 300, alignment: .leading)
-                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Color.white.opacity(0.15), lineWidth: 1))
+                        .frame(maxWidth: Self.wrappingWidth, maxHeight: 340, alignment: .leading)
+                        .clipShape(RoundedRectangle(cornerRadius: DSRadius.medium, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: DSRadius.medium, style: .continuous)
+                            .stroke(DottieInk.color(hex: pageStyle.hairlineHex), lineWidth: 1))
                 }
                 if !block.text.isEmpty {
-                    writtenText(size: 15)
-                        .opacity(0.8)
-                        .frame(maxWidth: 460, alignment: .leading)
+                    Text(DottieInkText.attributedString(block.text, onPaper: !pageStyle.isDark))
+                        .dottieTextStyle(.caption)
+                        .foregroundColor(DottieInk.color(hex: pageStyle.tertiaryTextHex))
+                        .textSelection(.enabled)
+                        .frame(maxWidth: Self.wrappingWidth, alignment: .leading)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
         case .divider:
             Rectangle()
-                .fill(Color.white.opacity(0.18))
+                .fill(DottieInk.color(hex: pageStyle.hairlineHex))
                 .frame(width: Self.wrappingWidth, height: 1)
                 .padding(.vertical, 6)
         }
     }
 
-    private func writtenText(size: CGFloat) -> some View {
-        Text(DottieInkText.attributedString(block.text))
-            .font(Self.handwriting(size: size))
-            .foregroundColor(block.ink.color)
+    private func writtenText(font: Font) -> some View {
+        Text(DottieInkText.attributedString(block.text, onPaper: !pageStyle.isDark))
+            .font(font)
+            .foregroundColor(inkColor)
             .textSelection(.enabled)
     }
 }
@@ -735,7 +827,7 @@ struct DottieNotesCodeBlockView: View {
                 } label: {
                     Label(wasJustCopied ? "Copied" : "Copy", systemImage: wasJustCopied ? "checkmark" : "doc.on.doc")
                         .font(.system(size: 12, weight: .medium))
-                        .foregroundColor(.white.opacity(wasJustCopied ? 0.95 : 0.7))
+                        .foregroundColor(.primary.opacity(wasJustCopied ? 0.95 : 0.7))
                 }
                 .buttonStyle(.plain)
                 .pointerCursor()
@@ -743,15 +835,15 @@ struct DottieNotesCodeBlockView: View {
             ScrollView(.horizontal, showsIndicators: false) {
                 Text(verbatim: code)
                     .font(.system(size: 14, design: .monospaced))
-                    .foregroundColor(.white.opacity(0.92))
+                    .foregroundColor(.primary.opacity(0.92))
                     .textSelection(.enabled)
                     .fixedSize()
             }
         }
         .padding(12)
         .frame(maxWidth: 560, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.white.opacity(0.06)))
-        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Color.white.opacity(0.12), lineWidth: 1))
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.primary.opacity(0.05)))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Color.primary.opacity(0.12), lineWidth: 1))
     }
 }
 
