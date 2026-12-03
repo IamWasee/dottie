@@ -125,8 +125,13 @@ final class CompanionAppDelegate: NSObject, NSApplicationDelegate {
         openHomeWindow(on: .settings)
     }
 
-    /// Opens Home, on a page when one is given (the menu's Settings…).
+    /// Opens Home, on a page when one is given. Settings has its own
+    /// window since the revamp, so the menu's Settings… opens that alone.
     func openHomeWindow(on homeSection: HomeSpaceRootView.HomeSection?) {
+        if homeSection == .settings {
+            companionManager.openSettingsWindow()
+            return
+        }
         if let homeSection {
             DottieHomeNavigator.shared.requestedSection = homeSection
         }

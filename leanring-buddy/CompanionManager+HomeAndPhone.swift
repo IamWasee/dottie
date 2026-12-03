@@ -402,8 +402,7 @@ extension CompanionManager {
             self.openHomeWindow()
         }
         dotNotifications.onOpenDailyCostReport = { [weak self] in
-            DottieHomeNavigator.shared.requestedSection = .settings
-            self?.openHomeWindow()
+            self?.openSettingsWindow(showingGroup: DottieSettingsPage.usageGroupTitle)
         }
         DottieDailyCostReporter.start(notifications: dotNotifications)
         dotNotifications.onAnswerComputerUseRequest = { [weak self] agentID, isAllowed in

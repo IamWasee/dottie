@@ -224,6 +224,9 @@ extension DottieSelfKnowledge {
     /// so a page another feature adds still gets a line ("This is …").
     fileprivate static let pageLines: [HomeSpaceRootView.HomeSection: String] = [
         .conversation: "Conversation: everything we've said, and a box to type to me.",
+        .appsSheKnows: "Apps she knows: every app and site I've learned, and a box to teach me more.",
+        .notesAndDrawings: "Notes and drawings: the notes pages I write while I explain things.",
+        .connections: "Connections: connect your apps and install command-line tools for me and the helpers.",
         .clickys: "Dots: your background helpers and what they made.",
         .projects: "Projects: everything the Dots build, each in its own folder.",
         .code: "Code: a small code editor with every project and Dot folder, to read, edit and run code.",
@@ -236,11 +239,14 @@ extension DottieSelfKnowledge {
         .meetings: "Meetings: meeting mode and your saved notes.",
         .phone: "Phone: text me from Telegram.",
         .profile: "Profile: my level, streak, unlocks and 24/7 jobs.",
-        .settings: "Settings: permissions, voice, shortcuts and more."
+        .settings: "Settings: its own window, from the gear beside your name. Permissions, voice, shortcuts, usage and more."
     ]
 
     fileprivate static let pageAliases: [HomeSpaceRootView.HomeSection: [String]] = [
         .conversation: ["chat", "chats", "messages", "home"],
+        .appsSheKnows: ["apps", "apps you know", "learned apps", "app memory", "sites", "websites"],
+        .notesAndDrawings: ["notes", "notes board", "drawings", "my notes"],
+        .connections: ["tools", "connected apps", "mcp", "integrations", "command line tools", "homebrew", "cli"],
         .clickys: ["dot", "helper", "helpers", "agents", "routines", "routine"],
         .projects: ["project"],
         .code: ["code editor", "editor", "ide", "source code"],
@@ -310,17 +316,27 @@ extension DottieSelfKnowledge {
         return "opened \(place.name) in Dottie's Home window. tell them in a few words what's there; point at something only if they ask."
     }
 
-    /// Opens Home on this page (and scrolls Settings to the section).
+    /// Opens Home on this page, or the Settings window on the section's page.
     static func show(_ place: Place) {
+        if place.section == .settings {
+            companionManager?.openSettingsWindow(showingGroup: place.settingsGroup)
+            return
+        }
         companionManager?.openHomeWindow()
         DottieHomeNavigator.shared.requestedSection = place.section
-        if let settingsGroup = place.settingsGroup {
-            DottieHomeNavigator.shared.requestedSettingsGroup = settingsGroup
-        }
     }
 
     static var homeWindow: NSWindow? {
         NSApp.windows.first { $0.contentView is NSHostingView<HomeSpaceRootView> }
+    }
+
+    static var settingsWindow: NSWindow? {
+        NSApp.windows.first { $0.contentView is NSHostingView<DottieSettingsRootView> }
+    }
+
+    /// The window a place shows in: Settings has its own since the revamp.
+    static func window(showing place: Place?) -> NSWindow? {
+        place?.section == .settings ? settingsWindow : homeWindow
     }
 }
 
@@ -1626,17 +1642,18 @@ extension DottieSelfKnowledge {
     /// Opens the step's page, finds its control and turns it into a guide
     /// step the existing guide shows (points, circles, says it).
     private static func guideStep(for walkStep: WalkStep, defaultPlace: Place?, progress: WalkthroughProgress) async -> DottieGuide.Step {
-        let wasHomeVisible = homeWindow?.isVisible == true
-        if let place = walkStep.place ?? defaultPlace {
-            show(place)
+        let stepPlace = walkStep.place ?? defaultPlace
+        let wasWindowVisible = window(showing: stepPlace)?.isVisible == true
+        if let stepPlace {
+            show(stepPlace)
             // Let the page appear (and Settings scroll) before looking.
-            try? await Task.sleep(nanoseconds: wasHomeVisible ? 450_000_000 : 900_000_000)
+            try? await Task.sleep(nanoseconds: wasWindowVisible ? 450_000_000 : 900_000_000)
         }
 
         var targetRect: CGRect?
         var targetLabel: String?
-        if let target = walkStep.target, let window = homeWindow {
-            let located = await locate(target, in: window, prefersControlOnRow: walkStep.wait == .click)
+        if let target = walkStep.target, let stepWindow = window(showing: stepPlace) {
+            let located = await locate(target, in: stepWindow, prefersControlOnRow: walkStep.wait == .click)
             targetRect = located.rect
             targetLabel = located.label
         }
@@ -1655,7 +1672,7 @@ extension DottieSelfKnowledge {
             targetRect: targetRect,
             targetLabel: targetLabel,
             marks: [],
-            displayFrame: screenFrame(containing: targetRect ?? homeWindow?.frame ?? .zero),
+            displayFrame: screenFrame(containing: targetRect ?? window(showing: stepPlace)?.frame ?? .zero),
             movesOnWhenSaid: wait == .none
         )
     }
@@ -1690,12 +1707,14 @@ extension DottieSelfKnowledge {
         let nodes = accessibleNodes(in: window)
         switch target {
         case .page(let section):
-            // The sidebar is the left edge of the window.
+            // The sidebar is the left edge of the window. Tools shows as
+            // Connections there since the revamp.
+            let shownSection = section.shownInSidebarAs
             let railNodes = nodes.filter { $0.frame.maxX <= window.frame.minX + HomeSpaceRootView.sidebarWidth + 10 }
-            if let rect = bestFrame(for: [section.rawValue], in: railNodes, visibleFrame: window.frame, prefersControlOnRow: false) {
-                return (rect, section.rawValue)
+            if let rect = bestFrame(for: [shownSection.rawValue], in: railNodes, visibleFrame: window.frame, prefersControlOnRow: false) {
+                return (rect, shownSection.rawValue)
             }
-            return (railIconFrame(for: section, in: window), section.rawValue)
+            return (railIconFrame(for: shownSection, in: window), shownSection.rawValue)
 
         case .text(let labels):
             if let rect = bestFrame(for: labels, in: nodes, visibleFrame: window.frame, prefersControlOnRow: prefersControlOnRow) {

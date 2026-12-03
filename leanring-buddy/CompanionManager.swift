@@ -124,6 +124,10 @@ final class CompanionManager: ObservableObject {
         conversationStore: conversationStore,
         clickyRoster: clickyRoster
     )
+    private lazy var settingsWindowManager = DottieSettingsWindowManager(
+        companionManager: self,
+        conversationStore: conversationStore
+    )
     /// Text the user typed for the current live turn, if it was typed rather
     /// than spoken. Live only transcribes audio, so we remember it ourselves.
     var currentLiveTurnTypedText: String?
@@ -296,6 +300,16 @@ final class CompanionManager: ObservableObject {
     func openHomeWindow() {
         NotificationCenter.default.post(name: .clickyDismissPanel, object: nil)
         homeWindowManager.showHomeWindow()
+    }
+
+    /// Opens the Settings window (its own window since the revamp), on the
+    /// page holding a section when one is named ("Voice", "Usage").
+    func openSettingsWindow(showingGroup settingsGroupTitle: String? = nil) {
+        NotificationCenter.default.post(name: .clickyDismissPanel, object: nil)
+        if let settingsGroupTitle {
+            DottieHomeNavigator.shared.requestedSettingsGroup = settingsGroupTitle
+        }
+        settingsWindowManager.showSettingsWindow()
     }
 
     /// Whether the user has completed onboarding at least once. Persisted

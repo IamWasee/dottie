@@ -240,7 +240,7 @@ final class DottieNotesBoard: ObservableObject {
 
     // MARK: - Saving
 
-    private static var notesFolderURL: URL {
+    static var notesFolderURL: URL {
         let applicationSupportURL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         return applicationSupportURL.appendingPathComponent("Dottie/Notes", isDirectory: true)
     }
