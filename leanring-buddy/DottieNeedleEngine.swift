@@ -159,6 +159,13 @@ actor DottieNeedleEngine {
         setenv("NEEDLE_TELEMETRY", "0", 1)
         setenv("DO_NOT_TRACK", "1", 1)
 
+        // Dottie's permissions go to whatever she loads, so the engine must
+        // come from inside Dottie.app and carry Dottie's own signature.
+        if let reasonNotToLoad = DottieCodeTrust.reasonNotToLoadLibrary(at: libraryURL) {
+            DottieLog.warning("Needle engine not loaded: \(public: reasonNotToLoad)")
+            lastFailureReason = "Dottie didn't load the Needle engine because \(reasonNotToLoad)."
+            return false
+        }
         guard let libraryHandle = dlopen(libraryURL.path, RTLD_NOW | RTLD_LOCAL) else {
             lastFailureReason = "Couldn't open the Needle engine: " + (dlerror().map { String(cString: $0) } ?? "unknown error")
             return false
