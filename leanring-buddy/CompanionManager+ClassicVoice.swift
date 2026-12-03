@@ -192,6 +192,8 @@ extension CompanionManager {
                 guard !Task.isCancelled else { return }
 
                 var screenCaptures: [CompanionScreenCapture] = []
+                // What Claude's tools did, for the tags under the answer in Home.
+                var toolCallRecords: [ConversationToolCallRecord] = []
                 let fullResponseText: String
                 switch talkDecision {
                 case .say(let talkerAnswer):
@@ -219,7 +221,13 @@ extension CompanionManager {
                                                                                lastScreenJobSection: lastScreenJob?.requestPromptSection(now: now) ?? ""),
                         toolDeclarations: requestToolDeclarations,
                         runTool: { functionName, functionArguments in
-                            await liveToolRunner.runTool(functionName: functionName, arguments: functionArguments)
+                            let toolResponse = await liveToolRunner.runTool(functionName: functionName, arguments: functionArguments)
+                            if let toolCallRecord = ConversationActionTagPlan.toolCallRecord(
+                                functionName: functionName, arguments: functionArguments, response: toolResponse
+                            ) {
+                                toolCallRecords.append(toolCallRecord)
+                            }
+                            return toolResponse
                         }
                     )
                 }
@@ -256,7 +264,8 @@ extension CompanionManager {
                 conversationStore.append(
                     userText: transcript,
                     clickyText: spokenText,
-                    inputKind: currentClassicTurnInputKind
+                    inputKind: currentClassicTurnInputKind,
+                    actionTags: ConversationActionTagPlan.tags(for: toolCallRecords)
                 )
                 notchPresenter.updateLiveCaption(spokenText)
 

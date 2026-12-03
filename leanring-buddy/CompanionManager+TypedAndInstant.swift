@@ -242,7 +242,8 @@ extension CompanionManager {
         voiceState = .idle
         lastTranscript = userText
         brain.record(.chat, "user: \(userText)\ndottie: \(doneText)")
-        conversationStore.append(userText: userText, clickyText: doneText, inputKind: inputKind)
+        conversationStore.append(userText: userText, clickyText: doneText, inputKind: inputKind,
+                                 actionTags: [ConversationActionTagPlan.doneOnTheMacTag])
         conversationHistory.append((userTranscript: userText, assistantResponse: doneText))
         if conversationHistory.count > Self.rememberedExchangeCount {
             conversationHistory.removeFirst(conversationHistory.count - Self.rememberedExchangeCount)
