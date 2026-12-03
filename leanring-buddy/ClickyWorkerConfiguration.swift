@@ -21,6 +21,7 @@ enum ClickyWorkerConfiguration {
     private static let placeholderWorkerBaseURL = "https://your-worker-name.your-subdomain.workers.dev"
     /// Set from Settings when the app wasn't built with an address.
     static let userWorkerBaseURLDefaultsKey = "clickyWorkerBaseURL"
+    /// Where older versions kept the secret typed in Settings; now only read once to move it to the Keychain.
     static let userAppSharedSecretDefaultsKey = "clickyAppSharedSecret"
     private static let installIdentifierDefaultsKey = "dottieInstallIdentifier"
 
@@ -51,10 +52,54 @@ enum ClickyWorkerConfiguration {
 
     /// The shared secret from Settings, else the one Dottie was built with.
     static var appSharedSecret: String? {
-        let savedSecret = UserDefaults.standard.string(forKey: userAppSharedSecretDefaultsKey)?
-            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let savedSecret = userAppSharedSecret.trimmingCharacters(in: .whitespacesAndNewlines)
         return savedSecret.isEmpty ? AppBundleConfiguration.stringValue(forKey: "ClickyAppSharedSecret") : savedSecret
     }
+
+    /// Where the secret typed in Settings is kept: the login Keychain. It
+    /// used to be in UserDefaults, a plain .plist any app could read.
+    private static let userAppSharedSecretKeychainServer = "Dottie server"
+    private static let userAppSharedSecretKeychainName = "app-secret"
+
+    /// The secret typed in Settings ("" when none). Setting "" removes it.
+    static var userAppSharedSecret: String {
+        get {
+            _ = movedUserAppSharedSecretOutOfUserDefaults
+            // UserDefaults only still has one when the Keychain refused it.
+            return DottieToolsKeychain.value(server: userAppSharedSecretKeychainServer, name: userAppSharedSecretKeychainName)
+                ?? UserDefaults.standard.string(forKey: userAppSharedSecretDefaultsKey)
+                ?? ""
+        }
+        set {
+            _ = movedUserAppSharedSecretOutOfUserDefaults
+            if DottieToolsKeychain.setValue(newValue, server: userAppSharedSecretKeychainServer, name: userAppSharedSecretKeychainName) {
+                UserDefaults.standard.removeObject(forKey: userAppSharedSecretDefaultsKey)
+            } else {
+                // The Keychain refused it: keep it where it used to be, so it still works.
+                UserDefaults.standard.set(newValue, forKey: userAppSharedSecretDefaultsKey)
+            }
+        }
+    }
+
+    /// Moves a secret saved by an older Dottie from UserDefaults into the
+    /// Keychain, once per launch (a static let runs its closure once, safely
+    /// from any thread), and removes the UserDefaults copy once the Keychain
+    /// has it.
+    private static let movedUserAppSharedSecretOutOfUserDefaults: Void = {
+        let outcome = DottieSecretMove.move(
+            oldCopy: UserDefaults.standard.string(forKey: userAppSharedSecretDefaultsKey),
+            keychainValue: DottieToolsKeychain.value(server: userAppSharedSecretKeychainServer, name: userAppSharedSecretKeychainName),
+            saveInKeychain: { secret in
+                DottieToolsKeychain.setValue(secret, server: userAppSharedSecretKeychainServer, name: userAppSharedSecretKeychainName)
+            }
+        )
+        if DottieSecretMove.removesOldCopy(outcome) {
+            UserDefaults.standard.removeObject(forKey: userAppSharedSecretDefaultsKey)
+            DottieLog.notice("Moved the server's app secret from UserDefaults into the Keychain")
+        } else if outcome == .keychainRefusedKeepOldCopy {
+            DottieLog.warning("The Keychain refused the server's app secret, so it stays in UserDefaults")
+        }
+    }()
 
     /// This copy of Dottie's own id, made up the first time it's needed and
     /// kept from then on. The Worker counts each install's requests for the
