@@ -123,6 +123,8 @@ final class CompanionManager: ObservableObject {
     /// macOS notifications when a Dot finishes or needs an answer.
     let dotNotifications = ClickyNotifications()
     lazy var notchWindowManager = NotchWindowManager(notchPresenter: notchPresenter)
+    /// The Dots dock on the right edge of the screen.
+    lazy var dotsDockWindowManager = DottieDotsDockWindowManager(clickyRoster: clickyRoster)
     private lazy var homeWindowManager = HomeWindowManager(
         companionManager: self,
         conversationStore: conversationStore,

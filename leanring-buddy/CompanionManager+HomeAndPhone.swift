@@ -423,6 +423,13 @@ extension CompanionManager {
                 self?.updateNotchDotSummaries()
             }
         updateNotchDotSummaries()
+        dotsDockWindowManager.start(isScreenJobRunning: { [weak self] in
+            self?.screenTaskRunner.isRunning ?? false
+        }, onOpenInHome: { [weak self] agentID, dotTabIndex in
+            guard let self else { return }
+            self.clickyRoster.requestShowInHome(agentID: agentID, tabIndex: dotTabIndex)
+            self.openHomeWindow()
+        })
 
         notchPresenter.onOpenDot = { [weak self] agentID in
             guard let self else { return }

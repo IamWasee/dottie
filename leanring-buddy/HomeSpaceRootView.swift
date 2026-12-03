@@ -440,6 +440,7 @@ struct HomeSettingsView: View {
     // Same keys ClickyDictationController reads.
     @AppStorage("clickyDictationEnabled") private var isDictationEnabled = true
     @AppStorage(ClickyNotifications.enabledDefaultsKey) private var areDotNotificationsEnabled = true
+    @AppStorage(DottieDotsDockModel.isEnabledDefaultsKey) private var isDotsDockEnabled = true
     @AppStorage(ScreenAnnotationManager.enabledDefaultsKey) private var isScreenAnnotationEnabled = true
     @AppStorage(ClickyDictationController.customWordsDefaultsKey) private var dictationCustomWords = ""
     @AppStorage(ClickyWorkerConfiguration.userWorkerBaseURLDefaultsKey) private var userWorkerBaseURL = ""
@@ -543,6 +544,11 @@ struct HomeSettingsView: View {
                         ))
                         .labelsHidden()
                         .toggleStyle(.switch)
+                    }
+                    settingsRow(label: "Show working Dots on the right edge") {
+                        Toggle("", isOn: $isDotsDockEnabled)
+                            .labelsHidden()
+                            .toggleStyle(.switch)
                     }
                     settingsRow(label: "Keep the blue cursor visible") {
                         Toggle("", isOn: Binding(

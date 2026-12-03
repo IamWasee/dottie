@@ -57,6 +57,9 @@ struct HomeClickysView: View {
             isShowingNewDotSheet = false
             selectedAgentID = requestedAgentID
             listFilter = .all
+            if let requestedTabIndex = clickyRoster.dotTabIndexRequestedInHome {
+                selectedTabIndex = requestedTabIndex
+            }
             clickyRoster.clearHomeRequest()
         }
     }

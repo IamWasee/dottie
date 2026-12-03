@@ -143,6 +143,8 @@ final class ClickyRoster: ObservableObject {
     /// Set when something (the notch) asks Home to show a Dot's chat; Home
     /// clears it once it has.
     @Published private(set) var agentIDRequestedInHome: UUID?
+    /// The tab Home opens that Dot on (the dock card's Message opens Chat).
+    private(set) var dotTabIndexRequestedInHome: Int?
     /// Helpers the user deleted since launch, so Dottie can say so instead
     /// of looking for them.
     private(set) var recentlyDeletedAgentNames: [String] = []
@@ -291,12 +293,14 @@ final class ClickyRoster: ObservableObject {
 
     /// Asks Home to open this Dot's chat (Home shows it when it next
     /// appears, or right away if it's open).
-    func requestShowInHome(agentID: UUID) {
+    func requestShowInHome(agentID: UUID, tabIndex: Int? = nil) {
+        dotTabIndexRequestedInHome = tabIndex
         agentIDRequestedInHome = agentID
     }
 
     func clearHomeRequest() {
         agentIDRequestedInHome = nil
+        dotTabIndexRequestedInHome = nil
     }
 
     func revealWorkspaceInFinder(for agent: ClickyAgent) {
