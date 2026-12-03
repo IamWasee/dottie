@@ -11,6 +11,7 @@
 //
 
 import AppKit
+import Combine
 import SwiftUI
 
 /// Logs the keys pressed in Dottie's own windows while recording, as key
