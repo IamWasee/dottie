@@ -232,7 +232,8 @@ struct CognitoBoardStyleTests {
         // step added with earlier plain work relaxed.
         var onScreen = [DottieFigure(shape: .board(rect: board))]
         onScreen = DottieDrawingOverlayManager.relaxingEarlierWorkOnBoards(onScreen) + firstStep.figures
-        #expect(onScreen.dropFirst().allSatisfy(\.showsFreshPen), "the newest step writes in blue")
+        let newestStepWritesInBlue = onScreen.dropFirst().allSatisfy { figure in figure.showsFreshPen }
+        #expect(newestStepWritesInBlue, "the newest step writes in blue")
         onScreen = DottieDrawingOverlayManager.relaxingEarlierWorkOnBoards(onScreen) + secondStep.figures
 
         let firstStepFigures = onScreen.filter { figure in firstStep.figures.contains { $0.id == figure.id } }
