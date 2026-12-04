@@ -184,7 +184,7 @@ final class DottieNotesBoard: ObservableObject {
     private func applyPageStyle(to panel: NSPanel?) {
         guard let panel else { return }
         panel.appearance = NSAppearance(named: pageStyle.isDark ? .darkAqua : .aqua)
-        panel.backgroundColor = NSDottieInk.color(hex: pageStyle.backgroundHex)
+        panel.backgroundColor = NSColor(DottieInk.color(hex: pageStyle.backgroundHex))
     }
 
     // MARK: - The window

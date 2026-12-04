@@ -290,19 +290,13 @@ struct HomeSkillsView: View {
     }
 
     private var emptySearch: some View {
-        VStack(spacing: 10) {
-            DottieEyesBadge(size: 48, cornerRadius: 14)
-            Text(searchText.isEmpty ? "Nothing here yet" : "No skills match \u{201C}\(searchText)\u{201D}")
-                .dottieTextStyle(.headline)
-                .foregroundColor(DS.Colors.textPrimary)
-            Text("Dottie can write a skill for it from a short description.")
-                .dottieTextStyle(.body)
-                .foregroundColor(DS.Colors.textSecondary)
-            DottieKitButton(title: "Ask Dottie to make one", systemImageName: "sparkles", kind: .primary) {
-                skillDescriptionForDottie = searchText
-            }
-        }
-        .frame(maxWidth: .infinity)
+        DottieEmptyState(
+            message: searchText.isEmpty ? "Nothing here yet" : "No skills match \u{201C}\(searchText)\u{201D}",
+            detail: "Dottie can write a skill for it from a short description.",
+            actionTitle: "Ask Dottie to make one",
+            actionSystemImageName: "sparkles",
+            action: { skillDescriptionForDottie = searchText }
+        )
         .padding(.top, 80)
     }
 

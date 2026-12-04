@@ -73,46 +73,27 @@ final class MenuBarPanelManager: NSObject {
 
     /// Draws Dottie's cursor with her little dot beside it, the same marks as
     /// the app icon, as a template image so macOS tints it for the menu bar.
+    /// The revamp's menu bar icon (design step 8, MENUBAR_SVG in
+    /// 98-states-assets.js): a cursor with Dottie's dot beside its tip, on an
+    /// 18 pt grid, drawn black and used as a template so macOS tints it for
+    /// light and dark menu bars.
     private func makeClickyMenuBarIcon() -> NSImage {
         let iconSize: CGFloat = 18
         let image = NSImage(size: NSSize(width: iconSize, height: iconSize), flipped: true) { _ in
-            // The cursor outline lives in a 52 x 72 artwork space (the size of
-            // the cursor art), so it's scaled down to about 14.5pt tall here.
-            let artworkScale: CGFloat = 14.5 / 72
-            let artworkOffset = CGPoint(x: 2.87, y: 1.85)
-            func iconPoint(_ artworkX: CGFloat, _ artworkY: CGFloat) -> CGPoint {
-                CGPoint(x: artworkOffset.x + artworkX * artworkScale, y: artworkOffset.y + artworkY * artworkScale)
-            }
-
-            // The outline's corners are quadratic curves; NSBezierPath only
-            // takes cubic ones, so each is converted with the 2/3 rule.
+            // The design's path, point for point (SVG's y runs down, like this flipped image).
             let cursorPath = NSBezierPath()
-            func addQuadraticCurve(to endPoint: CGPoint, controlPoint: CGPoint) {
-                let startPoint = cursorPath.currentPoint
-                let firstCubicControlPoint = CGPoint(
-                    x: startPoint.x + 2.0 / 3.0 * (controlPoint.x - startPoint.x),
-                    y: startPoint.y + 2.0 / 3.0 * (controlPoint.y - startPoint.y)
-                )
-                let secondCubicControlPoint = CGPoint(
-                    x: endPoint.x + 2.0 / 3.0 * (controlPoint.x - endPoint.x),
-                    y: endPoint.y + 2.0 / 3.0 * (controlPoint.y - endPoint.y)
-                )
-                cursorPath.curve(to: endPoint, controlPoint1: firstCubicControlPoint, controlPoint2: secondCubicControlPoint)
-            }
-
-            cursorPath.move(to: iconPoint(4.56, 3.18))
-            cursorPath.line(to: iconPoint(46.59, 47.46))
-            addQuadraticCurve(to: iconPoint(45.52, 49.64), controlPoint: iconPoint(49, 50))
-            // The cursor's curved underside.
-            addQuadraticCurve(to: iconPoint(3.33, 68.63), controlPoint: iconPoint(20, 47))
-            addQuadraticCurve(to: iconPoint(1.54, 68), controlPoint: iconPoint(1.5, 71))
-            cursorPath.line(to: iconPoint(2.46, 4))
-            addQuadraticCurve(to: iconPoint(4.56, 3.18), controlPoint: iconPoint(2.5, 1))
+            cursorPath.move(to: CGPoint(x: 3, y: 2))
+            cursorPath.line(to: CGPoint(x: 3, y: 14.5))
+            cursorPath.line(to: CGPoint(x: 6.3, y: 11.4))
+            cursorPath.line(to: CGPoint(x: 8.7, y: 16.5))
+            cursorPath.line(to: CGPoint(x: 10.8, y: 15.5))
+            cursorPath.line(to: CGPoint(x: 8.4, y: 10.5))
+            cursorPath.line(to: CGPoint(x: 13, y: 10.5))
             cursorPath.close()
 
-            let dotRadius: CGFloat = 1.75
+            let dotRadius: CGFloat = 2.6
             let dotPath = NSBezierPath(ovalIn: NSRect(
-                x: 14.6 - dotRadius, y: 14.4 - dotRadius, width: dotRadius * 2, height: dotRadius * 2
+                x: 14.6 - dotRadius, y: 13.8 - dotRadius, width: dotRadius * 2, height: dotRadius * 2
             ))
 
             NSColor.black.setFill()

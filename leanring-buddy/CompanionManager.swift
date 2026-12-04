@@ -125,6 +125,8 @@ final class CompanionManager: ObservableObject {
     lazy var notchWindowManager = NotchWindowManager(notchPresenter: notchPresenter)
     /// The Dots dock on the right edge of the screen.
     lazy var dotsDockWindowManager = DottieDotsDockWindowManager(clickyRoster: clickyRoster)
+    /// The revamp's first run window (design step 8), shown until onboarding is done.
+    lazy var firstRunWindowManager = DottieFirstRunWindowManager(companionManager: self)
     private lazy var homeWindowManager = HomeWindowManager(
         companionManager: self,
         conversationStore: conversationStore,
