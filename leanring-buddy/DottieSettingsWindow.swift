@@ -1,0 +1,581 @@
+//
+//  DottieSettingsWindow.swift
+//  leanring-buddy
+//
+//  The revamp's Settings window (design/README.md step 2, the plugin's
+//  80-settings.js): its own Mac window, opened from the gear beside the
+//  account row in Home's sidebar, cmd+, or Dottie herself. Account and ten
+//  groups on the left, each with a coloured icon tile; the group's settings
+//  in rounded cards on the right. Usage and plan lives here now, not in
+//  Home. The settings themselves are HomeSettingsView's sections, shown a
+//  page at a time, so every switch keeps working as before.
+//
+
+import AppKit
+import SwiftUI
+
+/// One page of the Settings window, in the order the sidebar lists them.
+enum DottieSettingsPage: String, CaseIterable, Identifiable {
+    case account = "Account"
+    case usageAndPlan = "Usage and plan"
+    case general = "General"
+    case voice = "Voice"
+    case shortcuts = "Shortcuts"
+    case permissions = "Permissions"
+    case privacyAndMemory = "Privacy and memory"
+    case workingOnItsOwn = "Working on its own"
+    case updates = "Updates"
+    case checkEverything = "Check everything"
+    case about = "About"
+
+    var id: String { rawValue }
+
+    /// The usage section's title, for "Upgrade" and the daily cost report.
+    static let usageGroupTitle = "Usage"
+
+    /// The ten groups under the account row.
+    static var groupPages: [DottieSettingsPage] {
+        allCases.filter { $0 != .account }
+    }
+
+    /// The HomeSettingsView sections each page shows, by their titles
+    /// (which DottieSelfKnowledge also uses to open a section).
+    var settingsGroupTitles: Set<String> {
+        switch self {
+        case .account: return ["Helpers: Claude via MausBot"]
+        case .usageAndPlan: return [Self.usageGroupTitle]
+        case .general: return ["Appearance", "Everyday", "Dictation", "Connection"]
+        case .voice: return ["Voice"]
+        case .shortcuts: return ["Shortcuts"]
+        case .permissions: return ["Permissions"]
+        case .privacyAndMemory: return ["Instant commands", "Instant replays", "History"]
+        case .workingOnItsOwn: return ["Working on its own", "Using your Mac"]
+        case .updates: return ["Updates"]
+        case .checkEverything: return ["Check everything"]
+        case .about: return []
+        }
+    }
+
+    /// The page holding a settings section, like Voice for "Voice" or
+    /// General for "Dictation".
+    static func page(containingGroupTitle groupTitle: String) -> DottieSettingsPage? {
+        allCases.first { $0.settingsGroupTitles.contains(groupTitle) }
+            ?? allCases.first { $0.rawValue == groupTitle }
+    }
+
+    var systemImageName: String {
+        switch self {
+        case .account: return "person.crop.circle"
+        case .usageAndPlan: return "chart.bar.fill"
+        case .general: return "gearshape.fill"
+        case .voice: return "speaker.wave.2.fill"
+        case .shortcuts: return "keyboard"
+        case .permissions: return "lock.fill"
+        case .privacyAndMemory: return "hand.raised.fill"
+        case .workingOnItsOwn: return "repeat"
+        case .updates: return "arrow.down.circle.fill"
+        case .checkEverything: return "checkmark"
+        case .about: return "info"
+        }
+    }
+
+    /// Which Dot colour family the group's icon tile uses (80-settings.js,
+    /// SETTINGS_GROUPS), an index into DotPalette.all.
+    var iconTileColourFamilyIndex: Int {
+        switch self {
+        case .account, .usageAndPlan: return 5 // teal
+        case .general: return 7 // indigo
+        case .voice: return 9 // pink
+        case .shortcuts: return 8 // violet
+        case .permissions: return 0 // coral
+        case .privacyAndMemory: return 6 // sky
+        case .workingOnItsOwn: return 1 // amber
+        case .updates: return 4 // mint
+        case .checkEverything: return 3 // lime
+        case .about: return 2 // lemon
+        }
+    }
+}
+
+// MARK: - Window
+
+/// Owns the Settings window, made the first time it's opened and kept
+/// after it's closed, like Home's window.
+final class DottieSettingsWindowManager: NSObject, NSWindowDelegate {
+    private let companionManager: CompanionManager
+    private let conversationStore: ConversationStore
+    private(set) var settingsWindow: NSWindow?
+
+    init(companionManager: CompanionManager, conversationStore: ConversationStore) {
+        self.companionManager = companionManager
+        self.conversationStore = conversationStore
+    }
+
+    func showSettingsWindow() {
+        if settingsWindow == nil {
+            let window = NSWindow(
+                contentRect: NSRect(x: 0, y: 0, width: 820, height: 620),
+                styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+                backing: .buffered,
+                defer: false
+            )
+            window.title = "Settings"
+            window.titleVisibility = .hidden
+            window.titlebarAppearsTransparent = true
+            window.isReleasedWhenClosed = false
+            window.minSize = NSSize(width: 700, height: 460)
+            window.contentView = NSHostingView(rootView: DottieSettingsRootView(
+                companionManager: companionManager,
+                conversationStore: conversationStore
+            ))
+            window.center()
+            window.delegate = self
+            settingsWindow = window
+        }
+
+        // Opened from Home, the menu bar or by voice: Dottie may not be the
+        // active app, so it activates for the window to come forward.
+        NSApp.activate(ignoringOtherApps: true)
+        settingsWindow?.makeKeyAndOrderFront(nil)
+    }
+}
+
+// MARK: - Root view
+
+struct DottieSettingsRootView: View {
+    @ObservedObject var companionManager: CompanionManager
+    @ObservedObject var conversationStore: ConversationStore
+    @State private var selectedPage: DottieSettingsPage = .general
+    @State private var settingsSearchText = ""
+    @State private var groupToScrollTo: String?
+
+    static let sidebarWidth: CGFloat = 210
+
+    var body: some View {
+        HStack(spacing: 0) {
+            sidebar
+            Rectangle()
+                .fill(DS.Colors.borderSubtle)
+                .frame(width: 1)
+                .ignoresSafeArea()
+            pageArea
+        }
+        .background(DS.Colors.background.ignoresSafeArea())
+        .onReceive(DottieHomeNavigator.shared.$requestedSettingsGroup) { requestedGroup in
+            // Dottie (or Upgrade, or the cost report) asked for a section:
+            // open its page, clear a search that could hide it, scroll to it.
+            guard let requestedGroup else { return }
+            DottieHomeNavigator.shared.requestedSettingsGroup = nil
+            settingsSearchText = ""
+            if let requestedPage = DottieSettingsPage.page(containingGroupTitle: requestedGroup) {
+                selectedPage = requestedPage
+            }
+            groupToScrollTo = requestedGroup
+        }
+    }
+
+    // MARK: Sidebar
+
+    private var sidebar: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            DottieSettingsSearchField(searchText: $settingsSearchText)
+                .padding(.horizontal, 4)
+                .padding(.top, 22)
+
+            ScrollView(.vertical, showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 2) {
+                    DottieSettingsAccountRow(isSelected: isShowing(.account)) {
+                        show(.account)
+                    }
+                    Color.clear.frame(height: 6)
+                    ForEach(DottieSettingsPage.groupPages) { page in
+                        DottieSettingsGroupRow(page: page, isSelected: isShowing(page)) {
+                            show(page)
+                        }
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, 8)
+        .frame(width: Self.sidebarWidth - 1)
+        .frame(maxHeight: .infinity, alignment: .top)
+        .background(DS.Colors.surface1.ignoresSafeArea())
+    }
+
+    private func isShowing(_ page: DottieSettingsPage) -> Bool {
+        settingsSearchText.isEmpty && selectedPage == page
+    }
+
+    private func show(_ page: DottieSettingsPage) {
+        settingsSearchText = ""
+        selectedPage = page
+    }
+
+    // MARK: Page
+
+    private var pageArea: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            // The page title sits in the title bar's row, like System Settings.
+            Text(settingsSearchText.isEmpty ? selectedPage.rawValue : "Search results")
+                .dottieTextStyle(.headline)
+                .foregroundColor(DS.Colors.textPrimary)
+                .padding(.horizontal, 28)
+                .frame(height: 52)
+            pageContent
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        }
+        .ignoresSafeArea(edges: .top)
+    }
+
+    @ViewBuilder
+    private var pageContent: some View {
+        if !settingsSearchText.isEmpty {
+            settingsSections(showing: nil, pageHeader: nil)
+        } else {
+            switch selectedPage {
+            case .about:
+                DottieSettingsAboutPage(openUpdates: { show(.updates) })
+            case .account:
+                settingsSections(showing: selectedPage.settingsGroupTitles, pageHeader: AnyView(DottieSettingsAccountHeader()))
+            case .usageAndPlan:
+                settingsSections(showing: selectedPage.settingsGroupTitles, pageHeader: AnyView(DottieSettingsPlanCard()))
+            default:
+                settingsSections(showing: selectedPage.settingsGroupTitles, pageHeader: nil)
+            }
+        }
+    }
+
+    private func settingsSections(showing visibleGroupTitles: Set<String>?, pageHeader: AnyView?) -> some View {
+        HomeSettingsView(
+            companionManager: companionManager,
+            conversationStore: conversationStore,
+            shortcutMonitor: companionManager.globalPushToTalkShortcutMonitor,
+            visibleGroupTitles: visibleGroupTitles,
+            settingsSearchText: settingsSearchText,
+            groupToScrollTo: $groupToScrollTo,
+            pageHeader: pageHeader
+        )
+        // A new page starts at its top rather than the last page's scroll spot.
+        .id(settingsSearchText.isEmpty ? selectedPage.rawValue : "search")
+    }
+}
+
+// MARK: - Sidebar pieces
+
+/// The search field at the top of the sidebar (28 pt, surface 2, 7 pt radius).
+private struct DottieSettingsSearchField: View {
+    @Binding var searchText: String
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 12))
+                .foregroundColor(DS.Colors.textTertiary)
+            TextField("Search", text: $searchText)
+                .textFieldStyle(.plain)
+                .dottieTextStyle(.body)
+            if !searchText.isEmpty {
+                Button {
+                    searchText = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 12))
+                        .foregroundColor(DS.Colors.textTertiary)
+                }
+                .buttonStyle(.plain)
+                .pointerCursor()
+                .help("Clear search")
+            }
+        }
+        .padding(.horizontal, 8)
+        .frame(height: 28)
+        .background(
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .fill(DS.Colors.surface2)
+        )
+    }
+}
+
+/// The account row at the top of the groups: avatar, name and plan.
+/// Accounts aren't built yet, so it shows the Mac's own user name.
+private struct DottieSettingsAccountRow: View {
+    let isSelected: Bool
+    let action: () -> Void
+    @State private var isHovered = false
+
+    var body: some View {
+        let userName = DottieSettingsAccountRow.userName
+        return Button(action: action) {
+            HStack(spacing: 10) {
+                DottieSettingsAvatar(userName: userName, size: 32)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(userName)
+                        .dottieTextStyle(.bodyEmphasised)
+                        .foregroundColor(DS.Colors.textPrimary)
+                        .lineLimit(1)
+                    Text("Free plan")
+                        .dottieTextStyle(.caption)
+                        .foregroundColor(DS.Colors.textTertiary)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.leading, 8)
+            .frame(height: 48)
+            .background(
+                RoundedRectangle(cornerRadius: DSRadius.medium, style: .continuous)
+                    .fill(isSelected ? DS.Colors.accentSubtle : (isHovered ? DS.Colors.surface2 : Color.clear))
+            )
+            .contentShape(RoundedRectangle(cornerRadius: DSRadius.medium, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering in isHovered = hovering }
+        .pointerCursor()
+        .accessibilityLabel(Text("Account"))
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+
+    static var userName: String {
+        NSFullUserName().isEmpty ? "You" : NSFullUserName()
+    }
+}
+
+/// A round avatar with the first letter of the name, on the accent tint.
+private struct DottieSettingsAvatar: View {
+    let userName: String
+    let size: CGFloat
+
+    var body: some View {
+        ZStack {
+            Circle().fill(DS.Colors.accentSubtle)
+            Text(String(userName.prefix(1)).uppercased())
+                .font(.system(size: size * 0.42, weight: .semibold))
+                .foregroundColor(DS.Colors.accentText)
+        }
+        .frame(width: size, height: size)
+        .accessibilityHidden(true)
+    }
+}
+
+/// One group in the sidebar: a 20 pt coloured tile with a white icon, then
+/// the group's name; accent tint when it's the page showing.
+private struct DottieSettingsGroupRow: View {
+    let page: DottieSettingsPage
+    let isSelected: Bool
+    let action: () -> Void
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 5, style: .continuous)
+                        .fill(DotPalette.all[page.iconTileColourFamilyIndex][3])
+                    Image(systemName: page.systemImageName)
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundColor(.white)
+                }
+                .frame(width: 20, height: 20)
+                Text(page.rawValue)
+                    .dottieTextStyle(isSelected ? .bodyEmphasised : .body)
+                    .foregroundColor(isSelected ? DS.Colors.accentText : DS.Colors.textPrimary)
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+            }
+            .padding(.leading, 8)
+            .frame(height: 28)
+            .background(
+                RoundedRectangle(cornerRadius: DSRadius.small, style: .continuous)
+                    .fill(isSelected ? DS.Colors.accentSubtle : (isHovered ? DS.Colors.surface2 : Color.clear))
+            )
+            .contentShape(RoundedRectangle(cornerRadius: DSRadius.small, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering in isHovered = hovering }
+        .pointerCursor()
+        .accessibilityLabel(Text(page.rawValue))
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+}
+
+// MARK: - Page pieces
+
+/// A heading (optional) over a rounded card of rows, for the pages that
+/// aren't HomeSettingsView sections (80-settings.js, "Form group").
+private struct DottieSettingsFormGroup<Rows: View>: View {
+    var heading: String?
+    @ViewBuilder var rows: () -> Rows
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if let heading {
+                Text(heading)
+                    .dottieTextStyle(.bodyEmphasised)
+                    .foregroundColor(DS.Colors.textPrimary)
+            }
+            VStack(alignment: .leading, spacing: 0) {
+                rows()
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: DSRadius.large, style: .continuous)
+                    .fill(DS.Colors.surface1)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: DSRadius.large, style: .continuous)
+                    .stroke(DS.Colors.borderSubtle, lineWidth: 1)
+            )
+            .clipShape(RoundedRectangle(cornerRadius: DSRadius.large, style: .continuous))
+        }
+    }
+}
+
+/// One form row: a label with an optional line under it, and a control.
+private struct DottieSettingsFormRow<Control: View>: View {
+    let label: String
+    var detail: String?
+    var labelStyle: DottieTextStyle = .body
+    @ViewBuilder var control: () -> Control
+
+    var body: some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(label)
+                    .dottieTextStyle(labelStyle)
+                    .foregroundColor(DS.Colors.textPrimary)
+                if let detail {
+                    Text(detail)
+                        .dottieTextStyle(.caption)
+                        .foregroundColor(DS.Colors.textTertiary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            Spacer(minLength: 0)
+            control()
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+    }
+}
+
+/// A form row that opens something: the whole row is the button.
+private struct DottieSettingsLinkRow: View {
+    let label: String
+    let action: () -> Void
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            DottieSettingsFormRow(label: label) {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundColor(DS.Colors.textTertiary)
+            }
+            .background(isHovered ? DS.Colors.surface2 : Color.clear)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering in isHovered = hovering }
+        .pointerCursor()
+    }
+}
+
+/// Usage and plan's top card: the plan and the way to upgrade. Plans and
+/// payment arrive with Dottie accounts (the accounts plan), so Upgrade
+/// is shown but can't be pressed yet.
+private struct DottieSettingsPlanCard: View {
+    var body: some View {
+        DottieSettingsFormGroup {
+            DottieSettingsFormRow(
+                label: "Free plan",
+                detail: "Pro and Max plans open when Dottie accounts arrive.",
+                labelStyle: .headline
+            ) {
+                DottieKitButton(title: "Upgrade", kind: .primary, action: {})
+                    .disabled(true)
+                    .opacity(0.5)
+                    .help("Plans open when Dottie accounts arrive")
+            }
+        }
+    }
+}
+
+/// Account's top: the avatar, name and plan. Sign-in comes with accounts,
+/// so for now it's the Mac's own user.
+private struct DottieSettingsAccountHeader: View {
+    var body: some View {
+        VStack(alignment: .leading, spacing: 20) {
+            HStack(spacing: 14) {
+                DottieSettingsAvatar(userName: DottieSettingsAccountRow.userName, size: 56)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(DottieSettingsAccountRow.userName)
+                        .dottieTextStyle(.title3)
+                        .foregroundColor(DS.Colors.textPrimary)
+                    Text("This Mac · Free plan")
+                        .dottieTextStyle(.body)
+                        .foregroundColor(DS.Colors.textSecondary)
+                }
+            }
+            DottieSettingsFormGroup {
+                DottieSettingsFormRow(label: "Name") {
+                    Text(DottieSettingsAccountRow.userName)
+                        .dottieTextStyle(.body)
+                        .foregroundColor(DS.Colors.textSecondary)
+                }
+                DottieDivider()
+                DottieSettingsFormRow(label: "Plan", detail: "Usage is in Usage and plan.") {
+                    Text("Free")
+                        .dottieTextStyle(.body)
+                        .foregroundColor(DS.Colors.textSecondary)
+                }
+            }
+        }
+    }
+}
+
+/// About: Dottie's face, name and version, and where to read more.
+private struct DottieSettingsAboutPage: View {
+    let openUpdates: () -> Void
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                VStack(spacing: 8) {
+                    DottieEyesBadge(size: 64, cornerRadius: 18)
+                    Text("Dottie")
+                        .dottieTextStyle(.title3)
+                        .foregroundColor(DS.Colors.textPrimary)
+                    Text(Self.versionText)
+                        .dottieTextStyle(.body)
+                        .foregroundColor(DS.Colors.textSecondary)
+                }
+                .padding(.top, 16)
+                .frame(maxWidth: .infinity)
+
+                DottieSettingsFormGroup {
+                    DottieSettingsLinkRow(label: "Updates", action: openUpdates)
+                    DottieDivider()
+                    DottieSettingsLinkRow(label: "Dottie's website") {
+                        if let websiteURL = URL(string: "https://dottie-site.vercel.app") {
+                            NSWorkspace.shared.open(websiteURL)
+                        }
+                    }
+                    DottieDivider()
+                    DottieSettingsLinkRow(label: "Release notes") {
+                        if let releasesURL = URL(string: "https://github.com/IamWasee/dottie-releases/releases") {
+                            NSWorkspace.shared.open(releasesURL)
+                        }
+                    }
+                }
+            }
+            .padding(.horizontal, 28)
+            .padding(.top, 8)
+            .padding(.bottom, 24)
+        }
+    }
+
+    private static var versionText: String {
+        let shortVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? DottieUpdater.currentVersion
+        let buildNumber = Bundle.main.infoDictionary?["CFBundleVersion"] as? String
+        return buildNumber.map { "Version \(shortVersion) (\($0))" } ?? "Version \(shortVersion)"
+    }
+}

@@ -5,7 +5,7 @@ Everything an agent needs to apply the revamp to the app is in this folder. Star
 | File | What it is |
 |---|---|
 | `brief.md` | The designer brief: product, rules, every surface, flows, states, tokens, motion |
-| `DesignTokens.swift` | Colours, Dot palette, spacing and radii exported from the Figma file |
+| `../leanring-buddy/DesignTokens.swift` | Colours, Dot palette, spacing and radii exported from the Figma file (moved into the app in step 1) |
 | `figma-builder/src/*.js` | The Figma plugin that drew every screen. **This is the exact spec**: sizes, padding, colours (by token name), copy and layout for each frame |
 | `figma-builder/tests/mock-run.js` | Smoke test for the plugin (`cd figma-builder && ./build.sh && node tests/mock-run.js`) |
 

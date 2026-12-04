@@ -32,7 +32,9 @@ struct DottieDrawing: Identifiable, Equatable {
 /// A pen color for teaching drawings. Gold is Dottie's gold-to-purple
 /// marker; the rest are flat chalk colors for telling things apart.
 /// On the white teaching board each one becomes a muted Cognito color
-/// (`paperHex`): grey for the plain pen, color only where it means something.
+/// (`paperHex`): the plain pen writes in Dottie's blue while it's the
+/// newest thing and goes grey after, and a color is kept only where it
+/// means something (design step 7, 95-drawing-example.js).
 enum DottieInk: String, CaseIterable {
     case gold, white, grey, red, blue, green, yellow, pink, purple, orange
 
@@ -52,12 +54,13 @@ enum DottieInk: String, CaseIterable {
     }
 
     /// The colors Cognito uses on white, sampled from its videos: dark grey
-    /// for working, light grey for axes and lines, maroon for the "act on
-    /// this" mark (minus signs, crossings out), and muted accents.
+    /// for working, the revamp's old-work grey for axes and lines, maroon
+    /// for the "act on this" mark (minus signs, crossings out), and muted
+    /// accents.
     var paperHex: Int {
         switch self {
         case .white: return 0x585858
-        case .grey: return 0x9F9F9F
+        case .grey: return 0x8E8E93
         case .gold: return 0xC9A24F
         case .red: return 0x92375D
         case .pink: return 0xB5487A
@@ -69,8 +72,12 @@ enum DottieInk: String, CaseIterable {
         }
     }
 
-    /// The plain pens; every other ink is an accent that relaxes to grey.
+    /// The plain pens; every other ink is an accent that keeps its color.
     var isAccent: Bool { self != .white && self != .grey }
+
+    /// The plain pen's color on the board while it draws the newest thing:
+    /// Dottie's accent blue (the revamp's #0066CC).
+    static let freshPaperHex = 0x0066CC
 
     func color(onPaper: Bool) -> Color {
         guard onPaper else { return color }
@@ -219,7 +226,7 @@ enum DottieInkText {
 }
 
 /// One piece of a teaching drawing (explain_on_screen): a pen stroke, a
-/// dot, a filled area, handwritten text, or the dark board it all sits on.
+/// dot, a filled area, handwritten text, or the white board it all sits on.
 /// Points are global AppKit coordinates (bottom-left origin).
 struct DottieFigure: Identifiable, Equatable {
     enum Shape: Equatable {
@@ -239,25 +246,50 @@ struct DottieFigure: Identifiable, Equatable {
     /// Seconds after it's added before the pen starts on it.
     var delay: Double = 0
     var drawDuration: Double = 0.6
-    /// An accent from an earlier step on the board, gone back to grey the
-    /// way Cognito lets a highlight relax once the next thing is drawn.
+    /// Plain-pen work from before the newest thing on the board, gone from
+    /// Dottie's blue to grey. Colors the model picked never relax: each one
+    /// keeps its meaning for the whole drawing.
     var isRelaxed = false
+    /// How long a plain pen stays blue on the board after it's added: until
+    /// the next thing in its step starts. nil keeps it blue until the next
+    /// step relaxes it.
+    var freshPenSeconds: Double?
 
-    /// The ink it shows in now: a relaxed accent writes in the working grey
-    /// (text) or the line grey (everything else).
-    var shownInk: DottieInk {
-        guard isRelaxed, ink.isAccent else { return ink }
-        if case .text = shape { return .white }
-        return .grey
+    var isBoard: Bool {
+        if case .board = shape { return true }
+        return false
     }
 
-    /// This figure with its accent relaxed; boards and plain pens stay.
+    /// Whether it writes in Dottie's blue on the board right now.
+    var showsFreshPen: Bool { !ink.isAccent && !isRelaxed }
+
+    /// Its color on the white board: blue while it's the newest plain-pen
+    /// work, its own paper color otherwise.
+    var paperColorHex: Int { showsFreshPen ? DottieInk.freshPaperHex : ink.paperHex }
+
+    /// This figure as earlier work: a plain pen goes grey; colors and the
+    /// board stay.
     func relaxed() -> DottieFigure {
         if case .board = shape { return self }
-        guard ink.isAccent else { return self }
+        guard !ink.isAccent else { return self }
         var relaxedFigure = self
         relaxedFigure.isRelaxed = true
+        relaxedFigure.freshPenSeconds = nil
         return relaxedFigure
+    }
+
+    /// A step's figures with each plain pen set to turn grey when the next
+    /// figure of the step starts drawing; the last one stays blue until
+    /// the next step.
+    static func turningGreyWhenTheNextStarts(_ stepFigures: [DottieFigure]) -> [DottieFigure] {
+        let startTimes = stepFigures.map(\.delay).sorted()
+        return stepFigures.map { figure in
+            guard !figure.ink.isAccent, !figure.isRelaxed else { return figure }
+            if case .board = figure.shape { return figure }
+            var fadingFigure = figure
+            fadingFigure.freshPenSeconds = startTimes.first { $0 > figure.delay }
+            return fadingFigure
+        }
     }
 
     /// Whether it sits on one of the boards (and so is drawn on paper).
@@ -318,7 +350,8 @@ struct DottieFigure: Identifiable, Equatable {
             let movedCorner = moved(rect.origin)
             refittedShape = .board(rect: CGRect(x: movedCorner.x, y: movedCorner.y, width: rect.width * scale, height: rect.height * scale))
         }
-        return DottieFigure(shape: refittedShape, ink: ink, lineWidth: lineWidth, delay: 0, drawDuration: 0.2, isRelaxed: isRelaxed)
+        return DottieFigure(shape: refittedShape, ink: ink, lineWidth: lineWidth, delay: 0, drawDuration: 0.2, isRelaxed: isRelaxed,
+                            freshPenSeconds: freshPenSeconds == nil ? nil : 0.2)
     }
 }
 
@@ -335,10 +368,11 @@ final class DottieDrawingOverlayManager: ObservableObject {
     var onUserMovedBoard: ((CGRect, CGRect) -> Void)?
     /// The user closed the board with its × button.
     var onUserClosedBoard: (() -> Void)?
-    /// The small grip at the board's corner: the overlay itself lets every
-    /// click through, so this is how the user moves or closes the board.
+    /// The board's bar in its top-right corner (move, Save to notes, close):
+    /// the overlay itself lets every click through, so this is how the user
+    /// moves, keeps or closes the board.
     private var boardHandlePanel: NSPanel?
-    static let boardHandleSize = CGSize(width: 62, height: 28)
+    static let boardHandleSize = CGSize(width: 176, height: 32)
 
     private static let drawingLifetimeSeconds: TimeInterval = 8
     private var overlayWindows: [NSWindow] = []
@@ -361,19 +395,20 @@ final class DottieDrawingOverlayManager: ObservableObject {
         clearFigures()
     }
 
-    /// `relaxingEarlierAccents`: a new teaching step; colors already on a
-    /// board go back to grey so only the newest thing stands out.
-    func addFigures(_ newFigures: [DottieFigure], relaxingEarlierAccents: Bool = false) {
+    /// `relaxingEarlierWork`: a new teaching step; plain-pen work already on
+    /// a board goes from blue to grey so only the newest thing stands out.
+    func addFigures(_ newFigures: [DottieFigure], relaxingEarlierWork: Bool = false) {
         guard !newFigures.isEmpty else { return }
         showWindowsIfNeeded()
         figureFadeOutTask?.cancel()
-        if relaxingEarlierAccents {
-            figures = Self.relaxingAccentsOnBoards(figures)
+        if relaxingEarlierWork {
+            figures = Self.relaxingEarlierWorkOnBoards(figures)
         }
-        figures.append(contentsOf: newFigures)
+        drawnStepCount = DottieFigure.boardRects(in: figures).isEmpty ? 1 : drawnStepCount + 1
+        figures.append(contentsOf: DottieFigure.turningGreyWhenTheNextStarts(newFigures))
     }
 
-    static func relaxingAccentsOnBoards(_ currentFigures: [DottieFigure]) -> [DottieFigure] {
+    static func relaxingEarlierWorkOnBoards(_ currentFigures: [DottieFigure]) -> [DottieFigure] {
         let boardRects = DottieFigure.boardRects(in: currentFigures)
         guard !boardRects.isEmpty else { return currentFigures }
         return currentFigures.map { figure in
@@ -384,6 +419,7 @@ final class DottieDrawingOverlayManager: ObservableObject {
     func clearFigures() {
         figureFadeOutTask?.cancel()
         figures.removeAll()
+        drawnStepCount = 0
     }
 
     /// Resizes the board that's up: the board and everything drawn on it
@@ -407,9 +443,10 @@ final class DottieDrawingOverlayManager: ObservableObject {
         return pointsOnBoard * 2 > points.count
     }
 
-    /// Where the grip sits for a board: inside its top-left corner.
+    /// Where the bar sits for a board: inside its top-right corner, where
+    /// the design puts Save to notes and close.
     static func boardHandleFrame(for boardRect: CGRect) -> CGRect {
-        CGRect(x: boardRect.minX + 8, y: boardRect.maxY - boardHandleSize.height - 8,
+        CGRect(x: boardRect.maxX - boardHandleSize.width - 8, y: boardRect.maxY - boardHandleSize.height - 8,
                width: boardHandleSize.width, height: boardHandleSize.height)
     }
 
@@ -440,10 +477,12 @@ final class DottieDrawingOverlayManager: ObservableObject {
         panel.collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary, .ignoresCycle]
         panel.isReleasedWhenClosed = false
         panel.hidesOnDeactivate = false
-        panel.appearance = NSAppearance(named: .darkAqua)
+        // The board is white paper, so its bar is light too.
+        panel.appearance = NSAppearance(named: .aqua)
         panel.contentView = NSHostingView(rootView: DottieBoardHandleView(
             onDragEnded: { [weak self] dragDistance in self?.finishBoardDrag(dragDistance: dragDistance) },
             onDragChanged: { [weak self] dragDistance in self?.followBoardDrag(dragDistance: dragDistance) },
+            onSaveToNotes: { [weak self] in self?.saveBoardToNotes() ?? false },
             onClose: { [weak self] in self?.onUserClosedBoard?() }
         ))
         panel.orderFrontRegardless()
@@ -464,6 +503,46 @@ final class DottieDrawingOverlayManager: ObservableObject {
         let movedBoard = Self.boardMovedByDrag(boardRect, dragDistance: dragDistance)
         refitBoardFigures(from: boardRect, to: movedBoard)
         onUserMovedBoard?(boardRect, movedBoard)
+    }
+
+    /// Save to notes on the board's bar: the finished drawing as a picture
+    /// on the notes board, under a line saying when it was drawn. false
+    /// when there's no board or it couldn't be drawn.
+    @discardableResult
+    func saveBoardToNotes() -> Bool {
+        guard let boardRect = DottieFigure.boardRects(in: figures).first,
+              let snapshot = Self.snapshot(of: figures, onBoard: boardRect) else {
+            DottieLog.warning("Save to notes found no board to save")
+            return false
+        }
+        let caption = DottieBoardSnapshotPlan.caption(drawnAt: Date(), stepCount: drawnStepCount)
+        let pictureBlock = DottieNoteBlock(kind: .picture, text: caption, ink: .white, indentLevel: 0, number: nil, picture: snapshot)
+        DottieNotesBoard.shared.write([DottieNotesBoard.PlacedBlock(block: pictureBlock, goesRight: false)])
+        DottieLog.notice("Saved the drawing on the board to the notes board")
+        return true
+    }
+
+    /// How many teaching steps drew on the board that's up, for the
+    /// snapshot's caption.
+    private var drawnStepCount = 0
+
+    /// The board and everything on it drawn finished into a picture, at
+    /// twice its size so it stays sharp on a Retina notes board.
+    static func snapshot(of currentFigures: [DottieFigure], onBoard boardRect: CGRect) -> NSImage? {
+        let boardFigures = currentFigures.filter { figure in
+            if case .board(let rect) = figure.shape { return rect == boardRect }
+            return belongsToBoard(figure, boardRect)
+        }
+        let snapshotView = ZStack(alignment: .topLeading) {
+            ForEach(boardFigures) { figure in
+                DottieFigureView(figure: figure, screenFrame: boardRect, onPaper: !figure.isBoard, startsFinished: true)
+            }
+        }
+        .frame(width: boardRect.width, height: boardRect.height, alignment: .topLeading)
+        .environment(\.colorScheme, .light)
+        let renderer = ImageRenderer(content: snapshotView)
+        renderer.scale = 2
+        return renderer.nsImage
     }
 
     /// Lets the user read the finished drawing, then fades it.
@@ -632,14 +711,32 @@ private struct DottieFigureView: View {
     let screenFrame: CGRect
     /// On the white board: Cognito's muted colors, thinner lines, no shadows.
     let onPaper: Bool
-    @State private var progress: CGFloat = 0
+    @State private var progress: CGFloat
+    /// A fresh plain pen on the board that went grey once the next thing
+    /// in its step started.
+    @State private var hasTurnedGrey: Bool
 
-    private var inkColor: Color { figure.shownInk.color(onPaper: onPaper) }
-    private var inkStyle: AnyShapeStyle { figure.shownInk.strokeStyle(onPaper: onPaper) }
+    /// startsFinished: drawn whole at once, for the Save to notes picture.
+    init(figure: DottieFigure, screenFrame: CGRect, onPaper: Bool, startsFinished: Bool = false) {
+        self.figure = figure
+        self.screenFrame = screenFrame
+        self.onPaper = onPaper
+        _progress = State(initialValue: startsFinished ? 1 : 0)
+        _arrowHeadOpacity = State(initialValue: startsFinished ? 1 : 0)
+        // The saved picture shows the finished drawing, all in its old greys.
+        _hasTurnedGrey = State(initialValue: startsFinished)
+    }
+
+    private var paperColor: Color {
+        let showsBlue = figure.showsFreshPen && !hasTurnedGrey
+        return DottieInk.color(hex: showsBlue ? DottieInk.freshPaperHex : figure.ink.paperHex)
+    }
+    private var inkColor: Color { onPaper ? paperColor : figure.ink.color }
+    private var inkStyle: AnyShapeStyle { onPaper ? AnyShapeStyle(paperColor) : figure.ink.strokeStyle }
     private var shownLineWidth: CGFloat { onPaper ? figure.lineWidth * DottieFigure.paperLineWidthScale : figure.lineWidth }
     private var shadowColor: Color { onPaper ? .clear : .black.opacity(0.4) }
     /// Arrowheads go on once the line reaches its end.
-    @State private var arrowHeadOpacity: Double = 0
+    @State private var arrowHeadOpacity: Double
 
     /// Clean rounded lettering, like the Cognito explainers the user
     /// picked over marker handwriting.
@@ -653,7 +750,8 @@ private struct DottieFigureView: View {
                 let animation: Animation
                 switch figure.shape {
                 case .text: animation = .linear(duration: figure.drawDuration)
-                case .board, .fill, .dot: animation = .easeOut(duration: figure.drawDuration)
+                case .board: animation = .easeOut(duration: 0.25)
+                case .fill, .dot: animation = .easeOut(duration: figure.drawDuration)
                 case .stroke: animation = .timingCurve(0.45, 0.05, 0.25, 1, duration: figure.drawDuration)
                 }
                 withAnimation(animation.delay(figure.delay)) {
@@ -661,6 +759,11 @@ private struct DottieFigureView: View {
                 }
                 withAnimation(.easeOut(duration: 0.15).delay(figure.delay + figure.drawDuration * 0.92)) {
                     arrowHeadOpacity = 1
+                }
+                if let freshPenSeconds = figure.freshPenSeconds {
+                    withAnimation(.easeOut(duration: 0.4).delay(freshPenSeconds)) {
+                        hasTurnedGrey = true
+                    }
                 }
             }
     }
@@ -670,17 +773,19 @@ private struct DottieFigureView: View {
         switch figure.shape {
         case .board(let rect):
             let localBoard = localRect(rect)
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
                 // Solid white paper like Cognito's, so the page behind
                 // doesn't show through the writing.
                 .fill(Color.white)
                 .overlay(
-                    RoundedRectangle(cornerRadius: 18, style: .continuous)
-                        .stroke(Color.black.opacity(0.1), lineWidth: 1)
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .stroke(DottieInk.color(hex: 0xE0E0E5), lineWidth: 1)
                 )
-                .shadow(color: .black.opacity(0.3), radius: 18, x: 0, y: 8)
+                .shadow(color: .black.opacity(0.25), radius: 18, x: 0, y: 8)
                 .frame(width: localBoard.width, height: localBoard.height)
                 .position(x: localBoard.midX, y: localBoard.midY)
+                // Slides in from the right as it appears (design step 7).
+                .offset(x: (1 - progress) * 40)
                 .opacity(Double(progress))
 
         case .fill(let points):
@@ -973,20 +1078,26 @@ private struct SeededRandom {
     }
 }
 
-/// The board's grip: drag the arrows to move the board, × to close it.
+/// The board's bar (design step 7): drag the arrows to move the board,
+/// Save to notes to keep the drawing on the notes board, × to close it.
 /// Drag distances are in AppKit's direction (up is positive), measured
-/// from the screen so the grip moving under the pointer doesn't skew them.
+/// from the screen so the bar moving under the pointer doesn't skew them.
 private struct DottieBoardHandleView: View {
     let onDragEnded: (CGSize) -> Void
     let onDragChanged: (CGSize) -> Void
+    /// true when the drawing was saved.
+    let onSaveToNotes: () -> Bool
     let onClose: () -> Void
     @State private var dragStartMouseLocation: CGPoint?
+    @State private var wasJustSaved = false
+    @State private var isSaveHovered = false
 
     var body: some View {
-        HStack(spacing: 0) {
+        HStack(spacing: 4) {
             Image(systemName: "arrow.up.and.down.and.arrow.left.and.right")
                 .font(.system(size: 11, weight: .semibold))
-                .frame(width: 32, height: 28)
+                .foregroundColor(DottieInk.color(hex: 0x6E6E73))
+                .frame(width: 28, height: 28)
                 .contentShape(Rectangle())
                 .help("Drag to move the board")
                 .gesture(
@@ -1005,10 +1116,33 @@ private struct DottieBoardHandleView: View {
                         }
                 )
                 .pointerCursor()
-            Divider().frame(height: 16)
+            Button {
+                guard onSaveToNotes() else { return }
+                wasJustSaved = true
+                Task { @MainActor in
+                    try? await Task.sleep(nanoseconds: 1_800_000_000)
+                    wasJustSaved = false
+                }
+            } label: {
+                Label(wasJustSaved ? "Saved" : "Save to notes", systemImage: wasJustSaved ? "checkmark" : "note.text")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundColor(DottieInk.color(hex: 0x1D1D1F))
+                    .padding(.horizontal, 10)
+                    .frame(height: 24)
+                    .background(
+                        RoundedRectangle(cornerRadius: DSRadius.small, style: .continuous)
+                            .fill(DottieInk.color(hex: isSaveHovered ? 0xE8E8ED : 0xF2F2F5))
+                    )
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .onHover { isSaveHovered = $0 }
+            .help("Keep this drawing on the notes board")
+            .pointerCursor()
             Button(action: onClose) {
                 Image(systemName: "xmark")
                     .font(.system(size: 10, weight: .bold))
+                    .foregroundColor(DottieInk.color(hex: 0x6E6E73))
                     .frame(width: 28, height: 28)
                     .contentShape(Rectangle())
             }
@@ -1016,7 +1150,9 @@ private struct DottieBoardHandleView: View {
             .help("Close the board")
             .pointerCursor()
         }
-        .foregroundColor(.white.opacity(0.85))
-        .background(Capsule().fill(Color.black.opacity(0.72)))
+        .padding(.horizontal, 2)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Capsule().fill(Color.white))
+        .overlay(Capsule().stroke(DottieInk.color(hex: 0xE0E0E5), lineWidth: 1))
     }
 }

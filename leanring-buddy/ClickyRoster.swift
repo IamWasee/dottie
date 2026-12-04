@@ -66,6 +66,9 @@ struct ClickyAgent: Codable, Identifiable, Equatable {
     /// "claude", "groq" or "gemini". Nil follows the Settings choice and
     /// Dottie's own routing.
     var engineChoice: String?
+    /// The logo it wears in the revamp (shape and colour). Dots made before
+    /// it existed get one when the roster loads.
+    var dotIdentity: DottieDotIdentity?
 }
 
 /// Which conversation a helper turn continues, on each engine.
@@ -140,6 +143,8 @@ final class ClickyRoster: ObservableObject {
     /// Set when something (the notch) asks Home to show a Dot's chat; Home
     /// clears it once it has.
     @Published private(set) var agentIDRequestedInHome: UUID?
+    /// The tab Home opens that Dot on (the dock card's Message opens Chat).
+    private(set) var dotTabIndexRequestedInHome: Int?
     /// Helpers the user deleted since launch, so Dottie can say so instead
     /// of looking for them.
     private(set) var recentlyDeletedAgentNames: [String] = []
@@ -173,7 +178,7 @@ final class ClickyRoster: ObservableObject {
     private var skillFolderNamesBeforeTurnByAgentID: [UUID: Set<String>] = [:]
     private var routineSchedulerTimer: Timer?
     private let networkPathMonitor = NWPathMonitor()
-    private var isNetworkAvailable = true
+    @Published private(set) var isNetworkAvailable = true
     private let rosterDirectoryURL: URL
     private var rosterFileURL: URL { rosterDirectoryURL.appendingPathComponent("roster.json") }
     /// Gemini CLI's home for all agents (settings and saved sessions).
@@ -238,7 +243,8 @@ final class ClickyRoster: ObservableObject {
     }
 
     @discardableResult
-    func createAgent(name: String, purpose: String) -> ClickyAgent {
+    func createAgent(name: String, purpose: String, dotIdentity: DottieDotIdentity? = nil,
+                     enabledSkillNames chosenSkillNames: [String]? = nil) -> ClickyAgent {
         let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let agentName = trimmedName.isEmpty ? "Dot \(agents.count + 1)" : trimmedName
         let newAgent = ClickyAgent(
@@ -251,8 +257,10 @@ final class ClickyRoster: ObservableObject {
             model: AppBundleConfiguration.stringValue(forKey: "GeminiAgentModel") ?? GeminiCLIAgentRuntime.defaultAgentModel,
             hasStartedSession: false,
             lastActivityAt: Date(),
-            // A new Clicky starts with every skill in the library.
-            enabledSkillNames: skillLibrary.skills.map(\.name)
+            // A new Clicky starts with every skill in the library unless
+            // the New Dot sheet picked some.
+            enabledSkillNames: chosenSkillNames ?? skillLibrary.skills.map(\.name),
+            dotIdentity: dotIdentity ?? DottieDotIdentity.forNewDot(runningIdentities: agents.compactMap(\.dotIdentity))
         )
         prepareWorkspace(for: newAgent)
         recentlyDeletedAgentNames.removeAll { $0.caseInsensitiveCompare(agentName) == .orderedSame }
@@ -285,12 +293,14 @@ final class ClickyRoster: ObservableObject {
 
     /// Asks Home to open this Dot's chat (Home shows it when it next
     /// appears, or right away if it's open).
-    func requestShowInHome(agentID: UUID) {
+    func requestShowInHome(agentID: UUID, tabIndex: Int? = nil) {
+        dotTabIndexRequestedInHome = tabIndex
         agentIDRequestedInHome = agentID
     }
 
     func clearHomeRequest() {
         agentIDRequestedInHome = nil
+        dotTabIndexRequestedInHome = nil
     }
 
     func revealWorkspaceInFinder(for agent: ClickyAgent) {
@@ -1318,12 +1328,41 @@ final class ClickyRoster: ObservableObject {
         decoder.dateDecodingStrategy = .iso8601
         guard let savedAgents = DottieFileLoader.load([ClickyAgent].self, from: rosterFileURL, decoder: decoder) else { return }
         agents = savedAgents
+        giveEveryDotALogo()
         for savedAgent in savedAgents {
             let transcriptURL = workspaceURL(for: savedAgent).appendingPathComponent("transcript.json")
             if let savedTranscript = DottieFileLoader.load([ClickyAgentTranscriptItem].self, from: transcriptURL, decoder: decoder) {
                 transcriptsByAgentID[savedAgent.id] = savedTranscript
             }
         }
+    }
+
+    /// Dots saved before logos existed get the least-used logo, in the
+    /// order they were made, so neighbours still look different.
+    private func giveEveryDotALogo() {
+        var didGiveALogo = false
+        for agentIndex in agents.indices.sorted(by: { agents[$0].createdAt < agents[$1].createdAt })
+        where agents[agentIndex].dotIdentity == nil {
+            agents[agentIndex].dotIdentity = DottieDotIdentity.forNewDot(runningIdentities: agents.compactMap(\.dotIdentity))
+            didGiveALogo = true
+        }
+        if didGiveALogo { saveRoster() }
+    }
+
+    /// The logo a Dot wears (one is always set once the roster has loaded).
+    func dotIdentity(for agent: ClickyAgent) -> DottieDotIdentity {
+        agent.dotIdentity ?? DottieDotIdentity(shapeIndex: 0, colourFamilyIndex: 0)
+    }
+
+    /// Home → Dots → Settings: a new name, job or logo. The workspace folder
+    /// keeps its first name so nothing it made moves.
+    func updateDot(agentID: UUID, name: String, purpose: String, dotIdentity: DottieDotIdentity) {
+        guard let agentIndex = agents.firstIndex(where: { $0.id == agentID }) else { return }
+        let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedName.isEmpty { agents[agentIndex].name = trimmedName }
+        agents[agentIndex].purpose = purpose.trimmingCharacters(in: .whitespacesAndNewlines)
+        agents[agentIndex].dotIdentity = dotIdentity
+        saveRoster()
     }
 
     private func saveRoster() {

@@ -68,10 +68,10 @@ struct BoardAndNotesPlacementTests {
 
     // MARK: - The user dragging the board's grip
 
-    @Test func theGripSitsInsideTheBoardsTopLeftCorner() {
+    @Test func theBarSitsInsideTheBoardsTopRightCorner() {
         let gripFrame = DottieDrawingOverlayManager.boardHandleFrame(for: boardOnTheRight)
         #expect(boardOnTheRight.contains(gripFrame))
-        #expect(gripFrame.minX == boardOnTheRight.minX + 8)
+        #expect(gripFrame.maxX == boardOnTheRight.maxX - 8)
         #expect(gripFrame.maxY == boardOnTheRight.maxY - 8)
     }
 

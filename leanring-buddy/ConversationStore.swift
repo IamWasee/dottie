@@ -23,6 +23,9 @@ struct ConversationEntry: Codable, Identifiable, Equatable {
     let clickyText: String
     /// Pictures the user added with this message, in image memory's folder.
     var imageFileNames: [String]?
+    /// What Dottie did while answering ("Opened youtube.com", "Screen job"),
+    /// shown as small tags under her message. Older entries have none.
+    var actionTags: [ConversationActionTag]?
 }
 
 @MainActor
@@ -45,7 +48,8 @@ final class ConversationStore: ObservableObject {
     /// Returns the new entry's id, so a later part of the same answer can be
     /// added to it even after other exchanges were logged.
     @discardableResult
-    func append(userText: String, clickyText: String, inputKind: ConversationEntry.InputKind, imageFileNames: [String] = []) -> UUID? {
+    func append(userText: String, clickyText: String, inputKind: ConversationEntry.InputKind, imageFileNames: [String] = [],
+                actionTags: [ConversationActionTag] = []) -> UUID? {
         let trimmedUserText = userText.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedClickyText = clickyText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedUserText.isEmpty || !trimmedClickyText.isEmpty else { return nil }
@@ -57,7 +61,8 @@ final class ConversationStore: ObservableObject {
             inputKind: inputKind,
             userText: trimmedUserText,
             clickyText: trimmedClickyText,
-            imageFileNames: imageFileNames.isEmpty ? nil : imageFileNames
+            imageFileNames: imageFileNames.isEmpty ? nil : imageFileNames,
+            actionTags: actionTags.isEmpty ? nil : actionTags
         ))
         if entries.count > Self.maximumStoredEntries {
             entries.removeFirst(entries.count - Self.maximumStoredEntries)
@@ -85,7 +90,8 @@ final class ConversationStore: ObservableObject {
             inputKind: entryToExtend.inputKind,
             userText: entryToExtend.userText,
             clickyText: combinedClickyText,
-            imageFileNames: entryToExtend.imageFileNames
+            imageFileNames: entryToExtend.imageFileNames,
+            actionTags: entryToExtend.actionTags
         )
         saveEntriesToDisk()
     }

@@ -402,8 +402,7 @@ extension CompanionManager {
             self.openHomeWindow()
         }
         dotNotifications.onOpenDailyCostReport = { [weak self] in
-            DottieHomeNavigator.shared.requestedSection = .settings
-            self?.openHomeWindow()
+            self?.openSettingsWindow(showingGroup: DottieSettingsPage.usageGroupTitle)
         }
         DottieDailyCostReporter.start(notifications: dotNotifications)
         dotNotifications.onAnswerComputerUseRequest = { [weak self] agentID, isAllowed in
@@ -424,6 +423,13 @@ extension CompanionManager {
                 self?.updateNotchDotSummaries()
             }
         updateNotchDotSummaries()
+        dotsDockWindowManager.start(isScreenJobRunning: { [weak self] in
+            self?.screenTaskRunner.isRunning ?? false
+        }, onOpenInHome: { [weak self] agentID, dotTabIndex in
+            guard let self else { return }
+            self.clickyRoster.requestShowInHome(agentID: agentID, tabIndex: dotTabIndex)
+            self.openHomeWindow()
+        })
 
         notchPresenter.onOpenDot = { [weak self] agentID in
             guard let self else { return }

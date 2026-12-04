@@ -213,7 +213,7 @@ struct HomePhoneView: View {
     }
 
     /// A crisp QR code for the pairing link (drawn without smoothing).
-    private static func qrCodeImage(for text: String) -> NSImage? {
+    static func qrCodeImage(for text: String) -> NSImage? {
         let filter = CIFilter.qrCodeGenerator()
         filter.message = Data(text.utf8)
         filter.correctionLevel = "M"

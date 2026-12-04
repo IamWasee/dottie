@@ -30,6 +30,10 @@ enum CompanionVoiceState {
 @MainActor
 final class CompanionManager: ObservableObject {
     @Published var voiceState: CompanionVoiceState = .idle
+    /// True while the user is talking through the mic button in Home's
+    /// composer (tap to start, tap again to send) instead of holding the
+    /// talk shortcut.
+    @Published private(set) var isTalkingFromMicButton = false
     @Published var lastTranscript: String?
     @Published private(set) var currentAudioPowerLevel: CGFloat = 0
     @Published private(set) var hasAccessibilityPermission = false
@@ -119,10 +123,18 @@ final class CompanionManager: ObservableObject {
     /// macOS notifications when a Dot finishes or needs an answer.
     let dotNotifications = ClickyNotifications()
     lazy var notchWindowManager = NotchWindowManager(notchPresenter: notchPresenter)
+    /// The Dots dock on the right edge of the screen.
+    lazy var dotsDockWindowManager = DottieDotsDockWindowManager(clickyRoster: clickyRoster)
+    /// The revamp's first run window (design step 8), shown until onboarding is done.
+    lazy var firstRunWindowManager = DottieFirstRunWindowManager(companionManager: self)
     private lazy var homeWindowManager = HomeWindowManager(
         companionManager: self,
         conversationStore: conversationStore,
         clickyRoster: clickyRoster
+    )
+    private lazy var settingsWindowManager = DottieSettingsWindowManager(
+        companionManager: self,
+        conversationStore: conversationStore
     )
     /// Text the user typed for the current live turn, if it was typed rather
     /// than spoken. Live only transcribes audio, so we remember it ourselves.
@@ -296,6 +308,29 @@ final class CompanionManager: ObservableObject {
     func openHomeWindow() {
         NotificationCenter.default.post(name: .clickyDismissPanel, object: nil)
         homeWindowManager.showHomeWindow()
+    }
+
+    /// Opens the Settings window (its own window since the revamp), on the
+    /// page holding a section when one is named ("Voice", "Usage").
+    func openSettingsWindow(showingGroup settingsGroupTitle: String? = nil) {
+        NotificationCenter.default.post(name: .clickyDismissPanel, object: nil)
+        if let settingsGroupTitle {
+            DottieHomeNavigator.shared.requestedSettingsGroup = settingsGroupTitle
+        }
+        settingsWindowManager.showSettingsWindow()
+    }
+
+    /// The mic button in Home's composer: the first tap starts listening as
+    /// if the talk shortcut were pressed, the next tap lets go of it so the
+    /// words are sent.
+    func toggleTalkingFromMicButton() {
+        if isTalkingFromMicButton && voiceState == .listening {
+            isTalkingFromMicButton = false
+            handleShortcutTransition(.released)
+        } else {
+            isTalkingFromMicButton = true
+            handleShortcutTransition(.pressed)
+        }
     }
 
     /// Whether the user has completed onboarding at least once. Persisted
@@ -848,6 +883,7 @@ final class CompanionManager: ObservableObject {
                 )
             }
         case .released:
+            isTalkingFromMicButton = false
             // Cancel the pending start task in case the user released the shortcut
             // before the async startPushToTalk had a chance to begin recording.
             // Without this, a quick press-and-release drops the release event and
@@ -1585,7 +1621,7 @@ final class CompanionManager: ObservableObject {
                                           caption: step.caption.map(DottieMathText.prettyPlainText), displayFrame: displayFrame)
                 try? await Task.sleep(nanoseconds: UInt64(leadInSeconds * 1_000_000_000))
                 if Task.isCancelled { break }
-                drawingOverlayManager.addFigures(drawn.figures, relaxingEarlierAccents: true)
+                drawingOverlayManager.addFigures(drawn.figures, relaxingEarlierWork: true)
                 // Time to see it and read the caption before the next one.
                 let captionSeconds = step.caption.map { min(2.0, 0.6 + Double($0.count) * 0.04) } ?? 0.3
                 try? await Task.sleep(nanoseconds: UInt64((drawn.duration + captionSeconds) * 1_000_000_000))
@@ -2193,7 +2229,8 @@ final class CompanionManager: ObservableObject {
         if conversationHistory.count > Self.rememberedExchangeCount {
             conversationHistory.removeFirst(conversationHistory.count - Self.rememberedExchangeCount)
         }
-        conversationStore.append(userText: "", clickyText: spokenLine, inputKind: .typed)
+        conversationStore.append(userText: "", clickyText: spokenLine, inputKind: .typed,
+                                 actionTags: [ConversationActionTagPlan.screenJobTag])
         notchPresenter.updateLiveCaption(spokenLine)
         notchPresenter.showFinishedResponse(spokenLine)
         DottieLog.notice("🧭 Said the screen job's result without a model call")

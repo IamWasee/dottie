@@ -71,9 +71,11 @@ final class CompanionAppDelegate: NSObject, NSApplicationDelegate {
 
         menuBarPanelManager = MenuBarPanelManager(companionManager: companionManager)
         companionManager.start()
-        // Auto-open the panel if the user still needs to do something:
-        // either they haven't onboarded yet, or permissions were revoked.
-        if !companionManager.hasCompletedOnboarding || !companionManager.allPermissionsGranted {
+        // First run gets its own window (design step 8); after that the
+        // panel opens by itself when a permission was turned off.
+        if !companionManager.hasCompletedOnboarding {
+            companionManager.firstRunWindowManager.show()
+        } else if !companionManager.allPermissionsGranted {
             menuBarPanelManager?.showPanelOnLaunch()
         }
         registerAsLoginItemIfNeeded()
@@ -82,8 +84,8 @@ final class CompanionAppDelegate: NSObject, NSApplicationDelegate {
 
         // Opened by the user (Dock, Launchpad, Finder, Spotlight): show Home,
         // like any app. Started at login: stay in the menu bar and notch so
-        // a window doesn't pop up every time the Mac starts. First run keeps
-        // the panel above, which walks through onboarding.
+        // a window doesn't pop up every time the Mac starts. First run has
+        // its own window above.
         if companionManager.hasCompletedOnboarding && !Self.wasLaunchedAsLoginItem {
             companionManager.openHomeWindow()
         }
@@ -125,8 +127,13 @@ final class CompanionAppDelegate: NSObject, NSApplicationDelegate {
         openHomeWindow(on: .settings)
     }
 
-    /// Opens Home, on a page when one is given (the menu's Settings…).
+    /// Opens Home, on a page when one is given. Settings has its own
+    /// window since the revamp, so the menu's Settings… opens that alone.
     func openHomeWindow(on homeSection: HomeSpaceRootView.HomeSection?) {
+        if homeSection == .settings {
+            companionManager.openSettingsWindow()
+            return
+        }
         if let homeSection {
             DottieHomeNavigator.shared.requestedSection = homeSection
         }
