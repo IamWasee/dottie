@@ -112,7 +112,7 @@ App Info.plist keys: `ClickyWorkerBaseURL`, `ClickyAppSharedSecret`, `Onboarding
 | `ClickyRoutines.swift` | ~640 | Routines: the model, `<ROUTINE>` block parsing, the store (create/update/pause/delete, run bookkeeping) and run prompts. |
 | `HomeSkillsView.swift` | ~370 | Home → Skills: library list, new skill form, skill detail with per-Dot toggles. |
 | `ConversationStore.swift` | ~85 | Persists the conversation shown on Home as JSON in Application Support. |
-| `ClickyWorkerConfiguration.swift` | ~98 | Reads the Worker URL and shared secret from Info.plist; adds the auth header. |
+| `ClickyWorkerConfiguration.swift` | ~180 | Reads the Worker URL and shared secret from Info.plist; adds the auth header. |
 | `MenuBarPanelManager.swift` | ~243 | NSStatusItem + custom NSPanel lifecycle. Creates the menu bar icon, manages the floating companion panel (show/hide/position), installs click-outside-to-dismiss monitor. |
 | `CompanionPanelView.swift` | ~870 | SwiftUI panel content for the menu bar dropdown. Shows companion status, push-to-talk instructions, Gemini voice picker, permissions UI, and quit button. Dark aesthetic using `DS` design system. |
 | `OverlayWindow.swift` | ~1130 | Full-screen transparent overlay hosting the blue cursor, response text, waveform, and spinner. Handles cursor animation, element pointing with bezier arcs, multi-monitor coordinate mapping, and fade-out transitions. |
@@ -318,6 +318,8 @@ App Info.plist keys: `ClickyWorkerBaseURL`, `ClickyAppSharedSecret`, `Onboarding
 | `DottieAppNotes.swift` | ~420 | Teaching Dottie about an app or site by typing: a tour ("the left menu has Patient, Calendar and Fees; a new patient is Patient → New/Search"), tips or the steps of a job, written in Home → Admin beside everything she already learned there (Wasee, 28 Nov). |
 | `DottieRoundReplay.swift` | ~260 | Rounds 2 to N of a repeated job done from round 1's own moves. Wasee (28 Nov): adding 3 patients took 9 minutes, about 100 Jev steps, because every round asked Jev again for the moves it had just made. Now round 1's recorded steps are done again for each later round with that round's details ("(2) John Smith, 02/03/1985" types John where round 1 typed Jane), with no model call per step. |
 | `DottieFormFill.swift` | ~100 | A form's boxes filled in one go. Adding a patient was eight or more Jev steps, each a screenshot, a Jev call and a wait, for boxes whose values were already known (the speed review, 28 Nov). |
+| `DottieCodeTrust.swift` | ~78 | Checks code before Dottie loads it into herself. Dottie holds Screen Recording, Accessibility, the microphone and Apple events, so any library she loads gets all of that too. Release builds run with the hardened runtime, but a self-signed certificate has no Apple team id, so macOS's own library validation can't be used (it would refuse Dottie's own Needle engine). |
+| `DottieSecretMove.swift` | ~41 | Moving a secret Dottie used to keep in a plain file or in UserDefaults (a readable .plist in ~/Library/Preferences) into the login Keychain. The Worker's app secret typed in Settings, the Home Assistant token and the Hue key lived outside the Keychain until the security review (OWASP MASVS-STORAGE-1, Kroll's "plaintext secrets in plist files"). Foundation only, so the decision can be unit tested. |
 
 ## Design revamp
 

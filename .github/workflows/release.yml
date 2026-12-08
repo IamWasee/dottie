@@ -295,6 +295,8 @@ jobs:
             DEVELOPMENT_TEAM="" \
             PROVISIONING_PROFILE_SPECIFIER="" \
             ENABLE_HARDENED_RUNTIME=NO \
+            DEPLOYMENT_POSTPROCESSING=YES \
+            STRIP_INSTALLED_PRODUCT=YES \
             SWIFT_DEFAULT_ACTOR_ISOLATION=nonisolated \
             SWIFT_APPROACHABLE_CONCURRENCY=NO \
             2>&1 | tee build.log | grep -E "error:|BUILD (SUCCEEDED|FAILED)|cua-driver|Permission denied|Command .* failed" || true
@@ -344,8 +346,17 @@ jobs:
           find "$app/Contents" -depth \( -name "*.framework" -o -name "*.xpc" -o -name "*.app" \) | while read -r bundle; do
             codesign --force --sign "$identity" --keychain "$keychain" --preserve-metadata=entitlements,flags "$bundle"
           done
-          codesign --force --sign "$identity" --keychain "$keychain" \
-            --entitlements leanring-buddy/leanring-buddy.entitlements "$app"
+          # The hardened runtime (--options runtime) blocks code injection:
+          # DYLD_ environment variables, unsigned executable memory and
+          # debuggers attaching. Library validation is turned off in the
+          # release entitlements (the app's own plus one key), because a self-signed certificate has no
+          # Apple team id; Dottie checks each library's signature herself
+          # before loading it (DottieCodeTrust).
+          release_entitlements="$RUNNER_TEMP/Dottie-release.entitlements"
+          cp leanring-buddy/leanring-buddy.entitlements "$release_entitlements"
+          /usr/libexec/PlistBuddy -c "Add :com.apple.security.cs.disable-library-validation bool true" "$release_entitlements"
+          codesign --force --sign "$identity" --keychain "$keychain" --options runtime \
+            --entitlements "$release_entitlements" "$app"
           # The designated requirement is what macOS remembers permissions by.
           # It must name the certificate; a cdhash one changes every build.
           designated_requirement="$(codesign -d -r- "$app" 2>&1)"
@@ -367,6 +378,11 @@ jobs:
           test -f "$app/Contents/Resources/Needle/needle3.cact"
           test -f "$app/Contents/Resources/Needle/whistle.cact"
           codesign --verify --deep --strict --verbose=2 "$app"
+          # Certificate-signed releases must run with the hardened runtime.
+          if codesign -d -r- "$app" 2>&1 | grep -q "certificate"; then
+            codesign -d --verbose=2 "$app" 2>&1 | grep -E "flags=.*runtime" \
+              || { echo "::error::Dottie.app isn't signed with the hardened runtime."; exit 1; }
+          fi
 
       - name: Make Dottie.dmg
         run: |
