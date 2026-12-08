@@ -18,7 +18,8 @@
 //
 //  TVs, the Hue bridge and the Home Assistant address are saved in
 //  Application Support/Dottie/home.json; the Hue key and the Home Assistant
-//  token in home-secrets.json, readable only by the user.
+//  token in the login Keychain (older versions kept them in
+//  home-secrets.json, which is moved into the Keychain once and removed).
 //
 
 import AppKit
@@ -124,8 +125,48 @@ final class DottieSmartHome: ObservableObject {
         if let data = try? Data(contentsOf: setupURL), let savedSetup = try? JSONDecoder().decode(Setup.self, from: data) {
             setup = savedSetup
         }
-        if let data = try? Data(contentsOf: secretsURL), let savedSecrets = try? JSONDecoder().decode(Secrets.self, from: data) {
-            secrets = savedSecrets
+        secrets = Self.loadSecretsFromKeychain()
+        moveSecretsFileIntoKeychain()
+    }
+
+    // MARK: - Secrets in the Keychain
+
+    private static let secretsKeychainServer = "Smart home"
+    private static let hueUsernameKeychainName = "hue-username"
+    private static let homeAssistantTokenKeychainName = "home-assistant-token"
+
+    private static func loadSecretsFromKeychain() -> Secrets {
+        Secrets(
+            hueUsername: DottieToolsKeychain.value(server: secretsKeychainServer, name: hueUsernameKeychainName),
+            homeAssistantToken: DottieToolsKeychain.value(server: secretsKeychainServer, name: homeAssistantTokenKeychainName)
+        )
+    }
+
+    /// home-secrets.json from an older Dottie: each secret goes into the
+    /// Keychain, and the file is removed only once the Keychain has both.
+    private func moveSecretsFileIntoKeychain() {
+        guard let data = try? Data(contentsOf: secretsURL),
+              let secretsFromFile = try? JSONDecoder().decode(Secrets.self, from: data) else { return }
+        let hueOutcome = DottieSecretMove.move(
+            oldCopy: secretsFromFile.hueUsername,
+            keychainValue: secrets.hueUsername,
+            saveInKeychain: { DottieToolsKeychain.setValue($0, server: Self.secretsKeychainServer, name: Self.hueUsernameKeychainName) }
+        )
+        let homeAssistantOutcome = DottieSecretMove.move(
+            oldCopy: secretsFromFile.homeAssistantToken,
+            keychainValue: secrets.homeAssistantToken,
+            saveInKeychain: { DottieToolsKeychain.setValue($0, server: Self.secretsKeychainServer, name: Self.homeAssistantTokenKeychainName) }
+        )
+        let fileCanGo = [hueOutcome, homeAssistantOutcome].allSatisfy { $0 == .nothingToMove || DottieSecretMove.removesOldCopy($0) }
+        if fileCanGo {
+            secrets = Self.loadSecretsFromKeychain()
+            try? FileManager.default.removeItem(at: secretsURL)
+            DottieLog.notice("Moved the smart home keys from home-secrets.json into the Keychain")
+        } else {
+            // Keep using the file's values this launch; nothing is lost.
+            secrets.hueUsername = secrets.hueUsername ?? secretsFromFile.hueUsername
+            secrets.homeAssistantToken = secrets.homeAssistantToken ?? secretsFromFile.homeAssistantToken
+            DottieLog.warning("The Keychain refused a smart home key, so home-secrets.json stays")
         }
     }
 
@@ -858,8 +899,16 @@ final class DottieSmartHome: ObservableObject {
     }
 
     private func saveSecrets() {
-        guard let data = try? JSONEncoder().encode(secrets) else { return }
-        FileManager.default.createFile(atPath: secretsURL.path, contents: data, attributes: [.posixPermissions: 0o600])
+        let hueKept = DottieToolsKeychain.setValue(secrets.hueUsername, server: Self.secretsKeychainServer, name: Self.hueUsernameKeychainName)
+        let homeAssistantKept = DottieToolsKeychain.setValue(secrets.homeAssistantToken, server: Self.secretsKeychainServer, name: Self.homeAssistantTokenKeychainName)
+        guard hueKept && homeAssistantKept else {
+            // The Keychain refused: fall back to the private file (owner-only) so the connection survives a restart.
+            DottieLog.warning("The Keychain refused a smart home key; keeping it in a private file instead")
+            guard let data = try? JSONEncoder().encode(secrets) else { return }
+            FileManager.default.createFile(atPath: secretsURL.path, contents: data, attributes: [.posixPermissions: 0o600])
+            return
+        }
+        try? FileManager.default.removeItem(at: secretsURL)
     }
 }
 

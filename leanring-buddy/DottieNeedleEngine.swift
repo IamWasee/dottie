@@ -26,7 +26,10 @@ actor DottieNeedleEngine {
     static let shared = DottieNeedleEngine(
         libraryURL: DottieNeedleEngine.bundledFileURL(named: "libneedle3.dylib", inFrameworks: true),
         needleWeightsURL: DottieNeedleEngine.bundledFileURL(named: "needle3.cact", inFrameworks: false),
-        whistleWeightsURL: DottieNeedleEngine.bundledFileURL(named: "whistle.cact", inFrameworks: false)
+        whistleWeightsURL: DottieNeedleEngine.bundledFileURL(named: "whistle.cact", inFrameworks: false),
+        // Dottie's permissions go to whatever she loads, so the engine must
+        // come from inside Dottie.app and carry Dottie's own signature.
+        reasonNotToLoadLibrary: { libraryURL in DottieCodeTrust.reasonNotToLoadLibrary(at: libraryURL) }
     )
 
     /// One tool call Needle chose. Arguments are flattened to text
@@ -81,6 +84,9 @@ actor DottieNeedleEngine {
     private let libraryURL: URL?
     private let needleWeightsURL: URL?
     private let whistleWeightsURL: URL?
+    /// Checks the library before it is opened; nil means it may be. The
+    /// Needle lab builds this file alone and passes no check.
+    private let reasonNotToLoadLibrary: @Sendable (URL) -> String?
 
     private var engineFunctions: EngineFunctions?
     private var hasTriedLoading = false
@@ -95,10 +101,16 @@ actor DottieNeedleEngine {
     private(set) var lastFailureReason: String?
     private(set) var lastCallMilliseconds: Double?
 
-    init(libraryURL: URL?, needleWeightsURL: URL?, whistleWeightsURL: URL?) {
+    init(
+        libraryURL: URL?,
+        needleWeightsURL: URL?,
+        whistleWeightsURL: URL?,
+        reasonNotToLoadLibrary: @escaping @Sendable (URL) -> String? = { _ in nil }
+    ) {
         self.libraryURL = libraryURL
         self.needleWeightsURL = needleWeightsURL
         self.whistleWeightsURL = whistleWeightsURL
+        self.reasonNotToLoadLibrary = reasonNotToLoadLibrary
     }
 
     /// Settings → Instant commands → "Use Needle". On by default.
@@ -159,6 +171,10 @@ actor DottieNeedleEngine {
         setenv("NEEDLE_TELEMETRY", "0", 1)
         setenv("DO_NOT_TRACK", "1", 1)
 
+        if let reasonNotToLoad = reasonNotToLoadLibrary(libraryURL) {
+            lastFailureReason = "Dottie didn't load the Needle engine because \(reasonNotToLoad)."
+            return false
+        }
         guard let libraryHandle = dlopen(libraryURL.path, RTLD_NOW | RTLD_LOCAL) else {
             lastFailureReason = "Couldn't open the Needle engine: " + (dlerror().map { String(cString: $0) } ?? "unknown error")
             return false

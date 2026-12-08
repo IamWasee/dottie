@@ -569,7 +569,8 @@ private struct HomeSettingsView: View {
     @AppStorage(ScreenAnnotationManager.enabledDefaultsKey) private var isScreenAnnotationEnabled = true
     @AppStorage(ClickyDictationController.customWordsDefaultsKey) private var dictationCustomWords = ""
     @AppStorage(ClickyWorkerConfiguration.userWorkerBaseURLDefaultsKey) private var userWorkerBaseURL = ""
-    @AppStorage(ClickyWorkerConfiguration.userAppSharedSecretDefaultsKey) private var userAppSharedSecret = ""
+    /// Kept in the Keychain (ClickyWorkerConfiguration), not UserDefaults.
+    @State private var userAppSharedSecret = ClickyWorkerConfiguration.userAppSharedSecret
     @State private var serverCheckMessage: String?
     @State private var learnedTipCount = DottieScreenLessons.shared.count
     @State private var isCheckingServer = false
@@ -925,7 +926,13 @@ private struct HomeSettingsView: View {
                         .disabled(userWorkerBaseURL.isEmpty || isCheckingServer)
                         .pointerCursor()
                 }
-                SecureField("App secret (only if the server has one)", text: $userAppSharedSecret)
+                SecureField("App secret (only if the server has one)", text: Binding(
+                    get: { userAppSharedSecret },
+                    set: { typedSecret in
+                        userAppSharedSecret = typedSecret
+                        ClickyWorkerConfiguration.userAppSharedSecret = typedSecret
+                    }
+                ))
                     .textFieldStyle(.roundedBorder)
                     .font(.system(size: 12))
             }

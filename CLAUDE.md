@@ -112,7 +112,7 @@ App Info.plist keys: `ClickyWorkerBaseURL`, `ClickyAppSharedSecret`, `Onboarding
 | `ClickyRoutines.swift` | ~640 | Routines: the model, `<ROUTINE>` block parsing, the store (create/update/pause/delete, run bookkeeping) and run prompts. |
 | `HomeSkillsView.swift` | ~370 | Home → Skills: library list, new skill form, skill detail with per-Dot toggles. |
 | `ConversationStore.swift` | ~85 | Persists the conversation shown on Home as JSON in Application Support. |
-| `ClickyWorkerConfiguration.swift` | ~98 | Reads the Worker URL and shared secret from Info.plist; adds the auth header. |
+| `ClickyWorkerConfiguration.swift` | ~180 | Reads the Worker URL and shared secret from Info.plist; adds the auth header. |
 | `MenuBarPanelManager.swift` | ~243 | NSStatusItem + custom NSPanel lifecycle. Creates the menu bar icon, manages the floating companion panel (show/hide/position), installs click-outside-to-dismiss monitor. |
 | `CompanionPanelView.swift` | ~870 | SwiftUI panel content for the menu bar dropdown. Shows companion status, push-to-talk instructions, Gemini voice picker, permissions UI, and quit button. Dark aesthetic using `DS` design system. |
 | `OverlayWindow.swift` | ~1130 | Full-screen transparent overlay hosting the blue cursor, response text, waveform, and spinner. Handles cursor animation, element pointing with bezier arcs, multi-monitor coordinate mapping, and fade-out transitions. |
@@ -321,6 +321,15 @@ App Info.plist keys: `ClickyWorkerBaseURL`, `ClickyAppSharedSecret`, `Onboarding
 | `DottieJevBoss.swift` | ~210 | Claude as Jev's boss with no arms (Wasee, 30 Nov and 3 Dec): when Jev gets stuck, Claude doesn't take the job over any more. 1. Jev looks again and rechecks itself: which parts of the request the moves so far did, and what the screen shows now. 2. |
 | `DottieUserShortcuts.swift` | ~240 | The user's own keyboard shortcuts for each app or site (Wasee, 2 Dec): Home → Admin asks for the shortcuts of the places Dottie sees most, and each one is a name and the keys, recorded by pressing them until the tick is clicked ("cmd+k", or "g then i" for keys pressed one after another). |
 | `HomeShortcutsAdminSection.swift` | ~270 | Home → Admin's keyboard shortcuts (Wasee, 2 Dec): Dottie asks for the shortcuts of the apps and sites she sees most, and each one is added with two boxes, a name and a record box. Clicking the record box logs every key pressed (the keys go nowhere else meanwhile) until the tick is clicked with the mouse. Each place's card lists its shortcuts with Forget. |
+| `DottieCodeTrust.swift` | ~78 | Checks code before Dottie loads it into herself. Dottie holds Screen Recording, Accessibility, the microphone and Apple events, so any library she loads gets all of that too. Release builds run with the hardened runtime, but a self-signed certificate has no Apple team id, so macOS's own library validation can't be used (it would refuse Dottie's own Needle engine). |
+| `DottieSecretMove.swift` | ~41 | Moving a secret Dottie used to keep in a plain file or in UserDefaults (a readable .plist in ~/Library/Preferences) into the login Keychain. The Worker's app secret typed in Settings, the Home Assistant token and the Hue key lived outside the Keychain until the security review (OWASP MASVS-STORAGE-1, Kroll's "plaintext secrets in plist files"). Foundation only, so the decision can be unit tested. |
+
+## Design revamp
+
+The new look for the whole app (Home, Settings, notch, menu bar panel, Dots dock, drawings, first
+run) lives in `design/`. Before changing any UI, read `design/README.md`. It has the owner's
+decisions, which Swift file each screen goes in, the order of work, and how to read exact sizes and
+colours from the Figma plugin source in `design/figma-builder/src/`.
 
 ## Build & Run
 

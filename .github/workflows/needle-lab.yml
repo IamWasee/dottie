@@ -32,7 +32,7 @@ jobs:
         run: scripts/needle-lab/fetch.sh "$RUNNER_TEMP/needle" "$NEEDLE_FILES"
       - name: Build the lab
         run: |
-          swiftc -O -o "$RUNNER_TEMP/needle-lab" scripts/needle-lab/main.swift leanring-buddy/DottieNeedleEngine.swift leanring-buddy/DottieNeedleToolsets.swift
+          swiftc -O -o "$RUNNER_TEMP/needle-lab" scripts/needle-lab/main.swift leanring-buddy/DottieNeedleEngine.swift leanring-buddy/DottieNeedleToolsets.swift leanring-buddy/DottieCodeTrust.swift
       - name: Make speech clips
         run: |
           mkdir -p "$RUNNER_TEMP/clips"
