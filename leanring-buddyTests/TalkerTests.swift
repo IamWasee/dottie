@@ -7,6 +7,7 @@
 //  tokens down, and reading text and tool calls back from the Worker.
 //
 
+import Darwin
 import Foundation
 import Testing
 @testable import Dottie
@@ -377,18 +378,19 @@ struct TalkerTests {
 
     @Test func checkingAnAskIsQuick() {
         // Runs before every spoken turn: 1,000 of each in well under 200 ms
-        // (the same 5,000 a second as before). The median of 7 rounds, so
-        // other tests running beside it on CI can't fail it with one slow round.
-        let clock = ContinuousClock()
+        // (the same 5,000 a second as before). The median of 7 rounds, timed
+        // in this thread's own CPU time: the wall clock also counted the other
+        // tests running beside it on CI's few cores, and failed every run once
+        // the suite grew, though the check itself was no slower.
         var roundMilliseconds: [Double] = []
         for _ in 0..<7 {
-            let duration = clock.measure {
-                for turnNumber in 0..<1_000 {
-                    _ = DottieTalkerProtocol.isClearlyAnAskToDoSomething("hey dottie can you please turn on focus mode number \(turnNumber)")
-                    _ = DottieTalkerProtocol.claimsToHaveDoneSomething("sure, i'll keep that in mind and maybe check back later \(turnNumber)")
-                }
+            let roundStartNanoseconds = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
+            for turnNumber in 0..<1_000 {
+                _ = DottieTalkerProtocol.isClearlyAnAskToDoSomething("hey dottie can you please turn on focus mode number \(turnNumber)")
+                _ = DottieTalkerProtocol.claimsToHaveDoneSomething("sure, i'll keep that in mind and maybe check back later \(turnNumber)")
             }
-            roundMilliseconds.append(Double(duration.components.seconds) * 1_000 + Double(duration.components.attoseconds) / 1e15)
+            let roundCPUNanoseconds = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - roundStartNanoseconds
+            roundMilliseconds.append(Double(roundCPUNanoseconds) / 1_000_000)
         }
         let medianMilliseconds = roundMilliseconds.sorted()[roundMilliseconds.count / 2]
         #expect(medianMilliseconds < 200, "1,000 ask checks took \(medianMilliseconds) ms")

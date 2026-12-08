@@ -845,7 +845,9 @@ final class DottieAppTasks: ObservableObject {
         let savedCardText = cardPlaceKey.flatMap { cardsByPlace[$0] }.map(DottieAppTaskPlan.cardKnowledgeText) ?? ""
         // What the user typed about the place in Home → Admin goes with the card.
         let userNotesText = cardPlaceKey.map { DottieAppNotes.shared.knowledgeText(forPlace: $0) } ?? ""
-        let cardText = [savedCardText, userNotesText].filter { !$0.isEmpty }.joined(separator: "\n")
+        // And the keyboard shortcuts the user added for it (DottieUserShortcuts).
+        let userShortcutsText = cardPlaceKey.map { DottieUserShortcuts.shared.knowledgeText(forPlace: $0) } ?? ""
+        let cardText = [savedCardText, userNotesText, userShortcutsText].filter { !$0.isEmpty }.joined(separator: "\n")
         if task != nil {
             DottieLog.notice("🗂️ This screen job is a task Dottie has done before")
         }

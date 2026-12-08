@@ -64,6 +64,11 @@ struct DottieAppPage: Codable, Equatable {
     var screenshotFileName: String?
     /// Named controls (icons included), when Accessibility gave them.
     var controls: [Control]? = nil
+    /// Where the window was when the page was read: left, top, right,
+    /// bottom, 0-1000 of the display. Pages of windows that didn't fill
+    /// the screen are kept too, so a click can be lined up with them after
+    /// the window moved. Nil on pages read before.
+    var windowBox: [Double]? = nil
     /// A smarter model's reading of the page (what each control does and
     /// which move uses it), made once, only when asked for.
     var smartDescription: String? = nil
@@ -105,6 +110,11 @@ enum DottieAppMemoryPlan {
     /// A window covering this much of its display is "in full view", the
     /// only time positions are worth keeping (a smaller window moves).
     static let fullViewShare = 0.85
+    /// A window covering at least this much of its display is read too,
+    /// with only the text inside it kept. Only full-view windows used to be
+    /// read, and most apps' windows don't fill the screen, so Home → Admin
+    /// listed websites and almost no apps (Wasee, 2 Dec).
+    static let readableWindowShare = 0.2
     /// Words that say what to do rather than where (see rememberedClick).
     static let actionWords: Set<String> = [
         "search", "open", "click", "go", "type", "find", "play", "watch", "show", "press", "tap",
@@ -132,6 +142,57 @@ enum DottieAppMemoryPlan {
         let coveredArea = windowFrame.intersection(displayFrame)
         guard !coveredArea.isNull else { return false }
         return Double(coveredArea.width * coveredArea.height) / Double(displayFrame.width * displayFrame.height) >= fullViewShare
+    }
+
+    static func coveredShare(windowFrame: CGRect, displayFrame: CGRect) -> Double {
+        guard displayFrame.width > 0, displayFrame.height > 0 else { return 0 }
+        let coveredArea = windowFrame.intersection(displayFrame)
+        guard !coveredArea.isNull else { return 0 }
+        return Double(coveredArea.width * coveredArea.height) / Double(displayFrame.width * displayFrame.height)
+    }
+
+    /// Whether the front window is big enough to read its page.
+    static func isReadable(windowFrame: CGRect, displayFrame: CGRect) -> Bool {
+        coveredShare(windowFrame: windowFrame, displayFrame: displayFrame) >= readableWindowShare
+    }
+
+    /// The window's left, top, right and bottom, 0-1000 of the display
+    /// (top-left origin, like every other position here).
+    static func windowBox(windowFrame: CGRect, displayFrame: CGRect) -> [Double] {
+        guard displayFrame.width > 0, displayFrame.height > 0 else { return [0, 0, 1000, 1000] }
+        let coveredArea = windowFrame.intersection(displayFrame)
+        guard !coveredArea.isNull else { return [0, 0, 1000, 1000] }
+        let left = Double((coveredArea.minX - displayFrame.minX) / displayFrame.width) * 1000
+        let right = Double((coveredArea.maxX - displayFrame.minX) / displayFrame.width) * 1000
+        let top = Double((displayFrame.maxY - coveredArea.maxY) / displayFrame.height) * 1000
+        let bottom = Double((displayFrame.maxY - coveredArea.minY) / displayFrame.height) * 1000
+        return [left, top, right, bottom]
+    }
+
+    /// The text read off the whole display that sits inside the window:
+    /// a window that doesn't fill the screen has other apps' words around it.
+    static func elements(_ elements: [DottieAppPage.Element], insideWindowBox windowBox: [Double]) -> [DottieAppPage.Element] {
+        guard windowBox.count == 4 else { return elements }
+        return elements.filter { element in
+            element.centerX >= windowBox[0] && element.centerX <= windowBox[2]
+                && element.centerY >= windowBox[1] && element.centerY <= windowBox[3]
+        }
+    }
+
+    /// A position on the window as it is now, moved to where the same spot
+    /// was when the page was read (the window may have moved or resized).
+    /// Unchanged when either box is unknown.
+    static func positionOnRememberedPage(
+        centerX: Double, centerY: Double, currentWindowBox: [Double]?, rememberedWindowBox: [Double]?
+    ) -> (centerX: Double, centerY: Double) {
+        guard let currentWindowBox, let rememberedWindowBox, currentWindowBox.count == 4, rememberedWindowBox.count == 4,
+              currentWindowBox[2] > currentWindowBox[0], currentWindowBox[3] > currentWindowBox[1] else {
+            return (centerX, centerY)
+        }
+        let acrossShare = (centerX - currentWindowBox[0]) / (currentWindowBox[2] - currentWindowBox[0])
+        let downShare = (centerY - currentWindowBox[1]) / (currentWindowBox[3] - currentWindowBox[1])
+        return (rememberedWindowBox[0] + acrossShare * (rememberedWindowBox[2] - rememberedWindowBox[0]),
+                rememberedWindowBox[1] + downShare * (rememberedWindowBox[3] - rememberedWindowBox[1]))
     }
 
     static func comparableWords(_ text: String) -> String {
@@ -446,6 +507,10 @@ final class DottieAppMemory {
         let title: String
         let isFullView: Bool
         let displayFrame: CGRect
+        /// Big enough to read, with only the text inside the window kept.
+        var isReadable: Bool = true
+        /// The window, 0-1000 of the display (DottieAppMemoryPlan.windowBox).
+        var windowBox: [Double] = [0, 0, 1000, 1000]
     }
 
     /// The front window as a page, or nil when Dottie shouldn't look. A
@@ -468,7 +533,9 @@ final class DottieAppMemory {
         let key = DottieAppMemoryPlan.pageKey(bundleIdentifier: bundleIdentifier, siteHost: context.siteHost, windowTitle: title)
         let isFullView = DottieAppMemoryPlan.isFullView(windowFrame: windowFrame, displayFrame: screen.frame)
         return FrontPage(bundleIdentifier: bundleIdentifier, appName: appName, key: key, title: title,
-                         isFullView: isFullView, displayFrame: screen.frame)
+                         isFullView: isFullView, displayFrame: screen.frame,
+                         isReadable: DottieAppMemoryPlan.isReadable(windowFrame: windowFrame, displayFrame: screen.frame),
+                         windowBox: DottieAppMemoryPlan.windowBox(windowFrame: windowFrame, displayFrame: screen.frame))
     }
 
     private func lookAtFrontPage() async {
@@ -487,7 +554,7 @@ final class DottieAppMemory {
             }
         }
         endFlowIfQuiet()
-        guard pageChanged, page.isFullView else { return }
+        guard pageChanged, page.isReadable else { return }
         let knownPage = file(for: page.bundleIdentifier, appName: page.appName).pages[page.key]
         if let knownPage, Date().timeIntervalSince(knownPage.lastSeen) < Self.pageRefreshInterval { return }
         isLooking = true
@@ -500,21 +567,26 @@ final class DottieAppMemory {
         // No screenshot is kept: only a close reading of the page uses one,
         // and it takes a fresh one then (most pages are never read closely).
         notePage(bundleIdentifier: page.bundleIdentifier, appName: page.appName, key: page.key, title: page.title,
-                 elements: elements, controls: controls, screenshotJPEG: nil)
+                 elements: DottieAppMemoryPlan.elements(elements, insideWindowBox: page.windowBox),
+                 controls: controls, screenshotJPEG: nil, windowBox: page.windowBox)
     }
 
     private func noteUserClick(at globalPoint: CGPoint) {
-        guard let page = frontPage(), page.isFullView else { return }
+        guard let page = frontPage(), page.isReadable else { return }
         let display = page.displayFrame
         let centerX = Double((globalPoint.x - display.minX) / display.width) * 1000
         let centerY = Double((display.maxY - globalPoint.y) / display.height) * 1000
         pendingUserClick = (page.key, page.bundleIdentifier, centerX, centerY, Date())
         let knownPage = file(for: page.bundleIdentifier, appName: page.appName).pages[page.key]
+        // Lined up with the page as it was read, in case the window moved since.
+        let spotOnPage = DottieAppMemoryPlan.positionOnRememberedPage(
+            centerX: centerX, centerY: centerY, currentWindowBox: page.windowBox, rememberedWindowBox: knownPage?.windowBox
+        )
         let nearestControl = (knownPage?.controls ?? []).first {
-            abs($0.centerX - centerX) <= 25 && abs($0.centerY - centerY) <= 25
+            abs($0.centerX - spotOnPage.centerX) <= 25 && abs($0.centerY - spotOnPage.centerY) <= 25
         }
         let nearestLabel = nearestControl?.label
-            ?? knownPage.flatMap { DottieAppMemoryPlan.element(nearestTo: centerX, centerY, in: $0.elements)?.label }
+            ?? knownPage.flatMap { DottieAppMemoryPlan.element(nearestTo: spotOnPage.centerX, spotOnPage.centerY, in: $0.elements)?.label }
         guard let nearestLabel else { return }
         noteFlowStep(DottieAppFlowStep(action: .click, pageTitle: page.title, label: nearestLabel, centerX: centerX, centerY: centerY),
                      bundleIdentifier: page.bundleIdentifier)
@@ -691,12 +763,13 @@ final class DottieAppMemory {
 
     /// A screen job saw this page: keeps where its text sits (full view only).
     func notePageFromScreenJob(on page: FrontPage, elements: [DottieAppPage.Element], controls: [DottieAppPage.Control] = []) {
-        guard page.isFullView else { return }
+        guard page.isReadable else { return }
         // Seen this minute already: skip the save, a screen job looks every step.
         if let knownPage = file(for: page.bundleIdentifier, appName: page.appName).pages[page.key],
            Date().timeIntervalSince(knownPage.lastSeen) < 60 { return }
         notePage(bundleIdentifier: page.bundleIdentifier, appName: page.appName, key: page.key, title: page.title,
-                 elements: elements, controls: controls, screenshotJPEG: nil)
+                 elements: DottieAppMemoryPlan.elements(elements, insideWindowBox: page.windowBox),
+                 controls: controls, screenshotJPEG: nil, windowBox: page.windowBox)
     }
 
     /// A click (the user's or a screen job's) and the page it led to.
@@ -796,7 +869,8 @@ final class DottieAppMemory {
     // MARK: - Storage
 
     private func notePage(bundleIdentifier: String, appName: String, key: String, title: String,
-                          elements: [DottieAppPage.Element], controls: [DottieAppPage.Control], screenshotJPEG: Data?) {
+                          elements: [DottieAppPage.Element], controls: [DottieAppPage.Control], screenshotJPEG: Data?,
+                          windowBox: [Double]? = nil) {
         var appFile = file(for: bundleIdentifier, appName: appName)
         appFile.appName = appName
         var page = appFile.pages[key] ?? DottieAppPage(key: key, title: title, elements: [], clicks: [], lastSeen: Date(), screenshotFileName: nil)
@@ -806,6 +880,7 @@ final class DottieAppMemory {
             page.controls = Array(controls.prefix(DottieAppMemoryPlan.maximumElementsPerPage))
         }
         page.lastSeen = Date()
+        if let windowBox { page.windowBox = windowBox }
         if let screenshotJPEG {
             let screenshotFileName = "page-\(DottieAppMemoryPlan.stableFileStem(for: key)).jpg"
             if DottieFileSaver.save(screenshotJPEG, to: appFolderURL(bundleIdentifier).appendingPathComponent(screenshotFileName)) {
