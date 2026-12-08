@@ -548,7 +548,7 @@
 			repositoryURL = "https://github.com/FluidInference/FluidAudio.git";
 			requirement = {
 				kind = exactVersion;
-				version = 0.18.4;
+				version = 0.18.5;
 			};
 		};
 /* End XCRemoteSwiftPackageReference section */
