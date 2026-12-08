@@ -45,6 +45,7 @@ struct PreShipLiveCheckTests {
         EverydayAsk(feature: "teaching", words: "draw a right triangle and show me which side is the hypotenuse", fittingTools: ["explain_on_screen"]),
         EverydayAsk(feature: "teaching", words: "graph y equals x squared minus 3", fittingTools: ["explain_on_screen"]),
         EverydayAsk(feature: "teaching", words: "draw a horse", fittingTools: ["explain_on_screen"]),
+        EverydayAsk(feature: "teaching", words: "sketch the skydiver's velocity-time graph on the empty axes on my screen", fittingTools: ["explain_on_screen"]),
         EverydayAsk(feature: "notes", words: "write me notes on photosynthesis", fittingTools: ["write_notes"]),
         EverydayAsk(feature: "screen", words: "click on my first email", fittingTools: ["click_on_screen", "point_at_element", "do_task_on_screen"]),
         EverydayAsk(feature: "screen", words: "move this task to saturday in my study planner", fittingTools: ["do_task_on_screen"]),

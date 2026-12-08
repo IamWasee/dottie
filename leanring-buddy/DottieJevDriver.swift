@@ -455,7 +455,8 @@ enum DottieJevDriverPlan {
         offersNextRound: Bool = false,
         extraLeadingMoves: [Move] = [],
         isBrowserInFront: Bool = false,
-        frontAppBundleIdentifier: String? = nil
+        frontAppBundleIdentifier: String? = nil,
+        placeCommands: [DottieJevQuickCommand] = []
     ) -> [Option] {
         // Moves the user's own hint names (keys to press) come first.
         var leadingMoves: [Move] = extraLeadingMoves
@@ -495,7 +496,7 @@ enum DottieJevDriverPlan {
         // Finder), risky ones loudly labeled and only when asked for.
         let quickCommands = DottieJevQuickCommands.commands(
             forTask: taskText, isBrowserInFront: isBrowserInFront || frontSiteHost != nil,
-            frontSiteHost: frontSiteHost, frontAppBundleIdentifier: frontAppBundleIdentifier
+            frontSiteHost: frontSiteHost, frontAppBundleIdentifier: frontAppBundleIdentifier, placeCommands: placeCommands
         )
         trailingMoves.append(contentsOf: quickCommands.map { Move.pressKeys(keys: $0.keys, meaning: $0.labeledMeaning) })
         // A repeated job isn't finished while rounds are left: the round is.
@@ -807,7 +808,8 @@ enum DottieJevDriverPlan {
         jobMemory: DottieJobMemory? = nil,
         hintsText: String = "",
         isHoldingMouse: Bool = false,
-        lastMoveSummary: String? = nil
+        lastMoveSummary: String? = nil,
+        recheckLine: String? = nil
     ) -> [String: Any] {
         var state = "The user asked Dottie, their Mac assistant, to do this on their Mac: \(goal)\n\(DottieJevProtocol.screenshotReferenceLine) (their screen right now)."
         if let jobMemory {
@@ -823,6 +825,9 @@ enum DottieJevDriverPlan {
         let trimmedHints = hintsText.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmedHints.isEmpty {
             state += "\n" + trimmedHints
+        }
+        if let recheckLine, !recheckLine.isEmpty {
+            state += "\n" + recheckLine
         }
         let trimmedHowTo = knownHowTo.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmedHowTo.isEmpty {
@@ -908,7 +913,7 @@ enum DottieJevDriverPlan {
     static func movesNeedingClearPick(_ move: Move) -> Bool {
         switch move {
         case .drag, .rightClick, .quickMacAction, .holdMouseDown: return true
-        case .pressKeys(let keys, _): return DottieJevQuickCommands.isRisky(keys: keys)
+        case .pressKeys(let keys, let meaning): return DottieJevQuickCommands.isRisky(keys: keys, meaning: meaning)
         default: return false
         }
     }
@@ -975,6 +980,9 @@ enum DottieJevDriverPlan {
 enum DottieJevDriver {
     enum Outcome {
         case finished(stepCount: Int)
+        /// A question job ("what's my rank") answered from the screen's
+        /// words by the advisor, not handed over just to read it.
+        case answered(answer: String, stepCount: Int)
         case handedOver(note: String)
         case notTried
     }
@@ -988,6 +996,9 @@ enum DottieJevDriver {
         let hover: @MainActor (_ point: CGPoint, _ label: String, _ screen: DottieDisplayCapture.Screenshot, _ stepNumber: Int) async -> Void
         /// `inSameTab`: replace the tab in front instead of opening another.
         let openSite: @MainActor (_ address: String, _ stepNumber: Int, _ inSameTab: Bool) async -> Void
+        /// Asks the user a question and waits for the answer (nil: no answer
+        /// in time), for when Jev and its boss are both stuck (DottieJevBoss).
+        var askUser: @MainActor (_ question: String, _ stepNumber: Int) async -> String? = { _, _ in nil }
     }
 
     private static let finishedCountKey = "DottieJevDriverFinishedCount"
@@ -1089,6 +1100,16 @@ enum DottieJevDriver {
         var staleMovesDroppedInARow = 0
         // Keys the user's hints name, offered first.
         var hintKeyMoves: [DottieJevDriverPlan.Move] = []
+        // The boss with no arms (DottieJevBoss): an unsure Jev looks again
+        // first, then the boss gives one move, then the user is asked.
+        var rechecksLeft = DottieJevBossPlan.maximumRechecksPerJob
+        var recheckOnNextAsk = false
+        var screenRecheckedWhileUnsure: [UInt8]?
+        var questionsLeft = DottieJevBossPlan.maximumQuestionsPerJob
+        // What the user answered Dottie's questions, put first in Jev's how-to.
+        var userAnswerNotes: [String] = []
+        var userAnswerTextPieces: [String] = []
+        var askedAdvisorForScreenAnswer = false
         // Step checks: the last move Jev made, the open moves that worked
         // this round (never offered again), moves Jev's check said failed
         // (struck off for the round, whatever the screen), and the hosts
@@ -1104,13 +1125,15 @@ enum DottieJevDriver {
             runStats.moves = jobMemory.totalMovesNoted
             // The brief, and every advice call this job made.
             runStats.advisorCalls = 1 + DottieJevAdvisorPlan.adviceCallBudget(rounds: jobMemory.totalRounds) - advisor.adviceCallsLeft
+                + (askedAdvisorForScreenAnswer ? 1 : 0)
             lastRunStats = runStats
             lastRecording = recording
             lastPathProblem = pathProblem
             lastRunKeptItsTask = taskWasKept
         }
 
-        func handOver(_ reason: String, jevPartWorked: Bool = false) -> Outcome {
+        func handOver(_ reason: String, because stuckReason: DottieJevStuckReason, jevPartWorked: Bool = false) -> Outcome {
+            runStats.handOverReason = stuckReason
             if let taskToReplay, !jevPartWorked {
                 DottieAppTasks.shared.noteJevHandedOver(
                     request: taskText, replayedTaskID: taskToReplay.id,
@@ -1188,19 +1211,52 @@ enum DottieJevDriver {
             if found { await waitForScreenToSettle(opensSomethingNew: false) }
         }
 
+        /// Asks the user (the boss couldn't tell either). True when they
+        /// answered: the answer goes first in Jev's how-to, and what was
+        /// struck off starts over since it's a new way to try.
+        func askTheUser(_ question: String, stepNumber: Int) async -> Bool {
+            guard questionsLeft > 0 else { return false }
+            questionsLeft -= 1
+            runStats.userQuestions += 1
+            DottieLog.notice("🙋 Jev and its boss are stuck; asking the user")
+            guard let answer = await actions.askUser(question, stepNumber),
+                  !answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, !Task.isCancelled else { return false }
+            runStats.userAnswers += 1
+            userAnswerNotes.append(DottieJevBossPlan.userAnswerNote(question: question, answer: answer))
+            userAnswerTextPieces += DottieJevDriverPlan.textPieces(from: answer)
+            textPieces = DottieJevTextPieces.merged(DottieJevDriverPlan.textPieces(from: answer), textPieces)
+            if let answerKeys = DottieScreenJobHintPlan.keyCombination(in: answer) {
+                hintKeyMoves.insert(.pressKeys(keys: answerKeys, meaning: "the user said to"), at: 0)
+            }
+            triedSignaturesByScreen = [:]
+            failedSignaturesThisRound = []
+            movesWithoutChange = 0
+            failedStepChecksInARow = 0
+            actions.progress(stepNumber, "trying your way")
+            return true
+        }
+
         /// Asks the advisor and does the waiting it says; the caller does
-        /// the move, looks again or hands over.
+        /// the move, looks again or hands over. While Jev is stuck the
+        /// advisor is its boss: it sees the screenshot, gives the one move
+        /// for this step, and when it can't, the user is asked before the
+        /// job hands over (DottieJevBoss).
         func askAdvisor(
             _ trigger: DottieJevAdvisorPlan.Trigger, screenTexts: [DottieJevDriverPlan.ScreenText],
-            options: [DottieJevDriverPlan.Option], stepNumber: Int
+            options: [DottieJevDriverPlan.Option], stepNumber: Int, screen: DottieDisplayCapture.Screenshot? = nil
         ) async -> AdvisedStep {
-            actions.progress(stepNumber, "thinking it over")
+            let isBoss = DottieJevAdvisorPlan.mustWaitForAdvice(trigger)
+            actions.progress(stepNumber, isBoss ? "asking the boss" : "thinking it over")
+            if isBoss { runStats.bossCalls += 1 }
             let help = await advisor.help(
-                trigger: trigger, screenTexts: screenTexts, options: options, jobStateText: jobMemory.stateText(),
-                hasRoundsLeft: jobMemory.hasRoundsLeft, roundHasMoves: !jobMemory.movesThisRound.isEmpty
+                trigger: trigger, screenTexts: screenTexts, options: options,
+                jobStateText: ([jobMemory.stateText()] + userAnswerNotes).joined(separator: "\n"),
+                hasRoundsLeft: jobMemory.hasRoundsLeft, roundHasMoves: !jobMemory.movesThisRound.isEmpty,
+                screenshotJPEG: isBoss ? screen?.jpegData : nil
             )
             switch help {
             case .decision(let advisedDecision):
+                if isBoss, case .act = advisedDecision { runStats.bossMoves += 1 }
                 return .useDecision(advisedDecision)
             case .wait(let seconds):
                 waitsGiven += 1
@@ -1211,8 +1267,12 @@ enum DottieJevDriver {
             case .clickThing(let description, let typeText):
                 await doWhatTheAdvisorPointedAt(description, typeText: typeText, stepNumber: stepNumber)
                 return .lookAgain
+            case .askUser(let question):
+                guard isBoss else { return .handOverNow }
+                return await askTheUser(question, stepNumber: stepNumber) ? .lookAgain : .handOverNow
             case .noHelp:
-                return .handOverNow
+                guard isBoss else { return .handOverNow }
+                return await askTheUser(DottieJevBossPlan.fallbackQuestion(taskText: taskText), stepNumber: stepNumber) ? .lookAgain : .handOverNow
             }
         }
 
@@ -1246,7 +1306,7 @@ enum DottieJevDriver {
                 await wakeHoverControls()
             }
             guard let screen = await DottieDisplayCapture.captureActiveDisplay(maximumDimension: DottieJevProtocol.maximumImageSide) else {
-                return movesSoFar.isEmpty ? .notTried : handOver("The screen couldn't be read.")
+                return movesSoFar.isEmpty ? .notTried : handOver("The screen couldn't be read.", because: .screenUnreadable)
             }
             let screenThumbnail = thumbnail(of: screen.image)
             // Exploring: a move that left the screen as it was is struck
@@ -1300,8 +1360,9 @@ enum DottieJevDriver {
                 triedSignaturesByScreen[previousScreenThumbnail, default: []].insert(lastMoveSignature)
                 movesWithoutChange += 1
                 if movesWithoutChange >= DottieJevDriverPlan.maximumMovesWithoutChange {
+                    runStats.noteStuck(.screenUnchanged)
                     guard heldMouse == nil, screenChangedSinceStuckAdvice, advisor.adviceCallsLeft > 0 else {
-                        return handOver("The last moves didn't change the screen.")
+                        return handOver("The last moves didn't change the screen.", because: .screenUnchanged)
                     }
                     isStuck = true
                     screenChangedSinceStuckAdvice = false
@@ -1362,7 +1423,7 @@ enum DottieJevDriver {
             if let pendingWriter = textPieceWriter,
                stepNumber >= 2 || screenControls.contains(where: { $0.kind == "text box" }) || DottieScreenActionPerformer.isTextFieldFocused {
                 let written = await pendingWriter.value
-                textPieces = DottieJevTextPieces.merged(requestTextPieces, written.pieces)
+                textPieces = DottieJevTextPieces.merged(userAnswerTextPieces + requestTextPieces, written.pieces)
                 formBoxes = written.formBoxes
                 textPieceWriter = nil
             }
@@ -1527,7 +1588,11 @@ enum DottieJevDriver {
                 offersNextRound: jobMemory.hasRoundsLeft && !jobMemory.movesThisRound.isEmpty,
                 extraLeadingMoves: hintKeyMoves,
                 isBrowserInFront: DottieBrowser.isBrowser(bundleIdentifier: frontAppBundleIdentifier),
-                frontAppBundleIdentifier: frontAppBundleIdentifier
+                frontAppBundleIdentifier: frontAppBundleIdentifier,
+                // The user's own shortcuts for this app or site (Home → Admin).
+                placeCommands: frontAppBundleIdentifier.map {
+                    DottieUserShortcuts.shared.jevCommands(forPlace: DottieAppTaskPlan.placeKey(siteHost: frontSiteHost, bundleIdentifier: $0))
+                } ?? []
             )
             // Remembered clicks say what they opened; past misses are struck
             // off or say what worked instead.
@@ -1581,7 +1646,7 @@ enum DottieJevDriver {
                     // Stuck: the job would hand over otherwise, so this one is worth the wait.
                     let wasStuck = isStuck
                     isStuck = false
-                    switch await askAdvisor(trigger, screenTexts: allScreenTexts, options: options, stepNumber: stepNumber) {
+                    switch await askAdvisor(trigger, screenTexts: allScreenTexts, options: options, stepNumber: stepNumber, screen: screen) {
                     case .useDecision(let decisionFromAdvisor):
                         advisedDecision = decisionFromAdvisor
                     case .lookAgain:
@@ -1592,22 +1657,27 @@ enum DottieJevDriver {
                         continue
                     case .handOverNow:
                         // No help: a stuck job hands over, any other step goes on with Jev.
-                        if wasStuck { return handOver("The last moves didn't change the screen.") }
+                        if wasStuck { return handOver("The last moves didn't change the screen.", because: .screenUnchanged) }
                     }
                 }
             }
             let answer: DottieJevDriverPlan.Answer?
             if advisedDecision == nil {
                 let advisorHowTo = advisor.howToText
+                // The user's answers first, then the advisor's plan, then the rest
+                // (the how-to is cut at its end when long).
+                let howToForJev = (userAnswerNotes + [advisorHowTo, knownHowTo]).filter { !$0.isEmpty }.joined(separator: "\n")
                 let requestBody = DottieJevDriverPlan.requestBody(
-                    goal: taskText, movesSoFar: movesSoFar, knownHowTo: advisorHowTo.isEmpty ? knownHowTo : advisorHowTo + "\n" + knownHowTo,
+                    goal: taskText, movesSoFar: movesSoFar, knownHowTo: howToForJev,
                     options: options, jobMemory: jobMemory, hintsText: DottieScreenJobHints.shared.stateText,
-                    isHoldingMouse: heldMouse != nil, lastMoveSummary: lastMove?.summary
+                    isHoldingMouse: heldMouse != nil, lastMoveSummary: lastMove?.summary,
+                    recheckLine: recheckOnNextAsk ? DottieJevBossPlan.recheckLine : nil
                 )
+                recheckOnNextAsk = false
                 runStats.jevCalls += 1
                 guard let answerData = await DottieJev.answer(to: requestBody, screenImage: screen.image),
                       let jevAnswer = DottieJevDriverPlan.answer(fromAnswer: answerData, options: options) else {
-                    return movesSoFar.isEmpty ? .notTried : handOver("Jev didn't answer.")
+                    return movesSoFar.isEmpty ? .notTried : handOver("Jev didn't answer.", because: .jevNoAnswer)
                 }
                 answer = jevAnswer
             } else {
@@ -1639,8 +1709,9 @@ enum DottieJevDriver {
                         if let lastIndex = movesSoFar.indices.last { movesSoFar[lastIndex] += " (Jev's check: it didn't work)" }
                         DottieLog.notice("🎯 Jev's step check: the last move didn't work")
                         if failedStepChecksInARow >= DottieJevDriverPlan.maximumFailedStepChecks {
-                            // The advisor's go before handing over.
-                            switch await askAdvisor(.moveFailed, screenTexts: allScreenTexts, options: options, stepNumber: stepNumber) {
+                            // The boss's go before handing over.
+                            runStats.noteStuck(.stepChecksFailed)
+                            switch await askAdvisor(.moveFailed, screenTexts: allScreenTexts, options: options, stepNumber: stepNumber, screen: screen) {
                             case .useDecision(let decisionFromAdvisor):
                                 failedStepChecksInARow = 0
                                 advisedDecision = decisionFromAdvisor
@@ -1651,7 +1722,7 @@ enum DottieJevDriver {
                                 lastMoveSignature = nil
                                 continue
                             case .handOverNow:
-                                return handOver("Jev's step check said the last \(failedStepChecksInARow) moves didn't work.")
+                                return handOver("Jev's step check said the last \(failedStepChecksInARow) moves didn't work.", because: .stepChecksFailed)
                             }
                         }
                         // The move Jev just picked was chosen on the same look:
@@ -1672,13 +1743,36 @@ enum DottieJevDriver {
                     heldMouseAt: heldMouse.map { (centerX: $0.centerX, centerY: $0.centerY) }
                 )
             } else {
-                return handOver("Jev didn't answer.")
+                return handOver("Jev didn't answer.", because: .jevNoAnswer)
             }
-            // Jev unsure: the advisor's go before handing over, once per screen.
+            // Jev unsure: it looks again and rechecks itself first, then the
+            // boss gives the one move, once per screen (DottieJevBoss).
+            var unsureReason: DottieJevStuckReason = .lowConfidence
+            if decision == .unsure, let answer {
+                unsureReason = DottieJevBossPlan.unsureReason(
+                    for: answer, hasRoundsLeft: jobMemory.hasRoundsLeft, roundHasMoves: !jobMemory.movesThisRound.isEmpty,
+                    heldMouseAt: heldMouse.map { (centerX: $0.centerX, centerY: $0.centerY) }
+                ) ?? .lowConfidence
+                runStats.noteStuck(unsureReason)
+            }
+            if decision == .unsure, heldMouse == nil, rechecksLeft > 0,
+               !(screenRecheckedWhileUnsure.map { DottieJevDriverPlan.isSameScreen($0, screenKey) } ?? false) {
+                screenRecheckedWhileUnsure = screenKey
+                rechecksLeft -= 1
+                runStats.rechecks += 1
+                recheckOnNextAsk = true
+                DottieLog.notice("🎯 Jev wasn't sure (\(public: unsureReason.title)); looking again before asking the boss")
+                actions.progress(stepNumber, "checking what's done so far")
+                previousScreenThumbnail = nil
+                lastMoveSignature = nil
+                lastMove = nil
+                await waitForScreenToSettle(maximumSeconds: 0.6)
+                continue
+            }
             if decision == .unsure, heldMouse == nil,
                !(screenAdvisedWhileUnsure.map { DottieJevDriverPlan.isSameScreen($0, screenKey) } ?? false) {
                 screenAdvisedWhileUnsure = screenKey
-                switch await askAdvisor(.jevUnsure, screenTexts: allScreenTexts, options: options, stepNumber: stepNumber) {
+                switch await askAdvisor(.jevUnsure, screenTexts: allScreenTexts, options: options, stepNumber: stepNumber, screen: screen) {
                 case .useDecision(let decisionFromAdvisor):
                     decision = decisionFromAdvisor
                 case .lookAgain:
@@ -1717,13 +1811,25 @@ enum DottieJevDriver {
             case .finished:
                 keepFinishedTask()
                 if DottieJevDriverPlan.asksForInformation(taskText) {
-                    return handOver("The screen should now show what the user asked about: read it and finish with the answer.", jevPartWorked: true)
+                    // The answer is read off the screen's words, not handed
+                    // over to a screen step just to read it (DottieJevBoss).
+                    actions.progress(stepNumber, "reading the answer")
+                    askedAdvisorForScreenAnswer = true
+                    if let screenAnswer = await DottieJevAdvisor.answerFromScreen(taskText: taskText, screenTexts: allScreenTexts) {
+                        runStats.answeredFromScreen = true
+                        UserDefaults.standard.set(UserDefaults.standard.integer(forKey: finishedCountKey) + 1, forKey: finishedCountKey)
+                        DottieLog.notice("🎯 Jev got there and the answer was read off the screen in \(jobMemory.totalMovesNoted) moves; \(aloneReport)")
+                        return .answered(answer: screenAnswer, stepCount: jobMemory.totalMovesNoted)
+                    }
+                    runStats.noteStuck(.questionNotAnswered)
+                    return handOver("The screen should now show what the user asked about: read it and finish with the answer.",
+                                    because: .questionNotAnswered, jevPartWorked: true)
                 }
                 UserDefaults.standard.set(UserDefaults.standard.integer(forKey: finishedCountKey) + 1, forKey: finishedCountKey)
                 DottieLog.notice("🎯 Jev finished the screen job alone in \(jobMemory.totalMovesNoted) moves; \(aloneReport)")
                 return .finished(stepCount: jobMemory.totalMovesNoted)
             case .unsure:
-                return movesSoFar.isEmpty ? .notTried : handOver("Jev wasn't sure what comes next.")
+                return movesSoFar.isEmpty ? .notTried : handOver("Jev wasn't sure what comes next.", because: unsureReason)
             case .act(.recallAppMemory):
                 actions.progress(stepNumber, "remembering how this app works")
                 let rememberedText = await appMemory.recall(forTask: taskText, readsPageClosely: true)
@@ -1735,7 +1841,7 @@ enum DottieJevDriver {
                 lastMove = nil
             case .act(let move):
                 if case .typeText = move, DottieScreenActionPerformer.isFocusedFieldSecure {
-                    return handOver("A password box is selected.")
+                    return handOver("A password box is selected.", because: .passwordBox)
                 }
                 // The page may have moved while Jev thought: a click picked on
                 // the old screen would land on whatever is there now.
@@ -1797,7 +1903,7 @@ enum DottieJevDriver {
                 await waitForScreenToSettle(opensSomethingNew: move.opensSomethingNew)
             }
         }
-        return handOver("Jev used its step budget.")
+        return handOver("Jev used its step budget.", because: .stepBudget)
     }
 
     /// What the driver does after asking the advisor.
@@ -2029,7 +2135,12 @@ enum DottieJevDriver {
             await DottieScreenActionPerformer.drag(from: snappedPoint(centerX: fromX, centerY: fromY), to: screen.globalPoint(normalizedX: toX, normalizedY: toY))
         case .pressKeys(let keys, _):
             actions.progress(stepNumber, "pressing \(keys)")
-            DottieScreenActionPerformer.press(keyCombination: keys)
+            // "g then i": keys pressed one after another (a user's own shortcut).
+            let keyPresses = DottieUserShortcutPlan.keyPresses(in: keys)
+            for (pressIndex, keyCombination) in keyPresses.enumerated() {
+                if pressIndex > 0 { try? await Task.sleep(nanoseconds: 80_000_000) }
+                DottieScreenActionPerformer.press(keyCombination: keyCombination)
+            }
         case .scrollLeft, .scrollRight:
             let direction: DottieScreenAction.ScrollDirection = move == .scrollLeft ? .left : .right
             actions.progress(stepNumber, "scrolling \(direction.rawValue)")

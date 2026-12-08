@@ -378,4 +378,17 @@ struct SpeedCheckTests {
         }
         #expect(median < 60, "20 frame checks and a 1,000-action tour took \(median) ms")
     }
+
+    @Test func checkingAThousandLibraryPathsStaysQuick() {
+        let bundleURL = URL(fileURLWithPath: "/Applications/Dottie.app")
+        let libraryURLs = (0..<1_000).map { libraryNumber in
+            bundleURL.appendingPathComponent("Contents/Frameworks/lib\(libraryNumber).dylib")
+        }
+        let median = medianMilliseconds {
+            for libraryURL in libraryURLs {
+                _ = DottieCodeTrust.isFile(libraryURL, insideAppBundle: bundleURL)
+            }
+        }
+        #expect(median < 500, "1,000 library path checks took \(median) ms")
+    }
 }

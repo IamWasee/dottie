@@ -1573,12 +1573,10 @@ final class CompanionManager: ObservableObject {
                 step = step.replacingText(plannedStrokesText)
             }
             let usesPlanAnchors = step.points.contains { reference in
-                let name = reference.lowercased()
-                return anchorNames.contains(name) || anchorNames.contains(where: { name.hasPrefix($0 + ".") })
+                anchorNames.contains(DottieTeaching.anchorName(of: reference))
             }
             let usesCircledArea = step.points.contains { reference in
-                let name = reference.lowercased()
-                return builtInAnchorFrames[name] != nil || builtInAnchorFrames.keys.contains(where: { name.hasPrefix($0 + ".") })
+                builtInAnchorFrames[DottieTeaching.anchorName(of: reference)] != nil
             }
             var usesAnchors = usesPlanAnchors || usesCircledArea
             // With a board open, writing tied to something on the screen
@@ -1612,7 +1610,8 @@ final class CompanionManager: ObservableObject {
                 // earlier text and lines, not only text steps.
                 if DottieTeaching.movesLabelsClearOfLines(step.kind) {
                     drawn = DottieTeaching.nudgedClearOfText(drawn, occupiedTextRects: occupiedTextRects,
-                                                             occupiedStrokeSegments: occupiedStrokeSegments, boardRect: space.boardRect)
+                                                             occupiedStrokeSegments: occupiedStrokeSegments,
+                                                             boardRect: space.boardRect ?? space.screenBounds)
                 }
                 occupiedTextRects += DottieTeaching.textRects(of: drawn.figures)
                 occupiedStrokeSegments += DottieTeaching.strokeSegments(of: drawn.figures)
@@ -1654,7 +1653,7 @@ final class CompanionManager: ObservableObject {
                                y: displayFrame.maxY - clampedY / 1000 * displayFrame.height)
             }
             return CompanionManager.globalScreenLocation(forScreenshotPixel: resolved.pointInScreenshotPixels, in: resolved.screenCapture)
-        })
+        }, screenBounds: boardRect == nil ? displayFrame : nil)
     }
 
     /// Waits (up to 8 seconds) for Live to finish what it is saying, so an

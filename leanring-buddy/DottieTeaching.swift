@@ -301,6 +301,25 @@ enum DottieTeaching {
             .appendingPathComponent("refused-drawings.json")
     }
 
+    /// The anchor name and position of a point inside an anchor
+    /// ("graph@300,700" → graph, 300, 700), or nil for any other point.
+    static func anchorAndPosition(_ reference: String) -> (anchorName: String, horizontalPosition: Double, verticalPosition: Double)? {
+        guard let atIndex = reference.firstIndex(of: "@") else { return nil }
+        let anchorName = reference[..<atIndex].trimmingCharacters(in: .whitespaces).lowercased()
+        guard !anchorName.isEmpty,
+              let (horizontalPosition, verticalPosition) = pointNumbers(String(reference[reference.index(after: atIndex)...])) else { return nil }
+        return (anchorName, horizontalPosition, verticalPosition)
+    }
+
+    /// The anchor a point names, with or without an edge or a position
+    /// inside it ("graph", "graph.top", "graph@300,700" → graph).
+    static func anchorName(of reference: String) -> String {
+        if let (anchorName, _, _) = anchorAndPosition(reference) { return anchorName }
+        let name = reference.lowercased()
+        guard let dotIndex = name.lastIndex(of: ".") else { return name }
+        return String(name[..<dotIndex])
+    }
+
     /// The two numbers of a point written any common way: "300,700",
     /// "300, 700", "(300, 700)", "[300 700]", "x=300 y=700". Nil unless
     /// there are exactly two.
@@ -357,12 +376,13 @@ enum DottieTeaching {
         func isUsablePoint(_ reference: String) -> Bool {
             let name = reference.lowercased()
             if knownAnchorNames.contains(name) { return true }
+            if let (anchorName, _, _) = anchorAndPosition(reference) { return knownAnchorNames.contains(anchorName) }
             if pointNumbers(reference) != nil { return true }
             guard let dotIndex = name.lastIndex(of: ".") else { return false }
             return knownAnchorNames.contains(String(name[..<dotIndex]))
         }
         if let unusablePoint = step.points.first(where: { !isUsablePoint($0) }) {
-            return "the point \"\(unusablePoint)\" is neither \"x,y\" numbers nor the name of an anchor you listed"
+            return "the point \"\(unusablePoint)\" is neither \"x,y\" numbers, the name of an anchor you listed, nor anchor@x,y"
         }
         let neededPointCount: Int
         switch step.kind {
@@ -606,7 +626,7 @@ enum DottieTeaching {
             "points": [
                 "type": "ARRAY",
                 "items": ["type": "STRING"],
-                "description": "Each is an anchor's name (add .left .right .top .bottom .topleft .topright .bottomleft .bottomright for its edges) or \"x,y\" from 0 to 1000 across the surface. line, curve, polygon: 2 or more points. arrow, double_arrow: from and to (a middle point bends it). circle: one anchor to ring it, or center and a point on the circle. box, highlight, underline: one anchor, or two corners. angle, right_angle: the vertex, then a point on each arm. point, text, cross, check: one point (text starts there). ticks, measure, brace: the two ends of the segment. axes: origin, end of x axis, end of y axis. plot, chart: the graph area's top-left and bottom-right. sketch: the drawing area's top-left and bottom-right (keep it about square), or one center point. grid: two opposite corners of the grid. The name circled is always there: the area the user circled with their cursor (circled.right, circled.bottom… for its edges)."
+                "description": "Each is an anchor's name (add .left .right .top .bottom .topleft .topright .bottomleft .bottomright for its edges) or \"x,y\" from 0 to 1000 across the surface. line, curve, polygon: 2 or more points. arrow, double_arrow: from and to (a middle point bends it). circle: one anchor to ring it, or center and a point on the circle. box, highlight, underline: one anchor, or two corners. angle, right_angle: the vertex, then a point on each arm. point, text, cross, check: one point (text starts there). ticks, measure, brace: the two ends of the segment. axes: origin, end of x axis, end of y axis. plot, chart: the graph area's top-left and bottom-right. sketch: the drawing area's top-left and bottom-right (keep it about square), or one center point. grid: two opposite corners of the grid. The name circled is always there: the area the user circled with their cursor (circled.right, circled.bottom… for its edges). anchor@x,y is a spot inside an anchor, 0-1000 across and down its box (graph@0,1000 is its bottom-left, graph@500,0 the middle of its top edge): use it to draw on something already on screen, like a curve on a worksheet's empty axes."
             ],
             "text": ["type": "STRING", "description": "What to write: the words or math for text, a point's name, an angle like 40° or θ, a length like 5 cm for measure, a brace's label, the number of ticks, for grid the cells across or across x down like 8x5 (default 10), for plot the function of x like x^2 - 3, or for chart the data as label: value pairs split by ; like \"Mon: 12; Tue: 9; Wed: 15\" (or x, y pairs like \"1, 3; 2, 5\"), or the word circled to graph the table or numbers the user circled (read exactly on the Mac), or for sketch what to draw, with the pose and look (\"a horse galloping, side view\", \"a plant cell with its parts\", \"a red sports car\"); it's drawn stroke by stroke like an artist, so use sketch for any picture of a thing (animals, people, objects, places, cells, machines), and text steps beside it for labels. Always math symbols, never math in words: \"p = ¹⁄₁₆x⁴\" not \"p equals one-sixteenth x to the power of four\"; x², ×, ÷, √, π, θ, ⊥, ≠, ≤, ½, →, H₂O. Color part of it to highlight it: {red:key part}, {highlight:…}, **bold**. Keep each step simple: one change at a time, with a few plain words beside it saying why. Numbers: digits in math, measurements, money, times, dates, scores and anything 10 or more (3x⁶, 5 cm, $12, 9:30, 42); words for small everyday counts in a sentence (\"two ways to do this\", \"the first step\"); if the user asks for one style, use that from then on."],
             "color": ["type": "STRING", "enum": DottieInk.allCases.map(\.rawValue), "description": "Pen color. Leave it out for the plain pen (on the board it writes in blue while it is the newest thing and turns grey once the next thing is drawn); use a color only when it means something, and give a word and the part of the drawing it names the same color (the label Compound and its curve both pink). A color stays for the whole drawing, so keep each color for one meaning. red is for acting on something (a minus sign, crossing out), green for ticks."],
@@ -618,14 +638,14 @@ enum DottieTeaching {
         ]
         return [
             "name": functionName,
-            "description": "Teach by drawing, like a tutor with a marker. Draw lines, arrows, curves, circles, angles, right-angle marks, lengths, braces, axes, real plots of functions and handwritten math, one step at a time, either over what's on screen (the video, diagram or page itself) or on a white board that opens beside it. Use it on your own, without being asked, whenever you explain something visual or mathematical: geometry, graphs, equations, a worked problem, a diagram, a chart, a chess move. Show it, don't only say it. Your cursor holds the pen and says each step's caption. Give every step a say line: they're spoken one by one in sync with the drawing, so right after calling, say only two or three words like \"okay, watch\". When the user circled something with their cursor, the anchor circled is that area: write a worked answer or example beside it (text steps at circled.right, or on a board), mark it, or chart its numbers. To mark other things already on screen, list them in anchors with a precise description and use their names in points: Dottie finds their exact spot with a sharp screenshot, so never guess numbers for them. Numbers are for empty space and the board, and only say you marked something if you anchored it. Worked math, step-by-step solutions and notes go on the notes board with write_notes (it scrolls, keeps long lines whole and takes headings, lists and pictures); use a board here for diagrams and short labels, with each text step's math in symbols, never words. Use sketch to draw any picture of a thing (\"draw a horse\", a heart, a volcano, a cell), never try to build a picture out of lines and curves yourself. A how-to with stages (folding an envelope, a craft, a recipe) is several small sketch steps side by side on a board, one per stage ('1. a square sheet, corners marked', '2. side corners folded to the middle'…), each with a short numbered text label under it and an arrow to the next; never one sketch of the whole tutorial. Use plot only for a real function of x (y = 2x + 1); a concept graph (supply and demand, costs, a trend) is axes on a board, then a line or curve step per curve with its name as text at its end, and text labels spaced apart so none overlap. Use chart to graph data or a table (it draws the axes, scale, labels and the line or bars from the numbers, so never work out positions for data yourself; text circled graphs a table the user circled), grid for graph paper or a chart's grid (then lines, arrows or a polygon on it for a trend, like a falling line for a downward trend), measure for lengths, angle with its size, ticks for equal sides. The drawing stays up: when the user asks to add to it, change it or carry on (\"now show a downward trend on it\", \"label that\"), call this again with add_to_last true and only the new steps, using the same positions as before. If the user says stop or clear, call clear_drawings.",
+            "description": "Teach by drawing, like a tutor with a marker. Draw lines, arrows, curves, circles, angles, right-angle marks, lengths, braces, axes, real plots of functions and handwritten math, one step at a time, either over what's on screen (the video, diagram or page itself) or on a white board that opens beside it. Use it on your own, without being asked, whenever you explain something visual or mathematical: geometry, graphs, equations, a worked problem, a diagram, a chart, a chess move. Show it, don't only say it. Your cursor holds the pen and says each step's caption. Give every step a say line: they're spoken one by one in sync with the drawing, so right after calling, say only two or three words like \"okay, watch\". When the user circled something with their cursor, the anchor circled is that area: write a worked answer or example beside it (text steps at circled.right, or on a board), mark it, or chart its numbers. To mark other things already on screen, list them in anchors with a precise description and use their names in points: Dottie finds their exact spot with a sharp screenshot, so never guess numbers for them. Numbers are for empty space and the board, and only say you marked something if you anchored it. Worked math, step-by-step solutions and notes go on the notes board with write_notes (it scrolls, keeps long lines whole and takes headings, lists and pictures); use a board here for diagrams and short labels, with each text step's math in symbols, never words. Use sketch to draw any picture of a thing (\"draw a horse\", a heart, a volcano, a cell), never try to build a picture out of lines and curves yourself. A how-to with stages (folding an envelope, a craft, a recipe) is several small sketch steps side by side on a board, one per stage ('1. a square sheet, corners marked', '2. side corners folded to the middle'…), each with a short numbered text label under it and an arrow to the next; never one sketch of the whole tutorial. To draw on a graph already on screen (\"sketch the graph on these axes\", \"draw it on my screen\"), use surface screen: anchor the graph area as one box, described by its corners (\"the area above the time axis and right of the velocity axis, from the 0 where they cross to the 25 at the end of the time axis and up to the arrow at the top of the velocity axis\"), then draw the curve or lines with points like graph@0,1000 (the origin), graph@400,300, graph@1000,300, and labels at graph@… spots inside or just beside it. Never put the curve on a board or leave it out when the user asked for it on their screen. Use plot only for a real function of x (y = 2x + 1); a concept graph (supply and demand, costs, a trend) is axes on a board, then a line or curve step per curve with its name as text at its end, and text labels spaced apart so none overlap. Use chart to graph data or a table (it draws the axes, scale, labels and the line or bars from the numbers, so never work out positions for data yourself; text circled graphs a table the user circled), grid for graph paper or a chart's grid (then lines, arrows or a polygon on it for a trend, like a falling line for a downward trend), measure for lengths, angle with its size, ticks for equal sides. The drawing stays up: when the user asks to add to it, change it or carry on (\"now show a downward trend on it\", \"label that\"), call this again with add_to_last true and only the new steps, using the same positions as before. If the user says stop or clear, call clear_drawings.",
             "parameters": [
                 "type": "OBJECT",
                 "properties": [
                     "surface": [
                         "type": "STRING",
                         "enum": Surface.allCases.map(\.rawValue),
-                        "description": "screen draws over what's on screen, to mark the video or diagram itself. board_right, board_left, board_bottom or board_center opens a white square board there for your own clean diagram and worked steps (0-1000 across and down the board); pick the side where it covers the least of what matters. With add_to_last, a different board_… moves the board that's up and everything on it there (steps can then be empty): use it when the user asks to move the board or it covers what they need. Graphs, curves, charts and pictures go on a board unless they mark something on screen (left out, they open board_right). Steps that use anchors still point at the screen."
+                        "description": "screen draws over what's on screen, to mark the video or diagram itself. board_right, board_left, board_bottom or board_center opens a white square board there for your own clean diagram and worked steps (0-1000 across and down the board); pick the side where it covers the least of what matters. With add_to_last, a different board_… moves the board that's up and everything on it there (steps can then be empty): use it when the user asks to move the board or it covers what they need. Graphs, curves, charts and pictures go on a board unless they mark or fill in something on screen, like empty axes the user wants the graph drawn on (left out, they open board_right). Steps that use anchors still point at the screen."
                     ],
                     "anchors": [
                         "type": "ARRAY",
@@ -808,6 +828,9 @@ enum DottieTeaching {
         let anchorFrames: [String: CGRect]
         /// A 0-1000 point on Live's screen frame, in global coordinates.
         let screenPoint: (Double, Double) -> CGPoint?
+        /// The display drawn on, with no board: written text is kept on
+        /// it. Labels beside axes on screen ran off its right edge.
+        var screenBounds: CGRect? = nil
 
         func numericPoint(_ x: Double, _ y: Double) -> CGPoint? {
             if let boardRect {
@@ -829,6 +852,7 @@ enum DottieTeaching {
         }
 
         func point(_ reference: String) -> CGPoint? {
+            if let pointInsideAnchor = pointInsideAnchor(reference) { return pointInsideAnchor }
             let match = anchorFrame(reference)
             if match == nil, let (horizontalPosition, verticalPosition) = DottieTeaching.pointNumbers(reference) {
                 return numericPoint(horizontalPosition, verticalPosition)
@@ -846,6 +870,19 @@ enum DottieTeaching {
             case "bottomright": return CGPoint(x: frame.maxX, y: frame.minY)
             default: return CGPoint(x: frame.midX, y: frame.midY)
             }
+        }
+
+        /// "graph@300,700": 0-1000 across and down inside an anchor's frame,
+        /// so a curve can be drawn on axes already on screen (a worksheet's
+        /// empty graph) the way it would be on a board. Every point of a
+        /// curve can't be an anchor of its own: nothing is there to find
+        /// yet, so those steps used to be left out and only their labels
+        /// were drawn (Wasee, 28 Nov).
+        func pointInsideAnchor(_ reference: String) -> CGPoint? {
+            guard let (anchorName, horizontalPosition, verticalPosition) = DottieTeaching.anchorAndPosition(reference),
+                  let frame = anchorFrames[anchorName] else { return nil }
+            let clampedX = min(max(horizontalPosition, 0), 1000), clampedY = min(max(verticalPosition, 0), 1000)
+            return CGPoint(x: frame.minX + clampedX / 1000 * frame.width, y: frame.maxY - clampedY / 1000 * frame.height)
         }
 
         /// A whole anchor (no edge named), for marks that hug it.
@@ -943,6 +980,9 @@ enum DottieTeaching {
         guard wasDrawn, !drawn.figures.isEmpty else { return nil }
         if let boardRect = space.boardRect {
             return keptInsideBoard(drawn, boardRect: boardRect)
+        }
+        if let screenBounds = space.screenBounds {
+            return keptInsideBoard(drawn, boardRect: screenBounds)
         }
         return drawn
     }

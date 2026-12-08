@@ -33,6 +33,18 @@ struct DottieJobReport: Codable, Equatable {
     var outcome = "stopped"
     var dollars = 0.0
     var finishedAt = Date()
+    // Why Jev got stuck and what helped (DottieJevBoss). Optional so the
+    // reports saved before still load.
+    /// A DottieJevStuckReason raw value, when Jev handed the job over.
+    var handOverReason: String?
+    /// Stuck moments by DottieJevStuckReason raw value.
+    var stuckReasons: [String: Int]?
+    var rechecks: Int?
+    var bossCalls: Int?
+    var bossMoves: Int?
+    var userQuestions: Int?
+    var userAnswers: Int?
+    var answeredFromScreen: Bool?
 
     /// Adds what the Jev part of the job did.
     mutating func addJevRun(_ jevRun: DottieJevRunStats) {
@@ -42,6 +54,14 @@ struct DottieJobReport: Codable, Equatable {
         jevMoves = jevRun.moves
         jevCalls = jevRun.jevCalls
         advisorCalls = jevRun.advisorCalls
+        handOverReason = jevRun.handOverReason?.rawValue
+        stuckReasons = jevRun.stuckReasons.isEmpty ? nil : Dictionary(uniqueKeysWithValues: jevRun.stuckReasons.map { ($0.key.rawValue, $0.value) })
+        rechecks = jevRun.rechecks
+        bossCalls = jevRun.bossCalls
+        bossMoves = jevRun.bossMoves
+        userQuestions = jevRun.userQuestions
+        userAnswers = jevRun.userAnswers
+        answeredFromScreen = jevRun.answeredFromScreen
     }
 }
 
@@ -55,6 +75,22 @@ struct DottieJevRunStats: Equatable {
     var advisorCalls = 0
     /// Form boxes typed at once without asking Jev (DottieFormFillPlan).
     var formBoxesFilled = 0
+    var handOverReason: DottieJevStuckReason?
+    var stuckReasons: [DottieJevStuckReason: Int] = [:]
+    /// Unsure picks Jev looked at again before the boss was asked.
+    var rechecks = 0
+    /// The boss (the advisor shown the screenshot) asked while Jev was stuck,
+    /// and how many of those gave Jev a move to make.
+    var bossCalls = 0
+    var bossMoves = 0
+    var userQuestions = 0
+    var userAnswers = 0
+    /// A question job answered from the screen's words, not handed over.
+    var answeredFromScreen = false
+
+    mutating func noteStuck(_ reason: DottieJevStuckReason) {
+        stuckReasons[reason, default: 0] += 1
+    }
 }
 
 enum DottieAppMemoryTrial {
@@ -104,6 +140,7 @@ enum DottieAppMemoryTrial {
             + "\(report.jevMoves + report.stepModelSteps) moves, \(report.jevCalls) Jev, \(report.advisorCalls) advisor, "
             + "\(report.stepModelSteps) step-model, \(String(format: "%.1f", report.seconds)) s, \(report.outcome), "
             + DottieAskUsage.dollarsText(report.dollars)
+            + (report.handOverReason.flatMap(DottieJevStuckReason.init(rawValue:)).map { ", handed over: \($0.title)" } ?? "")
     }
 
     struct ArmSummary: Equatable {
