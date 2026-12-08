@@ -540,7 +540,7 @@
 			repositoryURL = "https://github.com/PostHog/posthog-ios.git";
 			requirement = {
 				kind = upToNextMajorVersion;
-				minimumVersion = 3.0.0;
+				minimumVersion = 4.2.9;
 			};
 		};
 		AA00BB072F6500070039DA55 /* XCRemoteSwiftPackageReference "FluidAudio" */ = {
