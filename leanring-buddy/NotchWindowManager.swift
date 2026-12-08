@@ -254,7 +254,8 @@ final class NotchWindowManager {
         case .textResponse:
             contentSize = CGSize(width: max(geometry.notchWidth + 240, 440), height: geometry.notchHeight + 150)
         case .screenTask:
-            contentSize = CGSize(width: max(geometry.notchWidth + 240, 440), height: geometry.notchHeight + 70)
+            // The revamp's card: heading, step line, progress bar, Add a hint and Stop.
+            contentSize = CGSize(width: max(geometry.notchWidth + 240, 440), height: geometry.notchHeight + 140)
         case .meetingHelp:
             // A heading, up to three suggested lines and the talking points.
             contentSize = CGSize(width: max(geometry.notchWidth + 260, 460), height: geometry.notchHeight + 136)
