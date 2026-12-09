@@ -153,12 +153,12 @@ final class DottieClaudeBot {
     static func whyNotReady(_ readiness: DottieClaudeReadiness) -> String {
         switch readiness {
         case .ready: return "ready"
-        case .skip: return "helpers aren't set to Claude, MausBot isn't found, or Claude is paused after an earlier problem"
+        case .skip: return "helpers aren't set to your plan, MausBot isn't found, or your plan is paused after an earlier problem"
         case .fallback(let reason):
             switch reason {
-            case .usageLimit: return "the Claude plan's usage limit ran out"
-            case .busy: return "Claude is busy or rate limited"
-            case .notSignedIn: return "Claude Code isn't signed in"
+            case .usageLimit: return "your plan's usage limit ran out"
+            case .busy: return "your plan is busy or rate limited"
+            case .notSignedIn: return "the helper account isn't signed in"
             case .notReachable: return "MausBot's workspace didn't answer"
             case .engineProblem(let detail): return "engine problem: \(detail)"
             }

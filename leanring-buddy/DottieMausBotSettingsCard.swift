@@ -39,17 +39,17 @@ struct DottieMausBotSettingsCard: View {
                 VStack(alignment: .leading, spacing: 6) {
                     statusRow(title: "MausBot", text: mausBot.mausBotStatusLine, isGood: mausBot.isSetUp)
                     statusRow(title: "Workspace", text: mausBot.workspaceStatusLine, isGood: mausBot.isWorkspaceReachable)
-                    statusRow(title: "Claude", text: mausBot.claudeStatusLine, isGood: mausBot.claudeState == .ready)
+                    statusRow(title: "Account", text: mausBot.claudeStatusLine, isGood: mausBot.claudeState == .ready)
                 }
 
                 if let pausedUntil = mausBot.claudePausedUntil {
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Text("\(mausBot.claudePauseReason ?? "Claude is paused"). Helpers use GLM until \(pausedUntil.formatted(date: .omitted, time: .shortened)).")
+                        Text("\(mausBot.claudePauseReason ?? "Your plan is paused"). Helpers use the built-in engine until \(pausedUntil.formatted(date: .omitted, time: .shortened)).")
                             .font(.system(size: 11))
                             .foregroundColor(DS.Colors.warningText)
                             .fixedSize(horizontal: false, vertical: true)
                         Spacer(minLength: 0)
-                        Button("Try Claude now") { mausBot.resumeClaude() }
+                        Button("Try my plan now") { mausBot.resumeClaude() }
                             .controlSize(.small)
                             .pointerCursor()
                     }
@@ -98,13 +98,13 @@ struct DottieMausBotSettingsCard: View {
                 // The sign-in panel above has the buttons.
                 EmptyView()
             } else if mausBot.claudeState == .notSignedIn {
-                Button("Sign in to Claude") { mausBot.openClaudeSignIn() }
+                Button("Sign in") { mausBot.openClaudeSignIn() }
                     .keyboardShortcut(.defaultAction)
                     .pointerCursor()
             } else if mausBot.claudeState == .ready {
                 Button("Use a different account") { mausBot.switchClaudeAccount() }
                     .pointerCursor()
-                    .help("Sign Claude out and pick another account for the helpers")
+                    .help("Sign out and pick another account for the helpers")
             }
             if mausBot.isSetUp {
                 Button("Open MausBot") { mausBot.openMausBot() }
@@ -119,12 +119,12 @@ struct DottieMausBotSettingsCard: View {
 
     private var hintText: String {
         if mausBot.preference == .geminiOnly {
-            return "Helpers run on GLM."
+            return "Helpers run on Dottie's built-in engine."
         }
         if mausBot.claudeState == .notSignedIn {
             return "Sign in opens your browser. Click Allow there once, and Dottie picks it up by itself. " + DottieClaudeSignInPanel.pickAccountTip
         }
-        return "Helpers use your Claude plan through MausBot, a free app Dottie installs for you. Nothing extra to pay. If your Claude limit runs out, helpers switch to GLM by themselves and try Claude again later."
+        return "Helpers use your own plan through MausBot, a free app Dottie installs for you. Nothing extra to pay. If your plan's limit runs out, helpers switch to Dottie's built-in engine by themselves and try your plan again later."
     }
 
     private func statusRow(title: String, text: String, isGood: Bool) -> some View {

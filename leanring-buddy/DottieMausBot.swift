@@ -50,8 +50,8 @@ enum DottieHelperEngine: String, CaseIterable, Identifiable {
 
     var displayName: String {
         switch self {
-        case .claudeWithBackup: return "Claude (MausBot), backup: GLM"
-        case .geminiOnly: return "GLM only"
+        case .claudeWithBackup: return "Your plan (MausBot), built-in engine as backup"
+        case .geminiOnly: return "Built-in engine only"
         }
     }
 
@@ -107,10 +107,10 @@ enum DottieClaudeFallbackReason: Error, Equatable {
     /// The small note in the helper's chat.
     var noteForTranscript: String {
         switch self {
-        case .usageLimit: return "Claude limit reached, using GLM"
-        case .busy: return "Claude is busy right now, using GLM"
-        case .notSignedIn: return "Claude isn't signed in, using GLM"
-        case .notReachable: return "MausBot isn't answering, using GLM"
+        case .usageLimit: return "Plan limit reached, using the built-in engine"
+        case .busy: return "Your plan is busy right now, using the built-in engine"
+        case .notSignedIn: return "Not signed in, using the built-in engine"
+        case .notReachable: return "MausBot isn't answering, using the built-in engine"
         case .engineProblem(let detail):
             // Node's own warnings share stderr with the real error.
             let shortDetail = String(detail
@@ -119,19 +119,19 @@ enum DottieClaudeFallbackReason: Error, Equatable {
                 .first { !$0.isEmpty && !$0.contains("ExperimentalWarning") && !$0.contains("--trace-warnings") }?
                 .prefix(160) ?? "")
             return shortDetail.isEmpty
-                ? "Claude couldn't take this one, using GLM"
-                : "Claude couldn't take this one (\(shortDetail)), using GLM"
+                ? "Your plan couldn't take this one, using the built-in engine"
+                : "Your plan couldn't take this one (\(shortDetail)), using the built-in engine"
         }
     }
 
     /// Shown in Settings while Claude is paused.
     var pauseStatusText: String {
         switch self {
-        case .usageLimit: return "Your Claude limit was reached"
-        case .busy: return "Claude was busy"
-        case .notSignedIn: return "Claude isn't signed in"
+        case .usageLimit: return "Your plan's limit was reached"
+        case .busy: return "Your plan was busy"
+        case .notSignedIn: return "The helper account isn't signed in"
         case .notReachable: return "MausBot wasn't answering"
-        case .engineProblem: return "Claude had a problem"
+        case .engineProblem: return "The helper engine had a problem"
         }
     }
 
@@ -611,7 +611,7 @@ final class DottieMausBot: ObservableObject {
     private static let desktopAppAutomaticRetryDelay: TimeInterval = 60 * 60
     /// The note in a helper's chat when the MausBot app is open and holds
     /// the workspace, which refuses Dottie's changes.
-    private static let desktopAppOpenFallbackDetail = "the MausBot app is open; quit it so helpers can use Claude"
+    private static let desktopAppOpenFallbackDetail = "the MausBot app is open; quit it so helpers can use your plan"
 
     enum ClaudeState: Equatable {
         case unknown
@@ -729,7 +729,7 @@ final class DottieMausBot: ObservableObject {
         guard let launcher = await currentLauncher() else { return .skip }
         if let claudeCheckedAt, Date().timeIntervalSince(claudeCheckedAt) < Self.workspaceCheckLifetime {
             if claudeState == .notSignedIn { return .fallback(.notSignedIn) }
-            if claudeState == .notInstalled { return .fallback(.engineProblem("Claude Code isn't installed")) }
+            if claudeState == .notInstalled { return .fallback(.engineProblem("the helper engine isn't installed")) }
         }
         guard await ensureWorkspaceReady(launcher: launcher) else {
             if isDesktopAppHoldingWorkspace {
@@ -1141,10 +1141,10 @@ final class DottieMausBot: ObservableObject {
                 problemText = error.localizedDescription
                 return
             }
-            busyText = "Installing Claude Code…"
+            busyText = "Installing the helper engine…"
             let installResult = await installNpmPackage("@anthropic-ai/claude-code")
             guard FileManager.default.isExecutableFile(atPath: DottieMausBotPaths.dottieInstalledClaudeURL.path) else {
-                problemText = "Couldn't install Claude Code. Check your internet connection and try again."
+                problemText = "Couldn't install the helper engine. Check your internet connection and try again."
                 DottieLog.warning("⚠️ Claude Code install failed: \(installResult.standardErrorTail)")
                 return
             }
@@ -1155,12 +1155,12 @@ final class DottieMausBot: ObservableObject {
         workspaceConfirmedAt = nil
         guard await ensureWorkspaceReady(launcher: foundLauncher) else {
             problemText = isDesktopAppHoldingWorkspace
-                ? "The MausBot app is open. Quit it so Dottie can run helpers on Claude, then tap Check again."
+                ? "The MausBot app is open. Quit it so Dottie can run helpers on your plan, then tap Check again."
                 : "MausBot didn't start. Try again in a minute."
             return
         }
 
-        busyText = "Checking your Claude sign-in…"
+        busyText = "Checking your helper sign-in…"
         await refreshClaudeState()
         DottieHelperEngine.resumeClaude()
         claudePausedUntil = nil
@@ -1237,7 +1237,7 @@ final class DottieMausBot: ObservableObject {
                 DottieMausBotLocator.locateClaudeCLI()
             }.value
             guard let claudeURL else {
-                self.problemText = "Claude Code isn't installed yet. Tap Set up first."
+                self.problemText = "The helper engine isn't installed yet. Tap Set up first."
                 return
             }
             DottieMausBotPaths.ensureFoldersExist()
@@ -1247,7 +1247,7 @@ final class DottieMausBot: ObservableObject {
             # Written by Dottie: signs Claude Code in so Dottie's helpers can use your Claude plan.
             unset CLAUDE_CODE_OAUTH_TOKEN ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN ANTHROPIC_BASE_URL CLAUDE_CONFIG_DIR
             clear
-            echo "Signing in to Claude for Dottie's helpers."
+            echo "Signing in for Dottie's helpers."
             echo "Finish in your browser, then come back to Dottie."
             echo "To pick another account: sign out of claude.ai in your browser first,"
             echo "or copy the link below into a private window."
@@ -1262,7 +1262,7 @@ final class DottieMausBot: ObservableObject {
                 try signInScript.write(to: scriptURL, atomically: true, encoding: .utf8)
                 try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: scriptURL.path)
             } catch {
-                self.problemText = "Couldn't open the Claude sign-in: \(error.localizedDescription)"
+                self.problemText = "Couldn't open the helper sign-in: \(error.localizedDescription)"
                 return
             }
             NSWorkspace.shared.open(scriptURL)
@@ -1324,7 +1324,7 @@ final class DottieMausBot: ObservableObject {
     var workspaceStatusLine: String {
         guard isSetUp else { return "Starts once MausBot is set up" }
         if isDesktopAppHoldingWorkspace {
-            return "The MausBot app is open. Quit it so helpers can use Claude."
+            return "The MausBot app is open. Quit it so helpers can use your plan."
         }
         if isWorkspaceReachable {
             return isWorkspaceStartedByDottie ? "Running (Dottie started it)" : "Running"
@@ -1335,12 +1335,12 @@ final class DottieMausBot: ObservableObject {
     var claudeStatusLine: String {
         switch claudeState {
         case .unknown: return "Not checked yet"
-        case .notInstalled: return "Claude Code isn't installed"
+        case .notInstalled: return "The helper engine isn't installed"
         case .notSignedIn: return "Not signed in"
         case .ready:
-            guard let claudeAccount else { return "Signed in, using your Claude plan" }
+            guard let claudeAccount else { return "Signed in, using your plan" }
             if claudeAccount.email == nil && claudeAccount.planName == nil {
-                return "\(claudeAccount.summary), using your Claude plan"
+                return "\(claudeAccount.summary), using your plan"
             }
             return "Signed in as \(claudeAccount.summary)"
         }

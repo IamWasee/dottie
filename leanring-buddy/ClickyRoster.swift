@@ -804,9 +804,9 @@ final class ClickyRoster: ObservableObject {
             let finishedAgentForMessage = agent(withID: agentID)
             let engineName: String
             if finishedAgentForMessage?.lastHelperEngine == "claude" {
-                engineName = "Claude"
+                engineName = "Your helper plan"
             } else {
-                engineName = "GLM"
+                engineName = "Dottie's built-in engine"
             }
             appendTranscriptItem(.error, text: "Stopped before finishing: \(engineName) stopped answering partway, maybe because it was busy. Send \"carry on\" to pick up where it left off.", to: agentID)
         }

@@ -58,12 +58,12 @@ struct DottieClaudeAccount: Equatable {
     var planName: String? {
         guard let subscriptionType else { return nil }
         switch subscriptionType.lowercased() {
-        case "max": return "Claude Max"
-        case "pro": return "Claude Pro"
-        case "team": return "Claude Team"
-        case "enterprise": return "Claude Enterprise"
-        case "free": return "Claude Free"
-        default: return "Claude \(subscriptionType.capitalized)"
+        case "max": return "Max plan"
+        case "pro": return "Pro plan"
+        case "team": return "Team plan"
+        case "enterprise": return "Enterprise plan"
+        case "free": return "Free plan"
+        default: return "\(subscriptionType.capitalized) plan"
         }
     }
 
@@ -147,7 +147,7 @@ final class DottieClaudeSignIn: ObservableObject {
     /// What the panel says while it works.
     var progressText: String? {
         switch phase {
-        case .signingOut: return "Signing Claude out…"
+        case .signingOut: return "Signing out…"
         case .starting: return "Getting the sign-in link…"
         case .finishing: return "Almost done…"
         default: return nil
@@ -206,7 +206,7 @@ final class DottieClaudeSignIn: ObservableObject {
             DottieMausBotLocator.locateClaudeCLI()
         }.value
         guard let claudeURL else {
-            phase = .failed("Claude Code isn't installed yet. Tap Set up first.")
+            phase = .failed("The helper engine isn't installed yet. Tap Set up first.")
             return
         }
 
@@ -233,7 +233,7 @@ final class DottieClaudeSignIn: ObservableObject {
         await waitForSignInLink()
         if Task.isCancelled || !isInProgress { return }
         guard signInLink != nil else {
-            failIfStillRunning("Claude Code didn't give a sign-in link. Try again.")
+            failIfStillRunning("The helper engine didn't give a sign-in link. Try again.")
             return
         }
         phase = .waitingForBrowser
@@ -345,7 +345,7 @@ final class DottieClaudeSignIn: ObservableObject {
                 if let email = account?.email {
                     self.phase = .finished("Signed in as \(email). Helpers use this account now.")
                 } else {
-                    self.phase = .finished("Signed in. Helpers use your Claude plan now.")
+                    self.phase = .finished("Signed in. Helpers use your plan now.")
                 }
                 self.signInLink = nil
             }

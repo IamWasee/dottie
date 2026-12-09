@@ -491,7 +491,7 @@ struct HomeSettingsView: View {
                 settingsGroup(title: "Updates") {
                     HomeUpdateSettings()
                 }
-                settingsGroup(title: "Helpers: Claude via MausBot") { DottieMausBotSettingsCard() }
+                settingsGroup(title: "Helpers' engine") { DottieMausBotSettingsCard() }
 
                 settingsGroup(title: "Usage") {
                     HomeUsageSettings()
@@ -692,7 +692,7 @@ struct HomeSettingsView: View {
     private static let settingsSearchKeywordsByGroupTitle: [String: String] = [
         "Permissions": "accessibility screen recording microphone mic speech notifications allow access privacy",
         "Updates": "update version download new release check latest",
-        "Helpers: Claude via MausBot": "claude mausbot helper anthropic model subscription bot",
+        "Helpers' engine": "mausbot helper engine plan subscription bot account",
         "Usage": "usage tokens cost gemini claude count speed",
         "Check everything": "check test diagnose self-check problems broken working",
         "Instant commands": "instant fast speed quick no ai learn learned shortcut shortcuts open app window snap music volume when i say",
@@ -902,7 +902,7 @@ private struct HomeKokoroVoiceChooser: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("On-Mac voice (Kokoro)")
+            Text("On-Mac voice")
                 .font(.system(size: 13))
                 .foregroundColor(DS.Colors.textPrimary)
             Text("Speaks on this Mac with no AI service. The first time downloads the voice once.")

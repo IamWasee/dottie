@@ -352,7 +352,7 @@ final class DottieMausBotRuntime {
                 return .fallback(.engineProblem(failureText))
             }
             let reason = (jobObject["reason"] as? String) ?? (resultObject["reason"] as? String) ?? result.errorText
-            return .finished(succeeded: false, errorText: "Claude couldn't finish this one: \(Self.singleLine(reason, maximumLength: 240))")
+            return .finished(succeeded: false, errorText: "The helper couldn't finish this one: \(Self.singleLine(reason, maximumLength: 240))")
         }
     }
 
@@ -448,7 +448,7 @@ final class DottieMausBotRuntime {
                 replyText: replyText.isEmpty ? nil : replyText,
                 needsInputQuestion: nil,
                 succeeded: result.exitCode == DottieMausBotCLI.exitDone,
-                errorText: (jobObject["reason"] as? String).map { "Claude couldn't finish this one: \($0)" }
+                errorText: (jobObject["reason"] as? String).map { "The helper couldn't finish this one: \($0)" }
             ))
         }
     }

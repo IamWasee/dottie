@@ -46,7 +46,7 @@ enum GeminiCLIAgentRuntimeError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .geminiCLINotFound:
-            return "Dottie couldn't set up Gemini CLI, which Dots run on. Check your internet connection and try again."
+            return "Dottie couldn't set up the engine Dots run on. Check your internet connection and try again."
         case .workerNotConfigured:
             return "Dottie isn't connected to its server yet. Add the server address in Settings → Connection."
         case .processFailed(let exitCode, let standardErrorTail):

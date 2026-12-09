@@ -28,6 +28,16 @@ final class DottieUsage: ObservableObject {
         case geminiHelpers = "Helpers on GLM"
         case claudeHelpers = "Helpers on Claude"
         case otherGemini = "Other model calls"
+
+        /// What Settings shows; the raw value stays the saved key.
+        var displayName: String {
+            switch self {
+            case .geminiHelpers: return "Helpers (built in)"
+            case .claudeHelpers: return "Helpers (your plan)"
+            case .otherGemini: return "Other"
+            default: return rawValue
+            }
+        }
     }
 
     struct AreaTotals: Codable, Equatable {
@@ -331,13 +341,13 @@ struct HomeUsageSettings: View {
             }
             let providerTotals = usage.providerTotals(forDaysBack: showsWeek ? 7 : 1)
             if !providerTotals.isEmpty {
-                Text("By model provider")
+                Text("By part of Dottie")
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundColor(DS.Colors.textPrimary)
                     .padding(.top, 4)
                 ForEach(providerTotals.keys.sorted(), id: \.self) { providerName in
                     HStack {
-                        Text(providerName.capitalized)
+                        Text(DottieAskUsage.partName(forProvider: providerName))
                             .font(.system(size: 12))
                             .foregroundColor(DS.Colors.textPrimary)
                         Spacer()
@@ -365,7 +375,7 @@ struct HomeUsageSettings: View {
                         .foregroundColor(DS.Colors.textSecondary)
                 }
             }
-            Text("Tokens the models reported for each area. Claude helpers are counted in turns, since MausBot doesn't report tokens.")
+            Text("Tokens used in each area. Helpers on your plan are counted in turns, since MausBot doesn't report tokens.")
                 .font(.system(size: 11))
                 .foregroundColor(DS.Colors.textTertiary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -376,7 +386,7 @@ struct HomeUsageSettings: View {
     @ViewBuilder private var claudeCallMeter: some View {
         let calls = usage.meteredCalls
         if !calls.isEmpty {
-            Text("Claude call meter")
+            Text("Thinking call meter")
                 .font(.system(size: 12, weight: .semibold))
                 .foregroundColor(DS.Colors.textPrimary)
                 .padding(.top, 4)
@@ -392,7 +402,7 @@ struct HomeUsageSettings: View {
             ForEach(Array(calls.suffix(8).reversed().enumerated()), id: \.offset) { _, call in
                 meterRow("\(call.date.formatted(date: .omitted, time: .shortened)) · \(call.area)", DottieSpendMeter.callDetailText(call))
             }
-            Text("The newest \(calls.count) Claude calls from this Mac. Compare the tokens with the Claude Console; it also counts calls from the release checks.")
+            Text("The newest \(calls.count) thinking calls from this Mac. The account's own console also counts calls from the release checks.")
                 .font(.system(size: 11))
                 .foregroundColor(DS.Colors.textTertiary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -417,7 +427,7 @@ struct HomeUsageSettings: View {
             .padding(.top, 4)
         meterRow("Answers and tokens", "\(report.answers.formatted()) · \(DottieDailyCostReport.tokensText(report.inputTokens)) in · \(DottieDailyCostReport.tokensText(report.outputTokens)) out")
         ForEach(report.providers, id: \.name) { line in
-            meterRow(line.name.capitalized, DottieDailyCostReport.lineDetail(line))
+            meterRow(DottieAskUsage.partName(forProvider: line.name), DottieDailyCostReport.lineDetail(line))
         }
         ForEach(report.features, id: \.name) { line in
             meterRow("  \(DottieDailyCostReport.featureName(line.name))", DottieDailyCostReport.lineDetail(line))
@@ -466,7 +476,7 @@ struct HomeUsageSettings: View {
 
     private func row(area: DottieUsage.Area, areaTotals: DottieUsage.AreaTotals) -> some View {
         HStack {
-            Text(area.rawValue)
+            Text(area.displayName)
                 .font(.system(size: 12))
                 .foregroundColor(DS.Colors.textPrimary)
             Spacer()

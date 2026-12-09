@@ -292,14 +292,14 @@ private struct HomeConnectedAppsSection: View {
                     .textFieldStyle(.roundedBorder)
                 // Connectors already set up in Claude Desktop or Claude Code
                 // come over in one click, keys and all.
-                Button("Bring in my Claude connectors") {
+                Button("Bring in connectors from my other apps") {
                     customProblem = store.importFromClaudeApps()
                 }
                 .controlSize(.small)
                 .pointerCursor()
-                .help("Adds the connectors from Claude Desktop and Claude Code on this Mac")
+                .help("Adds the connectors your other assistant apps on this Mac already use")
             }
-            HomeHint("Apps marked \u{201C}sign in once\u{201D} work like Claude's connectors: the first time, your browser opens the app's own sign-in page.")
+            HomeHint("Apps marked \u{201C}sign in once\u{201D} work like connectors in other assistant apps: the first time, your browser opens the app's own sign-in page.")
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 220), spacing: 10, alignment: .top)], alignment: .leading, spacing: 10) {
                 ForEach(filteredPresets) { preset in
                     presetTile(preset)
@@ -391,7 +391,7 @@ private struct HomeConnectedAppsSection: View {
                 .controlSize(.small)
             }
 
-            DisclosureGroup("Paste a config from Claude, Cursor or a website", isExpanded: $isShowingPaste) {
+            DisclosureGroup("Paste a config from another app or a website", isExpanded: $isShowingPaste) {
                 VStack(alignment: .leading, spacing: 8) {
                     TextEditor(text: $pastedJSON)
                         .font(.system(size: 11, design: .monospaced))

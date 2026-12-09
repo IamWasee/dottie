@@ -1008,7 +1008,7 @@ enum DottieJevDriver {
     static var aloneReport: String {
         let finishedCount = UserDefaults.standard.integer(forKey: finishedCountKey)
         let handedOverCount = UserDefaults.standard.integer(forKey: handedOverCountKey)
-        return "Jev finished \(finishedCount) of \(finishedCount + handedOverCount) screen jobs alone"
+        return "Dottie finished \(finishedCount) of \(finishedCount + handedOverCount) screen jobs alone"
     }
 
     /// What the last run did (moves, Jev and advisor calls, steps done from
@@ -1137,7 +1137,7 @@ enum DottieJevDriver {
             if let taskToReplay, !jevPartWorked {
                 DottieAppTasks.shared.noteJevHandedOver(
                     request: taskText, replayedTaskID: taskToReplay.id,
-                    problem: pathProblem ?? (pathReplayIsRoundRecipe ? nil : pathReplay?.problemWithCurrentStep("Jev handed the job over: \(reason)", now: Date()))
+                    problem: pathProblem ?? (pathReplayIsRoundRecipe ? nil : pathReplay?.problemWithCurrentStep("Dottie handed the job over: \(reason)", now: Date()))
                 )
             }
             UserDefaults.standard.set(UserDefaults.standard.integer(forKey: handedOverCountKey) + 1, forKey: handedOverCountKey)
@@ -1888,8 +1888,8 @@ enum DottieJevDriver {
                         advancedReplay.advance()
                         pathReplay = advancedReplay
                     } else {
-                        dropSavedTask(activeReplay.problemWithCurrentStep("Jev did something else instead: \(move.summary)", now: Date()),
-                                      reason: "Jev did something else at that step")
+                        dropSavedTask(activeReplay.problemWithCurrentStep("Dottie did something else instead: \(move.summary)", now: Date()),
+                                      reason: "Dottie did something else at that step")
                     }
                 }
                 previousScreenThumbnail = screenKey

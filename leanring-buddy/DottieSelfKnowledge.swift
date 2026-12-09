@@ -144,13 +144,13 @@ enum DottieSelfKnowledge: DottieToolModule {
     private static func switchClaudeAccount() -> String {
         let mausBot = DottieMausBot.shared
         guard mausBot.isSetUp, mausBot.claudeState != .notInstalled else {
-            return "Claude isn't set up for helpers yet, so there's no account to switch. offer to show Settings → Helpers: Claude via MausBot (Set up)."
+            return "the helper account isn't set up yet, so there's no account to switch. offer to show Settings → Helpers' engine (Set up)."
         }
         let previousEmail = mausBot.claudeAccount?.email
         mausBot.switchClaudeAccount()
-        show(.settings("Helpers: Claude via MausBot"))
+        show(.settings("Helpers' engine"))
         let previousAccountText = previousEmail.map { " (was \($0))" } ?? ""
-        return "signing Claude out\(previousAccountText) and starting a new sign-in. Settings → Helpers is open: tell them in one line to click Open in a private window there and pick the account. helpers use GLM until it's done."
+        return "signing the helper account out\(previousAccountText) and starting a new sign-in. Settings → Helpers is open: tell them in one line to click Open in a private window there and pick the account. helpers use the built-in engine until it's done."
     }
 }
 
@@ -194,13 +194,13 @@ extension DottieSelfKnowledge {
          ["permission", "access", "privacy", "allow"]),
         SettingsSection("Updates", "Check for updates automatically", "Updates: check for a new version and install it right here.",
          ["update", "version", "upgrade"]),
-        SettingsSection("Helpers: Claude via MausBot", "Run helpers on", "Helpers: whether helpers run on your Claude plan through MausBot, with GLM as the backup.",
+        SettingsSection("Helpers' engine", "Run helpers on", "Helpers: whether helpers run on your own plan through MausBot, with Dottie's built-in engine as the backup.",
          ["mausbot", "claude", "helper engine", "engine", "backup", "helpers settings"]),
         SettingsSection("Check everything", "Check everything", "Check everything: one button that tests every part I need and says what's wrong.",
          ["self check", "check", "test", "diagnose", "health"]),
         SettingsSection("Instant replays", "Instant replays", "Instant replays: screen jobs I remember and redo straight away.",
          ["replay", "replays", "remembered jobs"]),
-        SettingsSection("Working on its own", "Away mode", "Working on its own: away mode, Claude for screen jobs, guessing steps first, and which of your folders helpers may use.",
+        SettingsSection("Working on its own", "Away mode", "Working on its own: away mode, your plan for screen jobs, guessing steps first, and which of your folders helpers may use.",
          ["away", "away mode", "phone approvals", "screen jobs", "sonnet", "guess", "folders"]),
         SettingsSection("Voice", "Dottie's voice", "Voice: how I sound and my personality, including one you make yourself.",
          ["voices", "personality", "sound", "accent", "make your own"]),
@@ -509,8 +509,8 @@ extension DottieSelfKnowledge {
                 id: "helpers",
                 title: "Helpers (Dots)",
                 keywords: ["helper", "helpers", "dot", "dots", "agent", "background", "research", "website", "build", "code", "routine", "routines", "delegate", "team"],
-                summary: "Helpers (Dots) work on their own in a folder on your Mac with a shell, files and the web: research, documents, code, whole websites. Ask me out loud or give one a task in Home → Dots. They tell you in the notch when they're done. They run on your Claude plan through MausBot when it's set up, with GLM as the backup. Routines run tasks on a schedule, and a team splits a big job between several helpers.",
-                whereToFind: "Home → Dots. Which engine they run on: Settings → Helpers: Claude via MausBot.",
+                summary: "Helpers (Dots) work on their own in a folder on your Mac with a shell, files and the web: research, documents, code, whole websites. Ask me out loud or give one a task in Home → Dots. They tell you in the notch when they're done. They run on your own plan through MausBot when it's set up, with Dottie's built-in engine as the backup. Routines run tasks on a schedule, and a team splits a big job between several helpers.",
+                whereToFind: "Home → Dots. Which engine they run on: Settings → Helpers' engine.",
                 place: Place(section: .clickys),
                 steps: [
                     WalkStep(target: .page(.clickys), say: "This is Dots, your background helpers.", wait: .none),
@@ -670,34 +670,34 @@ extension DottieSelfKnowledge {
             ),
             Feature(
                 id: "mausbot",
-                title: "Helpers on your Claude plan",
+                title: "Helpers on your own plan",
                 keywords: ["mausbot", "claude", "claude code", "engine", "backup", "gemini backup", "sign in", "limit", "paused", "account", "claude account", "switch account"],
-                summary: "Helpers can run on your Claude plan through MausBot, a free app I install for you in the background, at no extra cost. If Claude hits its limit or isn't signed in, they switch to GLM by themselves and try Claude again later. Or pick GLM only. It shows which Claude account they use, and Use a different account switches it.",
-                whereToFind: "Settings → Helpers: Claude via MausBot.",
-                place: .settings("Helpers: Claude via MausBot"),
+                summary: "Helpers can run on your own plan through MausBot, a free app I install for you in the background, at no extra cost. If your plan hits its limit or isn't signed in, they switch to my built-in engine by themselves and try your plan again later. Or pick the built-in engine only. It shows which account they use, and Use a different account switches it.",
+                whereToFind: "Settings → Helpers' engine.",
+                place: .settings("Helpers' engine"),
                 steps: [
                     WalkStep(target: .text(["Run helpers on"]), say: "Pick what helpers run on here.", wait: .none),
                     WalkStep(
                         target: .text(["Set up"]),
-                        say: "Click Set up and I install the MausBot app and Claude Code for you.",
+                        say: "Click Set up and I install the MausBot app and what it needs for you.",
                         wait: .click,
                         isNeeded: { DottieMausBot.shared.needsSetUp }
                     ),
                     WalkStep(
-                        target: .text(["Sign in to Claude"]),
-                        say: "Then click Sign in to Claude. Allow it once in your browser and I pick it up.",
+                        target: .text(["Sign in"]),
+                        say: "Then click Sign in. Allow it once in your browser and I pick it up.",
                         wait: .click,
                         isNeeded: { DottieMausBot.shared.claudeState == .notSignedIn },
                         secondsToWaitForNeed: 6
                     ),
                     WalkStep(
-                        target: .text(["Try Claude now"]),
-                        say: "Claude is paused for now. Click Try Claude now to give it another go.",
+                        target: .text(["Try my plan now"]),
+                        say: "Your plan is paused for now. Click Try my plan now to give it another go.",
                         wait: .click,
                         isNeeded: { DottieMausBot.shared.claudePausedUntil != nil }
                     )
                 ],
-                doneLine: "That's it. Helpers use Claude when they can and GLM when they can't."
+                doneLine: "That's it. Helpers use your plan when they can and my built-in engine when they can't."
             )
         ]
         return features
@@ -1071,7 +1071,7 @@ extension DottieSelfKnowledge {
             return lines.joined(separator: "\n")
         }
 
-        lines.append("Voice: \(DottieKokoroVoices.chosenVoice().name) (Kokoro, on this Mac), personality \(companionManager.selectedPersonality.displayName).")
+        lines.append("Voice: \(DottieKokoroVoices.chosenVoice().name) (on this Mac), personality \(companionManager.selectedPersonality.displayName).")
         lines.append(shortcutsDescription())
         lines.append(await helpersDescription())
         lines.append(helperEngineDescription())
@@ -1129,18 +1129,18 @@ extension DottieSelfKnowledge {
     private static func helperEngineDescription() -> String {
         let mausBot = DottieMausBot.shared
         guard mausBot.preference == .claudeWithBackup else {
-            return "Helper engine: GLM only."
+            return "Helper engine: built-in engine only."
         }
-        var description = "Helper engine: Claude through MausBot, GLM as backup. MausBot: \(mausBot.mausBotStatusLine). Claude: \(mausBot.claudeStatusLine)."
+        var description = "Helper engine: your plan through MausBot, built-in engine as backup. MausBot: \(mausBot.mausBotStatusLine). Account: \(mausBot.claudeStatusLine)."
         if mausBot.isDesktopAppHoldingWorkspace {
-            description += " The MausBot app is open; its workspace refuses Dottie's changes, so helpers use GLM until it's quit."
+            description += " The MausBot app is open; its workspace refuses Dottie's changes, so helpers use the built-in engine until it's quit."
         }
         if mausBot.isInstallingDesktopApp {
             description += " Dottie is installing the MausBot app in the background right now (\(mausBot.busyText ?? "downloading"))."
         }
         if let pausedUntil = mausBot.claudePausedUntil {
-            let reason = mausBot.claudePauseReason ?? "Claude is paused"
-            description += " \(reason): helpers use GLM until \(pausedUntil.formatted(date: .omitted, time: .shortened))."
+            let reason = mausBot.claudePauseReason ?? "Your plan is paused"
+            description += " \(reason): helpers use the built-in engine until \(pausedUntil.formatted(date: .omitted, time: .shortened))."
         }
         return description
     }
@@ -1310,7 +1310,7 @@ extension DottieSelfKnowledge {
             fix = "Settings → Using your Mac explains how to get the driver."
             keywords += ["helper", "helpers", "dots", "click", "type"]
         case "runtime", "openmausbot", "claude":
-            if item.fix == nil { fix = "Settings → Helpers: Claude via MausBot." }
+            if item.fix == nil { fix = "Settings → Helpers' engine." }
             keywords += ["helper", "helpers", "dot", "dots", "mausbot", "claude", "task"]
         case "telegram":
             fix = "Home → Phone (about_me guide 'phone')."
@@ -1380,31 +1380,31 @@ extension DottieSelfKnowledge {
         if mausBot.preference == .claudeWithBackup {
             if mausBot.isDesktopAppHoldingWorkspace {
                 problems.append(Problem(
-                    text: "The MausBot app is open, and its workspace doesn't take changes from me, so helpers use GLM.",
+                    text: "The MausBot app is open, and its workspace doesn't take changes from me, so helpers use my built-in engine.",
                     fix: "Quit the MausBot app; I run MausBot myself when a helper needs it.",
                     keywords: ["helper", "helpers", "dots", "claude", "mausbot", "answering", "responding"],
                     isMajor: false
                 ))
             } else if let pausedUntil = mausBot.claudePausedUntil {
                 problems.append(Problem(
-                    text: "\(mausBot.claudePauseReason ?? "Claude is paused"), so helpers use GLM until \(pausedUntil.formatted(date: .omitted, time: .shortened)).",
-                    fix: "Settings → Helpers: Claude via MausBot → Try Claude now (about_me guide 'mausbot').",
+                    text: "\(mausBot.claudePauseReason ?? "Your plan is paused"), so helpers use my built-in engine until \(pausedUntil.formatted(date: .omitted, time: .shortened)).",
+                    fix: "Settings → Helpers' engine → Try my plan now (about_me guide 'mausbot').",
                     keywords: ["helper", "helpers", "dots", "claude", "mausbot", "slow", "gemini", "limit"],
                     isMajor: false
                 ))
             } else if mausBot.claudeState == .notSignedIn {
                 problems.append(Problem(
-                    text: "Claude isn't signed in, so helpers use GLM.",
-                    fix: "Settings → Helpers: Claude via MausBot → Sign in to Claude (about_me guide 'mausbot').",
+                    text: "The helper account isn't signed in, so helpers use my built-in engine.",
+                    fix: "Settings → Helpers' engine → Sign in (about_me guide 'mausbot').",
                     keywords: ["helper", "helpers", "dots", "claude", "mausbot", "sign"],
                     isMajor: false
                 ))
             } else if mausBot.hasLookedForMausBot && !mausBot.isSetUp {
                 problems.append(Problem(
                     text: mausBot.isInstallingDesktopApp
-                        ? "I'm installing the MausBot app in the background. Until it's ready, helpers run on GLM instead of your Claude plan."
-                        : "MausBot isn't set up, so helpers run on GLM instead of your Claude plan.",
-                    fix: "Settings → Helpers: Claude via MausBot → Set up (about_me guide 'mausbot').",
+                        ? "I'm installing the MausBot app in the background. Until it's ready, helpers run on my built-in engine instead of your plan."
+                        : "MausBot isn't set up, so helpers run on my built-in engine instead of your plan.",
+                    fix: "Settings → Helpers' engine → Set up (about_me guide 'mausbot').",
                     keywords: ["helper", "helpers", "dots", "claude", "mausbot"],
                     isMajor: false
                 ))

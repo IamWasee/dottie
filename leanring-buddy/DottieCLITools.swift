@@ -73,9 +73,6 @@ enum DottieCLICatalog {
         DottieCLITool(id: "uv", title: "uv", summary: "Installs and runs Python tools fast (uvx).", command: "uv", brewName: "uv"),
         DottieCLITool(id: "deno", title: "Deno", summary: "Runs JavaScript and TypeScript safely.", command: "deno", brewName: "deno"),
         DottieCLITool(id: "bun", title: "Bun", summary: "Fast JavaScript runtime and package manager.", command: "bun", brewName: "bun"),
-        DottieCLITool(id: "gemini-cli", title: "Gemini CLI", summary: "Google's AI helper for Terminal.", command: "gemini", brewName: "gemini-cli"),
-        DottieCLITool(id: "claude-code", title: "Claude Code", summary: "Anthropic's AI coding helper for Terminal.", command: "claude", brewName: "claude-code", isCask: true),
-        DottieCLITool(id: "codex", title: "Codex", summary: "OpenAI's AI coding helper for Terminal.", command: "codex", brewName: "codex", isCask: true),
         DottieCLITool(id: "ollama", title: "Ollama", summary: "Runs AI models on this Mac, offline.", command: "ollama", brewName: "ollama"),
 
         // The Mac itself

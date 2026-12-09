@@ -530,7 +530,7 @@ struct HomeDotSettingsTab: View {
     @AppStorage(ClickyComputerUse.alwaysAllowDefaultsKey) private var isComputerUseAlwaysAllowed = false
 
     /// Automatic follows Settings and Dottie's own routing; the others pin it.
-    private static let engineChoices: [(value: String?, title: String)] = [(nil, "Automatic"), ("claude", "Claude"), ("glm", "GLM")]
+    private static let engineChoices: [(value: String?, title: String)] = [(nil, "Automatic"), ("claude", "Your plan"), ("glm", "Built in")]
 
     var body: some View {
         ScrollView {

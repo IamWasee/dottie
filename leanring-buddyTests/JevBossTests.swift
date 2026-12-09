@@ -183,9 +183,9 @@ struct JevBossTests {
         #expect(totals.questionsAsked == 2 && totals.questionsAnswered == 1)
         #expect(totals.answeredFromScreen == 1 && totals.rechecks == 1)
         let text = Boss.totalsText(totals)
-        #expect(text.contains("Jev handed over 3 of 5 jobs: moves didn't change the screen 2, the answer wasn't on the screen 1."))
+        #expect(text.contains("Dottie handed over 3 of 5 jobs: moves didn't change the screen 2, the answer wasn't on the screen 1."))
         #expect(text.contains("Stuck moments: moves didn't change the screen 3"))
-        #expect(text.contains("gave Jev 2 moves"))
+        #expect(text.contains("gave her 2 moves"))
         #expect(text.contains("answered 1 questions from the screen"))
     }
 
@@ -213,7 +213,7 @@ struct JevBossTests {
 
     @Test func theLogLineSaysWhyAJobWasHandedOver() {
         let line = DottieAppMemoryTrial.logLine(report(handOver: .noneFits))
-        #expect(line.hasSuffix(", handed over: none of Jev's moves fit"))
+        #expect(line.hasSuffix(", handed over: none of the moves fit"))
         #expect(!DottieAppMemoryTrial.logLine(report(handOver: nil)).contains("handed over"))
     }
 
