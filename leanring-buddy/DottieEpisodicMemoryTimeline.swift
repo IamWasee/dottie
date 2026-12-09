@@ -2,9 +2,10 @@
 //  DottieEpisodicMemoryTimeline.swift
 //  leanring-buddy
 //
-//  Home → Brain: the Timeline of episodes by day (tap one to see it all,
-//  delete one, or forget everything), and the "Remember what's on my
-//  screen" switch with the apps Dottie never looks at.
+//  Home → Brain's Timeline of episodes by day (click one to see it all,
+//  forget one), and What Dottie sees: the "Remember what's on my screen",
+//  app memory and routines switches, with the apps Dottie never looks at
+//  (94-more-home.js: brainTimelinePage, brainToolsPage).
 //
 
 import AppKit
@@ -12,9 +13,10 @@ import SwiftUI
 
 struct DottieEpisodeTimeline: View {
     @ObservedObject var memory: DottieEpisodicMemory
+    /// Only moments whose words contain this (the Brain page's search).
+    var searchText: String = ""
     @State private var expandedEpisodeID: UUID?
     @State private var shownEpisodeCount = 60
-    @State private var isConfirmingForget = false
 
     private struct Day: Identifiable {
         let id: Date
@@ -22,51 +24,47 @@ struct DottieEpisodeTimeline: View {
         let episodes: [DottieEpisode]
     }
 
+    /// Each day a grouped list (brainTimelinePage): the moment, when, how
+    /// and where, a chevron; the open one says what happened, how it
+    /// ended, and Forget this.
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 18) {
             if memory.episodes.isEmpty {
-                Text("Nothing yet. After you talk with Dottie, or a helper or screen job finishes, what happened shows up here.")
-                    .font(.system(size: 11))
-                    .foregroundColor(DS.Colors.textTertiary)
-                    .fixedSize(horizontal: false, vertical: true)
+                DottieEmptyState(
+                    message: "Nothing yet",
+                    detail: "After you talk with Dottie, or a Dot or screen job finishes, what happened shows up here."
+                )
             }
             if memory.isSaving {
-                Text("saving the last conversation…")
-                    .font(.system(size: 11))
+                Text("Saving the last conversation\u{2026}")
+                    .dottieTextStyle(.caption)
                     .foregroundColor(DS.Colors.textTertiary)
             }
             ForEach(days) { day in
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(day.title)
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundColor(DS.Colors.textSecondary)
-                        .padding(.top, 4)
-                    ForEach(day.episodes) { episode in
+                HomeMoreGroup(title: day.title) {
+                    ForEach(Array(day.episodes.enumerated()), id: \.element.id) { episodeIndex, episode in
+                        if episodeIndex > 0 { HomeMoreRowDivider() }
                         row(for: episode)
                     }
                 }
             }
-            HStack {
-                if memory.episodes.count > shownEpisodeCount {
-                    Button("Show older") { shownEpisodeCount += 60 }
-                }
-                Spacer()
-                if !memory.episodes.isEmpty {
-                    Button("Forget everything…") { isConfirmingForget = true }
-                }
+            if filteredEpisodes.count > shownEpisodeCount {
+                DottieKitButton(title: "Show older", kind: .secondary) { shownEpisodeCount += 60 }
             }
         }
-        .alert("Forget the whole timeline?", isPresented: $isConfirmingForget) {
-            Button("Forget", role: .destructive) { memory.forgetEverything() }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text("Deletes every moment on the timeline. The notes about you stay.")
+    }
+
+    private var filteredEpisodes: [DottieEpisode] {
+        let trimmedSearch = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !trimmedSearch.isEmpty else { return memory.episodes }
+        return memory.episodes.filter { episode in
+            [episode.title, episode.summary, episode.appName ?? "", episode.whereText].contains { $0.lowercased().contains(trimmedSearch) }
         }
     }
 
     private var days: [Day] {
         let calendar = Calendar.current
-        let shownEpisodes = memory.episodes.suffix(shownEpisodeCount).reversed()
+        let shownEpisodes = filteredEpisodes.suffix(shownEpisodeCount).reversed()
         var days: [Day] = []
         var currentDay: Date?
         var currentEpisodes: [DottieEpisode] = []
@@ -84,39 +82,33 @@ struct DottieEpisodeTimeline: View {
     }
 
     private static func dayTitle(_ day: Date) -> String {
-        let calendar = Calendar.current
-        if calendar.isDateInToday(day) { return "Today" }
-        if calendar.isDateInYesterday(day) { return "Yesterday" }
-        return day.formatted(.dateTime.weekday(.wide).month(.abbreviated).day())
+        HomeMorePagesPlan.timelineDayHeading(for: day, now: Date())
     }
 
     private func row(for episode: DottieEpisode) -> some View {
         let isExpanded = expandedEpisodeID == episode.id
-        return VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .top, spacing: 10) {
-                DottieEpisodeIcon(episode: episode, thumbnailURL: memory.thumbnailURL(for: episode))
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(episode.title)
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundColor(DS.Colors.textPrimary)
-                        .lineLimit(isExpanded ? nil : 1)
-                    Text("\(episode.startedAt.formatted(date: .omitted, time: .shortened)) · \(episode.source.label)\(episode.appName.map { " · \($0)" } ?? "")")
-                        .font(.system(size: 10))
-                        .foregroundColor(DS.Colors.textTertiary)
-                        .lineLimit(1)
-                }
-                Spacer(minLength: 0)
-                Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
-                    .font(.system(size: 9, weight: .semibold))
-                    .foregroundColor(DS.Colors.textTertiary)
-                    .padding(.top, 3)
-            }
-            .contentShape(Rectangle())
-            .onTapGesture {
+        let timeText = episode.startedAt.formatted(date: .omitted, time: .shortened)
+        let metaText = "\(timeText) · \(episode.source.label)\(episode.appName.map { " · \($0)" } ?? "")"
+        return VStack(alignment: .leading, spacing: 0) {
+            Button {
                 withAnimation(.easeOut(duration: 0.15)) {
                     expandedEpisodeID = isExpanded ? nil : episode.id
                 }
+            } label: {
+                HomeMoreRow(
+                    title: episode.title,
+                    subtitle: metaText,
+                    leading: { DottieEpisodeIcon(episode: episode, thumbnailURL: memory.thumbnailURL(for: episode)) },
+                    trailing: {
+                        Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundColor(DS.Colors.textTertiary)
+                    }
+                )
+                .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
+            .pointerCursor()
 
             if isExpanded {
                 VStack(alignment: .leading, spacing: 6) {
@@ -129,31 +121,27 @@ struct DottieEpisodeTimeline: View {
                     if !episode.people.isEmpty {
                         labeledLine("Involved", episode.people.joined(separator: ", "))
                     }
-                    if let outcome = episode.outcome, !outcome.isEmpty {
-                        labeledLine("Outcome", outcome)
-                    }
                     if !episode.tags.isEmpty {
                         labeledLine("Tags", episode.tags.joined(separator: ", "))
                     }
-                    HStack {
-                        if let url = episode.url, url.hasPrefix("http"), let link = URL(string: url) {
-                            Button("Open page") { NSWorkspace.shared.open(link) }
+                    HStack(spacing: 8) {
+                        if let outcome = episode.outcome, !outcome.isEmpty {
+                            DottieBadge(title: outcome, tone: .success)
                         }
-                        Spacer()
-                        Button("Delete") {
+                        if let url = episode.url, url.hasPrefix("http"), let link = URL(string: url) {
+                            DottieKitButton(title: "Open page", kind: .secondary) { NSWorkspace.shared.open(link) }
+                        }
+                        DottieKitButton(title: "Forget this", kind: .destructive) {
                             expandedEpisodeID = nil
                             memory.delete([episode.id])
                         }
                     }
                 }
-                .padding(.leading, 38)
+                .padding(.leading, 52)
+                .padding(.trailing, 12)
+                .padding(.bottom, 12)
             }
         }
-        .padding(8)
-        .background(
-            RoundedRectangle(cornerRadius: DS.CornerRadius.medium, style: .continuous)
-                .fill(isExpanded ? DS.Colors.surface2 : Color.clear)
-        )
         .contextMenu {
             Button("Copy") {
                 NSPasteboard.general.clearContents()
@@ -165,7 +153,7 @@ struct DottieEpisodeTimeline: View {
 
     private func detailText(_ text: String) -> some View {
         Text(text)
-            .font(.system(size: 12))
+            .dottieTextStyle(.body)
             .foregroundColor(DS.Colors.textSecondary)
             .textSelection(.enabled)
             .fixedSize(horizontal: false, vertical: true)
@@ -223,55 +211,58 @@ private enum DottieEpisodeIconCache {
     }
 }
 
-/// The "Remember what's on my screen" switch and the never-look list.
+/// What Dottie sees (brainToolsPage): the three switches as rows, then
+/// the apps she never looks at as chips.
 struct DottieScreenMemorySettings: View {
     @ObservedObject var brain: DottieBrain
     @ObservedObject var screenMemory: DottieScreenMemory
+    @ObservedObject var habits: DottieHabits
     @AppStorage(DottieAppMemory.enabledDefaultsKey) private var isAppMemorySwitchedOn = true
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Toggle(isOn: Binding(
-                get: { screenMemory.isEnabled },
-                set: { brain.setScreenJournalEnabled($0) }
-            )) {
-                Text("Remember what's on my screen")
-                    .font(.system(size: 13))
-                    .foregroundColor(DS.Colors.textPrimary)
-            }
-            .toggleStyle(.switch)
-            Text("Every few minutes while you're using the Mac, Dottie notes the app, the window, the web address and a little of the window's text. The text is read on this Mac and no screenshot is kept. Every half hour or so the notes are turned into timeline moments, and only those short notes go to an AI model (through Dottie's server). Password boxes, private browser windows and the apps below are always skipped. A small green light shows in the notch while it's on.")
-                .font(.system(size: 11))
-                .foregroundColor(DS.Colors.textTertiary)
-                .fixedSize(horizontal: false, vertical: true)
-
-            Toggle(isOn: $isAppMemorySwitchedOn) {
-                Text("App memory: learn my apps as I use them")
-                    .font(.system(size: 13))
-                    .foregroundColor(DS.Colors.textPrimary)
-            }
-            .toggleStyle(.switch)
-            .disabled(!screenMemory.isEnabled)
-            Text("While this and \"Remember what's on my screen\" are both on, Dottie keeps a memory of each app you use, in its own folder: a picture of each new page, where every button and text sits, and what you clicked or typed into (never the words you typed, never passwords) step by step. Screen jobs look it up only when they need it. It's kept on this Mac; the first time a screen job needs to understand a page, that page's picture is sent once to an AI model (through Dottie's server) to explain its buttons.")
-                .font(.system(size: 11))
-                .foregroundColor(DS.Colors.textTertiary)
-                .fixedSize(horizontal: false, vertical: true)
-
-            Text("Never look at")
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundColor(DS.Colors.textSecondary)
-                .padding(.top, 2)
-            FlowingAppList(apps: screenMemory.excludedApps) { appName in
-                screenMemory.removeExcludedApp(appName)
-            }
-            HStack {
-                Spacer()
-                Menu("Add app") {
-                    ForEach(addableAppNames, id: \.self) { appName in
-                        Button(appName) { screenMemory.addExcludedApp(appName) }
+        VStack(alignment: .leading, spacing: 18) {
+            HomeMoreGroup(title: "What Dottie sees") {
+                HomeMoreRow(
+                    title: "Remember what\u{2019}s on my screen",
+                    subtitle: "Every few minutes, the app, window and a little of its text, read on this Mac. No screenshots kept. A small green light shows in the notch while it\u{2019}s on.",
+                    trailing: {
+                        DottieToggle(
+                            isOn: Binding(get: { screenMemory.isEnabled }, set: { brain.setScreenJournalEnabled($0) }),
+                            accessibilityTitle: "Remember what's on my screen"
+                        )
                     }
-                }
-                .fixedSize()
+                )
+                HomeMoreRowDivider()
+                HomeMoreRow(
+                    title: "Learn my apps as I use them",
+                    subtitle: screenMemory.isEnabled
+                        ? "A memory of each app\u{2019}s pages and buttons, so screen jobs find things faster. Never what you type."
+                        : "Needs \u{201C}Remember what\u{2019}s on my screen\u{201D} on too.",
+                    trailing: {
+                        DottieToggle(isOn: $isAppMemorySwitchedOn, accessibilityTitle: "Learn my apps as I use them")
+                            .disabled(!screenMemory.isEnabled)
+                            .opacity(screenMemory.isEnabled ? 1 : 0.5)
+                    }
+                )
+                HomeMoreRowDivider()
+                HomeMoreRow(
+                    title: "Notice my routines",
+                    subtitle: "App names only. After about a week she spots what you do at the same time most days.",
+                    trailing: {
+                        DottieToggle(isOn: $habits.isNoticingEnabled, accessibilityTitle: "Notice my routines")
+                    }
+                )
+            }
+
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Never look at")
+                    .dottieTextStyle(.bodyEmphasised)
+                    .foregroundColor(DS.Colors.textPrimary)
+                FlowingAppList(apps: screenMemory.excludedApps, addableAppNames: addableAppNames, onAdd: { appName in
+                    screenMemory.addExcludedApp(appName)
+                }, onRemove: { appName in
+                    screenMemory.removeExcludedApp(appName)
+                })
             }
         }
     }
@@ -286,44 +277,48 @@ struct DottieScreenMemorySettings: View {
     }
 }
 
-/// App names as small removable chips, wrapping onto new lines.
+/// App names as chips with a remove mark, wrapping onto new lines, then
+/// "Add app" (a menu of the open apps).
 private struct FlowingAppList: View {
     let apps: [String]
+    let addableAppNames: [String]
+    let onAdd: (String) -> Void
     let onRemove: (String) -> Void
 
     var body: some View {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 120), spacing: 6, alignment: .leading)], alignment: .leading, spacing: 6) {
+            ForEach(apps, id: \.self) { appName in
+                DottieChip(title: appName, systemImageName: "xmark", isSelected: false) {
+                    onRemove(appName)
+                }
+                .help("Let Dottie look at \(appName)")
+            }
+            Menu {
+                ForEach(addableAppNames, id: \.self) { appName in
+                    Button(appName) { onAdd(appName) }
+                }
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "plus")
+                        .font(.system(size: 11, weight: .medium))
+                    Text("Add app")
+                        .dottieTextStyle(.captionEmphasised)
+                }
+                .foregroundColor(DS.Colors.accentText)
+                .padding(.horizontal, 10)
+                .frame(height: 26)
+                .background(Capsule().fill(DS.Colors.accentSubtle))
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .pointerCursor()
+        }
         if apps.isEmpty {
             Text("No apps. Dottie may look at any app except password boxes and private windows.")
-                .font(.system(size: 11))
+                .dottieTextStyle(.caption)
                 .foregroundColor(DS.Colors.textTertiary)
                 .fixedSize(horizontal: false, vertical: true)
-        } else {
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 120), spacing: 6, alignment: .leading)], alignment: .leading, spacing: 6) {
-                ForEach(apps, id: \.self) { appName in
-                    HStack(spacing: 4) {
-                        Text(appName)
-                            .font(.system(size: 11))
-                            .foregroundColor(DS.Colors.textSecondary)
-                            .lineLimit(1)
-                        Spacer(minLength: 0)
-                        Button {
-                            onRemove(appName)
-                        } label: {
-                            Image(systemName: "xmark.circle.fill")
-                                .font(.system(size: 10))
-                                .foregroundColor(DS.Colors.textTertiary)
-                        }
-                        .buttonStyle(.plain)
-                        .help("Let Dottie look at \(appName)")
-                    }
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
-                    .background(
-                        RoundedRectangle(cornerRadius: DS.CornerRadius.small, style: .continuous)
-                            .fill(DS.Colors.surface2)
-                    )
-                }
-            }
         }
     }
 }

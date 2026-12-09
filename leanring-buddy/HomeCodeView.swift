@@ -20,22 +20,33 @@ struct HomeCodeView: View {
     @State private var isShowingOutput = true
 
     var body: some View {
-        HStack(spacing: 0) {
-            fileTree
-                .frame(width: 230)
-            Divider()
-            VStack(spacing: 0) {
-                editorHeader
-                Divider()
-                if workspace.selectedFileURL != nil {
-                    DottieCodeTextView(text: $workspace.editorText, fileExtension: workspace.selectedFileURL?.pathExtension ?? "")
-                } else {
-                    emptyEditor
+        VStack(spacing: 0) {
+            HomePageHeader(title: "Code") {
+                DottieIconButton(systemImageName: "arrow.clockwise", helpText: "Read the folders again") {
+                    workspace.refreshTree()
                 }
-                Divider()
-                bottomBar
-                if isShowingOutput && !workspace.commandOutput.isEmpty {
-                    outputConsole
+                DottieKitButton(title: "Open a folder\u{2026}", systemImageName: "folder", kind: .secondary) {
+                    workspace.chooseFolderToOpen()
+                }
+            }
+            HStack(spacing: 0) {
+                fileTree
+                    .frame(width: 230)
+                Rectangle().fill(DS.Colors.borderSubtle).frame(width: 1)
+                VStack(spacing: 0) {
+                    openFileBar
+                    DottieDivider()
+                    if workspace.selectedFileURL != nil {
+                        DottieCodeTextView(text: $workspace.editorText, fileExtension: workspace.selectedFileURL?.pathExtension ?? "")
+                    } else {
+                        emptyEditor
+                    }
+                    if isShowingOutput && !workspace.commandOutput.isEmpty {
+                        DottieDivider()
+                        outputConsole
+                    }
+                    DottieDivider()
+                    runAndAskBar
                 }
             }
         }
@@ -51,133 +62,112 @@ struct HomeCodeView: View {
 
     // MARK: Tree
 
+    /// The file tree on surface 1 (codePage's "File tree"): 26 pt rows,
+    /// 14 pt in per level, the open file tinted with the accent.
     private var fileTree: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack {
-                Text("Code")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundColor(DS.Colors.textPrimary)
-                Spacer()
-                Button(action: { workspace.refreshTree() }) {
-                    Image(systemName: "arrow.clockwise")
+        ScrollView {
+            VStack(alignment: .leading, spacing: 1) {
+                ForEach(workspace.roots) { root in
+                    HomeCodeTreeRow(url: root.url, title: root.title, depth: 0, isRoot: true, workspace: workspace)
                 }
-                .buttonStyle(.borderless)
-                .help("Read the folders again")
-                .pointerCursor()
-                Button(action: { workspace.chooseFolderToOpen() }) {
-                    Image(systemName: "folder.badge.plus")
-                }
-                .buttonStyle(.borderless)
-                .help("Open a file or folder")
-                .pointerCursor()
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 10)
-            ScrollView {
-                VStack(alignment: .leading, spacing: 1) {
-                    ForEach(workspace.roots) { root in
-                        HomeCodeTreeRow(url: root.url, title: root.title, depth: 0, isRoot: true, workspace: workspace)
-                    }
-                }
-                .padding(.horizontal, 6)
-                .padding(.bottom, 10)
-                .id(workspace.treeRevision)
-            }
+            .padding(.horizontal, 8)
+            .padding(.top, 10)
+            .padding(.bottom, 10)
+            .id(workspace.treeRevision)
         }
-        .background(DSVisualEffectBackground(material: .sidebar))
+        .background(DS.Colors.surface1)
     }
 
     // MARK: Editor
 
-    private var editorHeader: some View {
+    /// The open file's bar (codePage's "Open file"): its folder and name,
+    /// "Edited" while not saved, and Save.
+    private var openFileBar: some View {
         HStack(spacing: 8) {
             Image(systemName: "doc.text")
-                .foregroundColor(DS.Colors.textTertiary)
-            Text(workspace.selectedFileURL?.lastPathComponent ?? "No file open")
-                .font(.system(size: 12, weight: .semibold))
+                .font(.system(size: 12))
+                .foregroundColor(DS.Colors.textSecondary)
+            Text(openFileTitle)
+                .dottieTextStyle(.bodyEmphasised)
                 .foregroundColor(DS.Colors.textPrimary)
-            if workspace.hasUnsavedChanges {
-                Circle().fill(DS.Colors.textTertiary).frame(width: 6, height: 6)
-                    .help("Not saved yet")
-            }
-            if let folderPath = workspace.currentFolderURL?.path {
-                Text(folderPath.replacingOccurrences(of: FileManager.default.homeDirectoryForCurrentUser.path, with: "~"))
-                    .font(.system(size: 10))
-                    .foregroundColor(DS.Colors.textTertiary)
-                    .lineLimit(1)
-                    .truncationMode(.head)
-            }
-            Spacer()
+                .lineLimit(1)
+                .truncationMode(.head)
+            Spacer(minLength: 8)
             if !workspace.statusLine.isEmpty {
                 Text(workspace.statusLine)
-                    .font(.system(size: 10))
+                    .dottieTextStyle(.caption)
+                    .foregroundColor(DS.Colors.textTertiary)
+                    .lineLimit(1)
+            }
+            if workspace.hasUnsavedChanges {
+                DottieStatusDot(status: .needsYou, diameter: 7)
+                Text("Edited")
+                    .dottieTextStyle(.caption)
                     .foregroundColor(DS.Colors.textTertiary)
             }
             if let selectedFileURL = workspace.selectedFileURL {
-                Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([selectedFileURL]) }
-                    .controlSize(.small)
-                    .pointerCursor()
+                DottieIconButton(systemImageName: "folder", helpText: "Show in Finder") {
+                    NSWorkspace.shared.activateFileViewerSelecting([selectedFileURL])
+                }
             }
-            Button("Save") { workspace.save() }
-                .controlSize(.small)
+            DottieKitButton(title: "Save", kind: .primary) { workspace.save() }
                 .disabled(!workspace.hasUnsavedChanges)
-                .pointerCursor()
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
+        .padding(.leading, 16)
+        .padding(.trailing, 12)
+        .frame(height: 40)
+    }
+
+    /// "perfect-brew-website / index.html": the file's folder and name.
+    private var openFileTitle: String {
+        guard let selectedFileURL = workspace.selectedFileURL else { return "No file open" }
+        let folderName = selectedFileURL.deletingLastPathComponent().lastPathComponent
+        return folderName.isEmpty ? selectedFileURL.lastPathComponent : "\(folderName) / \(selectedFileURL.lastPathComponent)"
     }
 
     private var emptyEditor: some View {
-        VStack(spacing: 8) {
-            Image(systemName: "chevron.left.forwardslash.chevron.right")
-                .font(.system(size: 28))
-                .foregroundColor(DS.Colors.textTertiary)
-            Text("Pick a file on the left")
-                .font(.system(size: 13, weight: .medium))
-                .foregroundColor(DS.Colors.textSecondary)
-            Text("Everything Dottie and the Dots build shows here. Or ask Dottie \u{201C}open the coffee store site in the code editor\u{201D}.")
-                .font(.system(size: 11))
-                .foregroundColor(DS.Colors.textTertiary)
-                .multilineTextAlignment(.center)
-                .frame(maxWidth: 320)
-        }
+        DottieEmptyState(
+            message: "Pick a file on the left",
+            detail: "Everything Dottie and the Dots build shows here. Or ask Dottie \u{201C}open the coffee store site in the code editor\u{201D}."
+        )
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    private var bottomBar: some View {
+    /// Run a command in this folder, or ask the Coder Dot to change the
+    /// file (codePage's "Run and ask"): 52 pt on surface 1.
+    private var runAndAskBar: some View {
         HStack(spacing: 8) {
             Image(systemName: "terminal")
-                .foregroundColor(DS.Colors.textTertiary)
+                .font(.system(size: 14))
+                .foregroundColor(DS.Colors.textSecondary)
             TextField("Run in this folder, like npm start", text: $commandText)
-                .textFieldStyle(.roundedBorder)
-                .font(.system(size: 11, design: .monospaced))
+                .textFieldStyle(HomeMoreFieldStyle())
+                .font(.system(size: 12, design: .monospaced))
                 .onSubmit { runCommand() }
-            Button(workspace.isRunningCommand ? "Running…" : "Run") { runCommand() }
-                .controlSize(.small)
+            DottieKitButton(title: workspace.isRunningCommand ? "Running\u{2026}" : "Run", kind: .secondary) { runCommand() }
                 .disabled(workspace.isRunningCommand || commandText.trimmingCharacters(in: .whitespaces).isEmpty)
-                .pointerCursor()
-            Divider().frame(height: 16)
             Image(systemName: "sparkles")
-                .foregroundColor(DS.Colors.textTertiary)
+                .font(.system(size: 14))
+                .foregroundColor(DS.Colors.accentText)
+                .padding(.leading, 4)
             TextField("Ask Coder to change it", text: $helperRequestText)
-                .textFieldStyle(.roundedBorder)
-                .font(.system(size: 11))
+                .textFieldStyle(HomeMoreFieldStyle())
                 .onSubmit { askHelper() }
-            Button("Ask") { askHelper() }
-                .controlSize(.small)
+            DottieKitButton(title: "Ask", kind: .primary) { askHelper() }
                 .disabled(helperRequestText.trimmingCharacters(in: .whitespaces).isEmpty)
-                .pointerCursor()
             if !workspace.commandOutput.isEmpty {
-                Button(action: { isShowingOutput.toggle() }) {
-                    Image(systemName: isShowingOutput ? "chevron.down" : "chevron.up")
+                DottieIconButton(
+                    systemImageName: isShowingOutput ? "chevron.down" : "chevron.up",
+                    helpText: isShowingOutput ? "Hide the output" : "Show the output"
+                ) {
+                    isShowingOutput.toggle()
                 }
-                .buttonStyle(.borderless)
-                .help(isShowingOutput ? "Hide the output" : "Show the output")
-                .pointerCursor()
             }
         }
         .padding(.horizontal, 12)
-        .padding(.vertical, 8)
+        .frame(height: 52)
+        .background(DS.Colors.surface1)
     }
 
     private var outputConsole: some View {
@@ -214,6 +204,7 @@ private struct HomeCodeTreeRow: View {
     @State private var isHovered = false
 
     private var isFolder: Bool { DottieCodeWorkspace.isFolder(url) }
+    private var isSelected: Bool { workspace.selectedFileURL == url }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 1) {
@@ -224,29 +215,27 @@ private struct HomeCodeTreeRow: View {
                     workspace.open(url)
                 }
             }) {
-                HStack(spacing: 5) {
+                HStack(spacing: 6) {
+                    Image(systemName: isFolder ? (isExpanded ? "chevron.down" : "chevron.right") : "doc")
+                        .font(.system(size: 9, weight: .semibold))
+                        .foregroundColor(DS.Colors.textTertiary)
+                        .frame(width: 12)
                     if isFolder {
-                        Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
-                            .font(.system(size: 8, weight: .semibold))
-                            .foregroundColor(DS.Colors.textTertiary)
-                            .frame(width: 10)
-                    } else {
-                        Spacer().frame(width: 10)
+                        Image(systemName: "folder")
+                            .font(.system(size: 12))
+                            .foregroundColor(DS.Colors.textSecondary)
                     }
-                    Image(systemName: isFolder ? "folder" : "doc.text")
-                        .font(.system(size: 11))
-                        .foregroundColor(isFolder ? DS.Colors.accentText : DS.Colors.textTertiary)
                     Text(title)
-                        .font(.system(size: 12, weight: isRoot ? .semibold : .regular))
-                        .foregroundColor(DS.Colors.textPrimary)
+                        .dottieTextStyle(isSelected ? .bodyEmphasised : .body)
+                        .foregroundColor(isSelected ? DS.Colors.accentText : DS.Colors.textPrimary)
                         .lineLimit(1)
                     Spacer(minLength: 0)
                 }
-                .padding(.leading, CGFloat(depth) * 12 + 4)
-                .padding(.vertical, 3)
+                .padding(.leading, 6 + CGFloat(depth) * 14)
+                .frame(height: 26)
                 .background(
                     RoundedRectangle(cornerRadius: 5, style: .continuous)
-                        .fill(workspace.selectedFileURL == url ? DS.Colors.accent.opacity(0.18) : (isHovered ? DS.Colors.textPrimary.opacity(0.06) : Color.clear))
+                        .fill(isSelected ? DS.Colors.accentSubtle : (isHovered ? DS.Colors.surface2 : Color.clear))
                 )
                 .contentShape(Rectangle())
             }
@@ -341,15 +330,15 @@ struct DottieCodeTextView: NSViewRepresentable {
             textStorage.setAttributes([.font: Self.codeFont, .foregroundColor: NSColor.labelColor], range: fullRange)
             let isPlainText = ["txt", "md", "csv", "log", ""].contains(fileExtension.lowercased())
             if !isPlainText {
-                color(Self.keywordPattern, NSColor.systemPink, in: textStorage)
-                color(Self.numberPattern, NSColor.systemOrange, in: textStorage)
-                color(Self.stringPattern, NSColor.systemGreen, in: textStorage)
+                color(Self.keywordPattern, NSColor(DS.Colors.accentText), in: textStorage)
+                color(Self.numberPattern, NSColor(DS.Colors.warningText), in: textStorage)
+                color(Self.stringPattern, NSColor(DS.Colors.success), in: textStorage)
                 // "#" starts a comment in Python, shell and Ruby; "--" in Lua and SQL.
                 let lineCommentPattern = ["swift", "js", "ts", "tsx", "jsx", "java", "c", "cpp", "h", "m", "go", "rs", "kt", "css", "scss"].contains(fileExtension.lowercased())
                     ? "//[^\\n]*"
                     : Self.lineCommentPattern
-                color(lineCommentPattern, NSColor.secondaryLabelColor, in: textStorage)
-                color(Self.blockCommentPattern, NSColor.secondaryLabelColor, in: textStorage)
+                color(lineCommentPattern, NSColor(DS.Colors.textTertiary), in: textStorage)
+                color(Self.blockCommentPattern, NSColor(DS.Colors.textTertiary), in: textStorage)
             }
             textStorage.endEditing()
         }

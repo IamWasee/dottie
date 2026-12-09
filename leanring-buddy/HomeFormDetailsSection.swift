@@ -18,120 +18,93 @@ struct HomeFormDetailsSection: View {
     @State private var newValueText = ""
     @State private var lastRefusalMessage: String?
 
+    /// The Profile page's "Form details" group (profilePage): the remember
+    /// switch, one row per detail with its value and Edit or forget, then
+    /// a row to add one.
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Toggle("Remember my details for forms", isOn: $formDetails.isRememberingEnabled)
-                .toggleStyle(.switch)
-                .font(.system(size: 12))
-                .foregroundColor(DS.Colors.textPrimary)
-                .pointerCursor()
-
-            Text("When a form job asks you for something like your email or address, Dottie keeps the answer here, only on this Mac, and fills it in next time without asking. Passwords, card, bank, ID and passport numbers and codes are never saved.")
-                .font(.system(size: 11))
-                .foregroundColor(DS.Colors.textTertiary)
-                .fixedSize(horizontal: false, vertical: true)
-
-            if formDetails.isRememberingEnabled {
-                if formDetails.details.isEmpty {
-                    Text("Nothing saved yet.")
-                        .font(.system(size: 12))
-                        .foregroundColor(DS.Colors.textSecondary)
-                } else {
-                    VStack(spacing: 0) {
-                        ForEach(formDetails.details) { detail in
-                            detailRow(detail)
-                            if detail.id != formDetails.details.last?.id {
-                                Divider()
-                            }
-                        }
+        VStack(alignment: .leading, spacing: 8) {
+            HomeMoreGroup(title: "Form details", subtitle: "Filled in for you on forms, only on this Mac. Passwords, card, bank and ID numbers are never saved.") {
+                HomeMoreRow(title: "Remember my details for forms", trailing: {
+                    DottieToggle(isOn: $formDetails.isRememberingEnabled, accessibilityTitle: "Remember my details for forms")
+                })
+                if formDetails.isRememberingEnabled {
+                    ForEach(formDetails.details) { detail in
+                        HomeMoreRowDivider()
+                        detailRow(detail)
                     }
-                    .padding(.horizontal, 12)
-                    .background(
-                        RoundedRectangle(cornerRadius: DS.CornerRadius.large, style: .continuous)
-                            .fill(DS.Colors.surface1)
-                            .overlay(
-                                RoundedRectangle(cornerRadius: DS.CornerRadius.large, style: .continuous)
-                                    .stroke(DS.Colors.borderSubtle, lineWidth: 0.5)
-                            )
-                    )
+                    HomeMoreRowDivider()
+                    addDetailRow
                 }
-
-                addDetailRow
-
-                if let lastRefusalMessage {
-                    Text(lastRefusalMessage)
-                        .font(.system(size: 11))
-                        .foregroundColor(DS.Colors.warningText)
-                }
-
-                if !formDetails.details.isEmpty {
-                    Button("Forget all form details") {
-                        formDetails.forgetAll()
-                    }
-                    .buttonStyle(.link)
-                    .font(.system(size: 11))
-                    .pointerCursor()
+            }
+            if let lastRefusalMessage {
+                Text(lastRefusalMessage)
+                    .dottieTextStyle(.caption)
+                    .foregroundColor(DS.Colors.warningText)
+            }
+            if formDetails.isRememberingEnabled && !formDetails.details.isEmpty {
+                DottieKitButton(title: "Forget all form details", kind: .plain) {
+                    formDetails.forgetAll()
                 }
             }
         }
     }
 
+    @ViewBuilder
     private func detailRow(_ detail: DottieFormDetails.Detail) -> some View {
-        HStack(spacing: 10) {
-            Text(detail.readableFieldName)
-                .font(.system(size: 12, weight: .medium))
-                .foregroundColor(DS.Colors.textSecondary)
-                .frame(width: 120, alignment: .leading)
-            if editingField == detail.field {
-                TextField("Value", text: $editingValueText, onCommit: { saveEditedValue(forField: detail.field) })
-                    .textFieldStyle(.roundedBorder)
-                    .font(.system(size: 12))
-                Button("Save") { saveEditedValue(forField: detail.field) }
-                    .pointerCursor()
-                Button("Cancel") { editingField = nil }
-                    .pointerCursor()
-            } else {
-                Text(detail.value)
-                    .font(.system(size: 12))
+        if editingField == detail.field {
+            HStack(spacing: 8) {
+                Text(detail.readableFieldName)
+                    .dottieTextStyle(.bodyEmphasised)
                     .foregroundColor(DS.Colors.textPrimary)
-                    .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                Button {
-                    editingField = detail.field
-                    editingValueText = detail.value
-                    lastRefusalMessage = nil
-                } label: {
-                    Image(systemName: "pencil")
-                }
-                .buttonStyle(.borderless)
-                .help("Edit")
-                .pointerCursor()
-                Button {
-                    formDetails.forget(field: detail.field)
-                } label: {
-                    Image(systemName: "trash")
-                }
-                .buttonStyle(.borderless)
-                .help("Forget this one")
-                .pointerCursor()
+                    .frame(width: 120, alignment: .leading)
+                TextField("Value", text: $editingValueText, onCommit: { saveEditedValue(forField: detail.field) })
+                    .textFieldStyle(HomeMoreFieldStyle())
+                DottieKitButton(title: "Save", kind: .primary) { saveEditedValue(forField: detail.field) }
+                DottieKitButton(title: "Cancel", kind: .secondary) { editingField = nil }
             }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+        } else {
+            HomeMoreRow(title: detail.readableFieldName, trailing: {
+                Text(detail.value)
+                    .dottieTextStyle(.body)
+                    .foregroundColor(DS.Colors.textSecondary)
+                    .lineLimit(1)
+                    .textSelection(.enabled)
+                Menu {
+                    Button("Edit") {
+                        editingField = detail.field
+                        editingValueText = detail.value
+                        lastRefusalMessage = nil
+                    }
+                    Button("Forget", role: .destructive) { formDetails.forget(field: detail.field) }
+                } label: {
+                    Image(systemName: "ellipsis")
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundColor(DS.Colors.textSecondary)
+                        .frame(width: 28, height: 28)
+                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .help("Edit or forget")
+                .pointerCursor()
+            })
         }
-        .padding(.vertical, 8)
     }
 
     private var addDetailRow: some View {
         HStack(spacing: 8) {
             TextField("Field, like email", text: $newFieldNameText)
-                .textFieldStyle(.roundedBorder)
-                .font(.system(size: 12))
+                .textFieldStyle(HomeMoreFieldStyle())
                 .frame(width: 150)
             TextField("Value", text: $newValueText, onCommit: addNewDetail)
-                .textFieldStyle(.roundedBorder)
-                .font(.system(size: 12))
-            Button("Add", action: addNewDetail)
+                .textFieldStyle(HomeMoreFieldStyle())
+            DottieKitButton(title: "Add", kind: .secondary, action: addNewDetail)
                 .disabled(newFieldNameText.trimmingCharacters(in: .whitespaces).isEmpty || newValueText.trimmingCharacters(in: .whitespaces).isEmpty)
-                .pointerCursor()
         }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
     }
 
     private func saveEditedValue(forField field: String) {

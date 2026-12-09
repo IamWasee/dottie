@@ -61,27 +61,26 @@ struct HomeSpaceRootView: View {
             case .projects: return "folder"
             case .code: return "chevron.left.forwardslash.chevron.right"
             case .pictures: return "photo.on.rectangle.angled"
-            case .smartReplays: return "play.rectangle.on.rectangle"
+            case .smartReplays: return "arrow.counterclockwise.circle"
             case .smartHome: return "house"
             case .skills: return "sparkles"
             case .tools: return "wrench.and.screwdriver"
             case .brain: return "brain.head.profile"
             case .meetings: return "waveform"
             case .phone: return "iphone"
-            case .profile: return "star.circle"
+            case .profile: return "star"
             case .settings: return "gearshape"
-            case .admin: return "testtube.2"
+            case .admin: return "checkmark.shield"
             }
         }
     }
 
-    /// The pages the revamp's sidebar doesn't place yet (design/README.md:
-    /// which old pages are cut is still the owner's call). They sit under a
-    /// folded "More" row so nothing stops working in the meantime.
+    /// The pages under the collapsible "More" row (Wasee, 9 Dec;
+    /// `MORE_PAGES` in 35-home-kit.js), nested under it. Admin is last and
+    /// only once the secret phrase unlocked it.
     static var moreSections: [HomeSection] {
-        let pagesNotYetPlaced: [HomeSection] = [.projects, .code, .pictures, .smartReplays, .smartHome, .brain, .meetings, .phone, .profile]
-        // The Admin tab only shows once the secret phrase was said.
-        return DottieAdminMode.isUnlockedInDefaults ? pagesNotYetPlaced + [.admin] : pagesNotYetPlaced
+        HomeMorePagesPlan.morePageTitles(adminIsUnlocked: DottieAdminMode.isUnlockedInDefaults)
+            .compactMap { HomeSection(rawValue: $0) }
     }
 
     /// One row of the sidebar's page list, top to bottom
@@ -117,7 +116,7 @@ struct HomeSpaceRootView: View {
             .moreHeader
         ]
         if showsMoreSections {
-            layoutRows += moreSections.map { SidebarLayoutRow.page($0, isNested: false) }
+            layoutRows += moreSections.map { SidebarLayoutRow.page($0, isNested: true) }
         }
         return layoutRows
     }
@@ -153,8 +152,16 @@ struct HomeSpaceRootView: View {
     @ObservedObject var clickyRoster: ClickyRoster
     @ObservedObject private var adminMode = DottieAdminMode.shared
     @State private var selectedSection: HomeSection = .conversation
-    /// Whether the folded "More" row (pages the revamp hasn't placed yet) is open.
-    @AppStorage("homeSidebarShowsMorePages") private var showsMoreSections = false
+    /// Whether the user opened "More" themselves. More is also open while
+    /// one of its pages shows, and closes again when they pick a page above it.
+    @State private var userOpenedMore = false
+
+    private var showsMoreSections: Bool {
+        HomeMorePagesPlan.moreIsOpen(
+            selectedPageIsUnderMore: Self.moreSections.contains(selectedSection),
+            userOpenedMore: userOpenedMore
+        )
+    }
 
     var body: some View {
         HStack(spacing: 0) {
@@ -230,8 +237,8 @@ struct HomeSpaceRootView: View {
     /// Shows a page, unfolding More first when the page lives there, so its
     /// row is on screen (a walkthrough points at it).
     private func select(_ section: HomeSection) {
-        if Self.moreSections.contains(section) {
-            showsMoreSections = true
+        if !Self.moreSections.contains(section) {
+            userOpenedMore = false
         }
         selectedSection = section
     }
@@ -287,7 +294,15 @@ struct HomeSpaceRootView: View {
             Color.clear.frame(height: Self.sidebarGroupGap)
         case .moreHeader:
             HomeSidebarMoreRow(isOpen: showsMoreSections) {
-                withAnimation(.easeOut(duration: 0.2)) { showsMoreSections.toggle() }
+                withAnimation(.easeOut(duration: 0.2)) {
+                    if showsMoreSections && Self.moreSections.contains(selectedSection) {
+                        // Closing More while one of its pages shows goes back to Conversation.
+                        userOpenedMore = false
+                        selectedSection = .conversation
+                    } else {
+                        userOpenedMore.toggle()
+                    }
+                }
             }
         }
     }

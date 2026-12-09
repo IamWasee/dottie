@@ -2,10 +2,13 @@
 //  HomeSmartReplaysView.swift
 //  leanring-buddy
 //
-//  Home → Smart Replays: every replay the user showed Dottie, each one
-//  editable in place (name, smart or commercial, steps, the line she says
-//  at the end, the phrases that start it), with Run and Delete. Changes
-//  are saved when the user presses Save, so half-typed steps never run.
+//  Home → Smart Replays in the revamp's design (93-more-work.js,
+//  replaysPage): every replay the user showed Dottie in a list on the left,
+//  with watch me's privacy switch at its foot, and the picked one open for
+//  editing on the right (name, smart or commercial, steps, the line she
+//  says at the end, the phrases that start it), with Save, Run and Delete.
+//  Changes are saved when the user presses Save, so half-typed steps
+//  never run.
 //
 
 import SwiftUI
@@ -15,53 +18,124 @@ struct HomeSmartReplaysView: View {
     /// Watch me's privacy switch (the watch me review): off keeps what the
     /// user types off the model's page; private-looking values never go.
     @AppStorage(DottieWatchPlan.sendsTypedTextDefaultsKey) private var watchMeSendsTypedText = true
+    @State private var selectedReplayID: UUID?
+    @State private var recordingStatus: String?
+    @State private var isRecording = DottieSmartReplayRecorder.shared.isRecording
+
+    private var selectedReplay: DottieSmartReplay? {
+        if let selectedReplayID, let replay = smartReplayStore.replay(withID: selectedReplayID) { return replay }
+        return smartReplayStore.replays.first
+    }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 24) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Smart Replays")
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundColor(DS.Colors.textPrimary)
-                    Text("Say \u{201C}create a smart replay of me doing this\u{201D} (or \u{201C}a commercial replay\u{201D}), do the job, then say \u{201C}done\u{201D}. Dottie keeps it as steps by what they mean, so it still works when the screen looks different. Commercial replays are for filming: exactly these steps, at a calm pace, nothing extra.")
-                        .font(.system(size: 11))
+        VStack(spacing: 0) {
+            HomePageHeader(title: "Smart Replays") {
+                if let recordingStatus {
+                    Text(recordingStatus)
+                        .dottieTextStyle(.caption)
                         .foregroundColor(DS.Colors.textTertiary)
-                        .fixedSize(horizontal: false, vertical: true)
+                        .lineLimit(1)
                 }
-
-                Toggle(isOn: $watchMeSendsTypedText) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Watch me reads what I type")
-                            .font(.system(size: 12))
-                            .foregroundColor(DS.Colors.textPrimary)
-                        Text("When Dottie watches you (\u{201C}watch me\u{201D}), the words you type go to the AI model with the screen so it can learn the job. Turn this off to send only that you typed. Passwords, SSNs, birth dates, phone numbers and other private-looking values are never sent.")
-                            .font(.system(size: 11))
-                            .foregroundColor(DS.Colors.textTertiary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-                .toggleStyle(.switch)
-                .pointerCursor()
-
-                if smartReplayStore.replays.isEmpty {
-                    HomeCard(title: "No smart replays yet") {
-                        HomeHint("Show Dottie something once and it appears here, ready to edit.")
-                    }
-                } else {
-                    ForEach(Array(smartReplayStore.replays.enumerated()), id: \.element.id) { listIndex, smartReplay in
-                        HomeSmartReplayEditorCard(
-                            listNumber: listIndex + 1,
-                            savedSmartReplay: smartReplay,
-                            smartReplayStore: smartReplayStore
-                        )
-                        // A fresh editor when the saved copy changes (by voice,
-                        // or the closing-line box), so the fields show it.
-                        .id("\(smartReplay.id)-\(smartReplay.hashValueForEditing)")
+                DottieKitButton(
+                    title: isRecording ? "Done recording" : "Record a replay",
+                    systemImageName: isRecording ? "stop.fill" : "record.circle",
+                    kind: .primary
+                ) {
+                    Task { @MainActor in
+                        recordingStatus = await DottieSmartReplayTools.startOrStopRecordingFromHome(kind: .smart)
+                        isRecording = DottieSmartReplayRecorder.shared.isRecording
                     }
                 }
             }
-            .padding(24)
+            HStack(spacing: 0) {
+                replayList
+                    .frame(width: 290)
+                Rectangle().fill(DS.Colors.borderSubtle).frame(width: 1)
+                Group {
+                    if let selectedReplay {
+                        ScrollView {
+                            HomeSmartReplayEditor(savedSmartReplay: selectedReplay, smartReplayStore: smartReplayStore)
+                                // A fresh editor when the saved copy changes (by voice,
+                                // or another replay was picked), so the fields show it.
+                                .id("\(selectedReplay.id)-\(selectedReplay.hashValueForEditing)")
+                        }
+                    } else {
+                        DottieEmptyState(
+                            message: "No smart replays yet",
+                            detail: "Say \u{201C}create a smart replay of me doing this\u{201D}, do the job, then say \u{201C}done\u{201D}. It appears here, ready to edit."
+                        )
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            }
         }
+    }
+
+    /// The replays on surface 1, then the watch me switch at the foot.
+    private var replayList: some View {
+        VStack(spacing: 0) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 2) {
+                    ForEach(smartReplayStore.replays) { smartReplay in
+                        replayListItem(smartReplay)
+                    }
+                }
+                .padding(.horizontal, 8)
+                .padding(.top, 10)
+            }
+            DottieDivider()
+            HStack(spacing: 8) {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Watch me reads what I type")
+                        .dottieTextStyle(.captionEmphasised)
+                        .foregroundColor(DS.Colors.textPrimary)
+                    Text("Passwords and private values are never sent.")
+                        .dottieTextStyle(.caption)
+                        .foregroundColor(DS.Colors.textTertiary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 8)
+                DottieToggle(isOn: $watchMeSendsTypedText, accessibilityTitle: "Watch me reads what I type")
+            }
+            .padding(.horizontal, 12)
+            .frame(height: 64)
+        }
+        .background(DS.Colors.surface1)
+    }
+
+    private func replayListItem(_ smartReplay: DottieSmartReplay) -> some View {
+        let isSelected = smartReplay.id == selectedReplay?.id
+        return Button {
+            selectedReplayID = smartReplay.id
+        } label: {
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 6) {
+                    Text(smartReplay.name)
+                        .dottieTextStyle(.bodyEmphasised)
+                        .foregroundColor(isSelected ? DS.Colors.accentText : DS.Colors.textPrimary)
+                        .lineLimit(1)
+                    DottieBadge(title: smartReplay.kind.title, tone: smartReplay.kind == .commercial ? .premium : .neutral)
+                }
+                Text(HomeMorePagesPlan.replaySubtitle(
+                    stepCount: smartReplay.steps.count,
+                    runCount: smartReplay.runCount,
+                    lastRunAt: smartReplay.lastRunAt,
+                    now: Date()
+                ))
+                .dottieTextStyle(.caption)
+                .foregroundColor(DS.Colors.textTertiary)
+                .lineLimit(1)
+            }
+            .padding(.horizontal, 10)
+            .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .fill(isSelected ? DS.Colors.accentSubtle : Color.clear)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .pointerCursor()
     }
 }
 
@@ -78,110 +152,83 @@ private extension DottieSmartReplay {
     }
 }
 
-/// One replay, edited in place. Holds its own draft until Save.
-private struct HomeSmartReplayEditorCard: View {
-    let listNumber: Int
+/// The picked replay, edited on the right (replaysPage's "Replay editor").
+/// Holds its own draft until Save.
+private struct HomeSmartReplayEditor: View {
     let savedSmartReplay: DottieSmartReplay
     @ObservedObject var smartReplayStore: DottieSmartReplayStore
 
     @State private var draftSmartReplay: DottieSmartReplay
-    @State private var draftShortcutsText: String
     @State private var draftClosingMessage: String
+    @State private var newPhraseText = ""
+    @State private var isAddingPhrase = false
     @State private var statusMessage: String?
 
-    init(listNumber: Int, savedSmartReplay: DottieSmartReplay, smartReplayStore: DottieSmartReplayStore) {
-        self.listNumber = listNumber
+    init(savedSmartReplay: DottieSmartReplay, smartReplayStore: DottieSmartReplayStore) {
         self.savedSmartReplay = savedSmartReplay
         self.smartReplayStore = smartReplayStore
         _draftSmartReplay = State(initialValue: savedSmartReplay)
-        _draftShortcutsText = State(initialValue: savedSmartReplay.voiceShortcuts.joined(separator: "\n"))
         _draftClosingMessage = State(initialValue: savedSmartReplay.closingMessage ?? "")
     }
 
     private var draftWithTextFields: DottieSmartReplay {
         var replayToSave = draftSmartReplay
-        replayToSave.voiceShortcuts = draftShortcutsText.components(separatedBy: .newlines)
         replayToSave.closingMessage = draftClosingMessage
         return replayToSave
     }
 
     private var hasUnsavedChanges: Bool {
-        draftSmartReplay != savedSmartReplay
-            || draftShortcutsText != savedSmartReplay.voiceShortcuts.joined(separator: "\n")
-            || draftClosingMessage != (savedSmartReplay.closingMessage ?? "")
+        draftSmartReplay != savedSmartReplay || draftClosingMessage != (savedSmartReplay.closingMessage ?? "")
+    }
+
+    private var kindSegmentIndex: Binding<Int> {
+        Binding(
+            get: { draftSmartReplay.kind == .commercial ? 1 : 0 },
+            set: { draftSmartReplay.kind = $0 == 1 ? .commercial : .smart }
+        )
     }
 
     var body: some View {
-        HomeCard(title: "\(listNumber). \(savedSmartReplay.kind.title)") {
-            HStack(spacing: 8) {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 10) {
                 TextField("Name", text: $draftSmartReplay.name)
-                    .textFieldStyle(.roundedBorder)
-                Picker("", selection: $draftSmartReplay.kind) {
-                    ForEach(DottieSmartReplay.Kind.allCases, id: \.self) { replayKind in
-                        Text(replayKind.title).tag(replayKind)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .frame(width: 180)
-                .pointerCursor()
+                    .textFieldStyle(HomeMoreFieldStyle())
+                DottieSegmentedControl(segmentTitles: ["Smart", "Commercial"], selectedSegmentIndex: kindSegmentIndex)
+                    .fixedSize()
             }
+            Text("Commercial replays are for filming: exactly these steps, at a calm pace, nothing extra.")
+                .dottieTextStyle(.caption)
+                .foregroundColor(DS.Colors.textTertiary)
 
-            Text("Steps")
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundColor(DS.Colors.textSecondary)
-            ForEach(Array(draftSmartReplay.steps.indices), id: \.self) { stepIndex in
-                HStack(spacing: 6) {
-                    Text("\(stepIndex + 1).")
-                        .font(.system(size: 11, design: .monospaced))
-                        .foregroundColor(DS.Colors.textTertiary)
-                        .frame(width: 22, alignment: .trailing)
-                    TextField("What to do", text: stepBinding(at: stepIndex))
-                        .textFieldStyle(.roundedBorder)
-                    stepIconButton(systemName: "arrow.up", helpText: "Move up", isEnabled: stepIndex > 0) {
-                        draftSmartReplay.steps.swapAt(stepIndex, stepIndex - 1)
-                    }
-                    stepIconButton(systemName: "arrow.down", helpText: "Move down", isEnabled: stepIndex < draftSmartReplay.steps.count - 1) {
-                        draftSmartReplay.steps.swapAt(stepIndex, stepIndex + 1)
-                    }
-                    stepIconButton(systemName: "minus.circle", helpText: "Remove this step", isEnabled: true) {
-                        draftSmartReplay.steps.remove(at: stepIndex)
-                    }
+            sectionTitle("Steps")
+            VStack(alignment: .leading, spacing: 6) {
+                ForEach(Array(draftSmartReplay.steps.indices), id: \.self) { stepIndex in
+                    stepRow(at: stepIndex)
                 }
             }
-            Button("Add a step") {
+            DottieKitButton(title: "Add a step", systemImageName: "plus", kind: .plain) {
                 draftSmartReplay.steps.append("")
             }
-            .controlSize(.small)
-            .pointerCursor()
 
-            Text("Say at the end of every run")
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundColor(DS.Colors.textSecondary)
+            sectionTitle("Say at the end of every run")
             TextField("Nothing", text: $draftClosingMessage)
-                .textFieldStyle(.roundedBorder)
+                .textFieldStyle(HomeMoreFieldStyle())
 
-            Text("Phrases that start it (one per line, anything that means the same works too)")
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundColor(DS.Colors.textSecondary)
-            TextEditor(text: $draftShortcutsText)
-                .font(.system(size: 12))
-                .frame(height: 48)
-                .overlay(
-                    RoundedRectangle(cornerRadius: 4)
-                        .stroke(DS.Colors.borderSubtle, lineWidth: 0.5)
-                )
+            sectionTitle("Phrases that start it")
+            phraseChips
+            Text("Anything that means the same works too.")
+                .dottieTextStyle(.caption)
+                .foregroundColor(DS.Colors.textTertiary)
 
             HStack(spacing: 8) {
-                Button("Save") {
+                DottieKitButton(title: "Save", kind: .primary) {
                     smartReplayStore.save(draftWithTextFields)
                     statusMessage = "Saved."
                 }
                 .disabled(!hasUnsavedChanges)
                 .keyboardShortcut(.defaultAction)
-                .pointerCursor(isEnabled: hasUnsavedChanges)
 
-                Button("Run") {
+                DottieKitButton(title: "Run", systemImageName: "play.fill", kind: .secondary) {
                     if hasUnsavedChanges {
                         smartReplayStore.save(draftWithTextFields)
                     }
@@ -192,39 +239,101 @@ private struct HomeSmartReplayEditorCard: View {
                     }
                     statusMessage = startSmartReplayJob(replayToRun, nil)
                 }
-                .pointerCursor()
+
+                if let statusMessage {
+                    Text(statusMessage)
+                        .dottieTextStyle(.caption)
+                        .foregroundColor(DS.Colors.textTertiary)
+                        .lineLimit(2)
+                }
 
                 Spacer()
 
-                Text(runSummary)
-                    .font(.system(size: 10))
-                    .foregroundColor(DS.Colors.textTertiary)
-
-                Button("Delete", role: .destructive) {
+                DottieKitButton(title: "Delete", kind: .destructive) {
                     let isConfirmed = DottieConfirmation.ask(
                         title: "Delete the smart replay \u{201C}\(savedSmartReplay.name)\u{201D}?",
-                        detail: "Its \(savedSmartReplay.steps.count) steps, closing line and shortcuts are removed.",
+                        detail: "Its \(savedSmartReplay.steps.count) steps, closing line and phrases are removed.",
                         confirmButtonTitle: "Delete"
                     )
                     if isConfirmed {
                         smartReplayStore.delete(savedSmartReplay.id)
                     }
                 }
-                .pointerCursor()
             }
+        }
+        .padding(.horizontal, 24)
+        .padding(.top, 18)
+        .padding(.bottom, 24)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
 
-            if let statusMessage {
-                HomeHint(statusMessage)
+    private func sectionTitle(_ title: String) -> some View {
+        Text(title)
+            .dottieTextStyle(.bodyEmphasised)
+            .foregroundColor(DS.Colors.textPrimary)
+    }
+
+    /// Grip (move up or down), number, the step's words, remove.
+    private func stepRow(at stepIndex: Int) -> some View {
+        HStack(spacing: 8) {
+            Menu {
+                Button("Move up") { draftSmartReplay.steps.swapAt(stepIndex, stepIndex - 1) }
+                    .disabled(stepIndex == 0)
+                Button("Move down") { draftSmartReplay.steps.swapAt(stepIndex, stepIndex + 1) }
+                    .disabled(stepIndex >= draftSmartReplay.steps.count - 1)
+            } label: {
+                Image(systemName: "line.3.horizontal")
+                    .font(.system(size: 11))
+                    .foregroundColor(DS.Colors.textTertiary)
+                    .frame(width: 14, height: 28)
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .help("Move this step")
+            .pointerCursor()
+            Text("\(stepIndex + 1).")
+                .dottieTextStyle(.body)
+                .foregroundColor(DS.Colors.textTertiary)
+                .frame(minWidth: 18, alignment: .trailing)
+            TextField("What to do", text: stepBinding(at: stepIndex))
+                .textFieldStyle(HomeMoreFieldStyle())
+            DottieIconButton(systemImageName: "xmark", helpText: "Remove step") {
+                guard draftSmartReplay.steps.indices.contains(stepIndex) else { return }
+                draftSmartReplay.steps.remove(at: stepIndex)
             }
         }
     }
 
-    private var runSummary: String {
-        guard let lastRunAt = savedSmartReplay.lastRunAt else { return "Never run" }
-        let relativeFormatter = RelativeDateTimeFormatter()
-        relativeFormatter.unitsStyle = .short
-        let timesText = savedSmartReplay.runCount == 1 ? "1 run" : "\(savedSmartReplay.runCount) runs"
-        return "\(timesText), last \(relativeFormatter.localizedString(for: lastRunAt, relativeTo: Date()))"
+    /// The phrases as chips, each with its own remove, then "Add a phrase".
+    private var phraseChips: some View {
+        let phrases = draftSmartReplay.voiceShortcuts.filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
+        return HStack(spacing: 6) {
+            ForEach(Array(phrases.enumerated()), id: \.offset) { _, phrase in
+                DottieChip(title: phrase, systemImageName: "xmark", isSelected: true) {
+                    draftSmartReplay.voiceShortcuts.removeAll { $0 == phrase }
+                }
+                .help("Remove this phrase")
+            }
+            if isAddingPhrase {
+                TextField("a phrase", text: $newPhraseText)
+                    .textFieldStyle(HomeMoreFieldStyle())
+                    .frame(width: 180)
+                    .onSubmit { addPhrase() }
+            }
+            DottieChip(title: isAddingPhrase ? "Add" : "Add a phrase", systemImageName: "plus", isSelected: false) {
+                if isAddingPhrase { addPhrase() } else { isAddingPhrase = true }
+            }
+        }
+    }
+
+    private func addPhrase() {
+        let trimmedPhrase = newPhraseText.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedPhrase.isEmpty && !draftSmartReplay.voiceShortcuts.contains(trimmedPhrase) {
+            draftSmartReplay.voiceShortcuts.append(trimmedPhrase)
+        }
+        newPhraseText = ""
+        isAddingPhrase = false
     }
 
     /// A binding that survives the step being removed while SwiftUI still
@@ -237,16 +346,5 @@ private struct HomeSmartReplayEditorCard: View {
                 draftSmartReplay.steps[stepIndex] = newStepText
             }
         )
-    }
-
-    private func stepIconButton(systemName: String, helpText: String, isEnabled: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: systemName)
-                .font(.system(size: 11))
-        }
-        .buttonStyle(.borderless)
-        .disabled(!isEnabled)
-        .help(helpText)
-        .pointerCursor(isEnabled: isEnabled)
     }
 }
