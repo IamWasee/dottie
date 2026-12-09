@@ -161,7 +161,7 @@ struct HomeDotsPlanTests {
     @Test func buildingTheListAndActivityIsQuick() {
         let longTranscript = [Self.item(.user, "go")] + (0..<400).map { Self.item($0 % 2 == 0 ? .tool : .assistant, "line \($0)", succeeded: true) }
         var roundNanoseconds: [UInt64] = []
-        for _ in 0..<5 {
+        for _ in 0..<15 {
             let startNanoseconds = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
             for _ in 0..<50 {
                 let latestKind = HomeDotsPlan.latestMessageKind(in: longTranscript)
@@ -171,7 +171,8 @@ struct HomeDotsPlanTests {
             roundNanoseconds.append(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - startNanoseconds)
         }
         // The fastest round counts: in CI's virtual Macs even thread CPU time
-        // grows when the other tests crowd the cores.
+        // grows when the other tests crowd the cores, so it takes 15 rounds
+        // for one to run uncrowded.
         let fastestRoundMilliseconds = Double(roundNanoseconds.min() ?? .max) / 1_000_000
         #expect(fastestRoundMilliseconds < 16, "50 lists took \(fastestRoundMilliseconds) ms")
     }

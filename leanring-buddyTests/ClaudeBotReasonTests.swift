@@ -14,16 +14,16 @@ import Testing
 @MainActor
 struct ClaudeBotReasonTests {
     @Test func eachFallbackReasonHasItsOwnWords() {
-        let reasons: [DottieClaudeFallbackReason] = [.usageLimit, .busy, .notSignedIn, .notReachable, .engineProblem("Claude Code isn't installed")]
+        let reasons: [DottieClaudeFallbackReason] = [.usageLimit, .busy, .notSignedIn, .notReachable, .engineProblem("the helper engine isn't installed")]
         let lines = reasons.map { DottieClaudeBot.whyNotReady(.fallback($0)) }
         #expect(Set(lines).count == reasons.count)
         #expect(lines[2].contains("signed in"))
-        #expect(lines[4].contains("Claude Code isn't installed"))
+        #expect(lines[4].contains("the helper engine isn't installed"))
     }
 
     @Test func skippingSaysWhatCanCauseIt() {
         let line = DottieClaudeBot.whyNotReady(.skip)
-        #expect(line.contains("aren't set to Claude"))
+        #expect(line.contains("aren't set to your plan"))
         #expect(line.contains("paused"))
     }
 
