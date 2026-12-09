@@ -60,12 +60,24 @@ struct SettingsAndSidebarTests {
         #expect(pageRows == [.conversation, .appsSheKnows, .notesAndDrawings, .connections, .clickys, .skills])
     }
 
-    @Test func onlyConversationsSectionsAreNested() {
+    @Test func conversationsSectionsAndMorePagesAreNested() {
         for layoutRow in HomeSpaceRootView.sidebarLayoutRows(showsMoreSections: true) {
             guard case .page(let section, let isNested) = layoutRow else { continue }
             let shouldBeNested = [Section.appsSheKnows, .notesAndDrawings, .connections].contains(section)
+                || HomeSpaceRootView.moreSections.contains(section)
             #expect(isNested == shouldBeNested, "\(section.rawValue)")
         }
+    }
+
+    @Test func morePagesFollowTheDesignOrder() {
+        let morePages = HomeSpaceRootView.moreSections.filter { $0 != .admin }
+        #expect(morePages == [.projects, .code, .pictures, .smartReplays, .smartHome, .brain, .meetings, .phone, .profile])
+    }
+
+    @Test func moreRowsComeAfterTheMoreHeaderNestedAt28Points() {
+        // Skills at 244, then 30 + 2 + 8 gap + 2 → More at 286, then the first nested page 2 pt under it.
+        #expect(HomeSpaceRootView.sidebarRowTopOffset(for: .projects) == 318)
+        #expect(HomeSpaceRootView.sidebarRowTopOffset(for: .code) == 348)
     }
 
     @Test func settingsIsNotASidebarRow() {

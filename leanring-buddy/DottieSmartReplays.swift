@@ -766,3 +766,15 @@ enum DottieSmartReplayTools: DottieToolModule {
         return "changed \"\(replay.name)\": " + changes.joined(separator: "; ") + ". read the change back in a few words."
     }
 }
+
+extension DottieSmartReplayTools {
+    /// Home → Smart Replays' "Record a replay" button: starts watching for
+    /// a smart replay, or stops and saves the one being watched, the same
+    /// as saying it.
+    static func startOrStopRecordingFromHome(kind: DottieSmartReplay.Kind) async -> String {
+        if DottieSmartReplayRecorder.shared.isRecording {
+            return await runTool(["action": "stop"])
+        }
+        return await runTool(["action": "start", "kind": kind.rawValue])
+    }
+}

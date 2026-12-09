@@ -2,8 +2,10 @@
 //  HomeMeetingsView.swift
 //  leanring-buddy
 //
-//  Home → Meetings: the switch for meeting mode, live help (its switch and
-//  notes for Dottie), the live transcript while it runs, and every saved
+//  Home → Meetings in the revamp's design (94b-more-you.js: meetingsPage,
+//  meetingsLivePage): the meeting card at the top (off, or taking notes
+//  with its timer), live help (its switch and notes for Dottie), the live
+//  transcript and the suggested answer while it runs, and every saved
 //  meeting's notes.
 //
 
@@ -14,167 +16,207 @@ struct HomeMeetingsView: View {
     @ObservedObject var meetingRecorder: DottieMeetingRecorder
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 24) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Meetings")
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundColor(DS.Colors.textPrimary)
-                    Text("Meeting mode is off until you turn it on. While it's on, Dottie listens to your mic and your Mac's audio, writes down what's said, and when you stop it, saves notes with the decisions and action items. The audio itself is never kept. You can also just tell Dottie \u{201C}take notes\u{201D} and \u{201C}stop\u{201D}.")
-                        .font(.system(size: 11))
-                        .foregroundColor(DS.Colors.textTertiary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-
-                HomeCard(title: "Meeting mode") {
-                    HStack(spacing: 10) {
-                        if meetingRecorder.isRecording {
-                            Circle().fill(Color.red).frame(width: 8, height: 8)
-                            Text("Taking notes · \(meetingRecorder.elapsedText)")
-                                .font(.system(size: 13, weight: .medium))
-                                .foregroundColor(DS.Colors.textPrimary)
-                        } else if meetingRecorder.isSummarizing {
-                            ProgressView().controlSize(.small)
-                            Text("Writing up the notes…")
-                                .font(.system(size: 13))
-                                .foregroundColor(DS.Colors.textSecondary)
-                        } else {
-                            Text("Off")
-                                .font(.system(size: 13))
-                                .foregroundColor(DS.Colors.textSecondary)
-                        }
-                        Spacer()
-                        if meetingRecorder.isRecording {
-                            Button("Stop and write notes") { meetingRecorder.stop() }
-                                .keyboardShortcut(.defaultAction)
-                        } else {
-                            Button("Start taking notes") {
-                                Task { await meetingRecorder.start() }
-                            }
-                            .disabled(meetingRecorder.isSummarizing)
-                        }
-                    }
-                    if let statusNote = meetingRecorder.statusNote {
-                        HomeHint(statusNote)
-                    }
-                    if meetingRecorder.isRecording {
-                        let recentLines = meetingRecorder.transcriptLines.suffix(40)
-                        if recentLines.isEmpty {
-                            HomeHint("Listening. The first lines show up within a minute.")
-                        } else {
-                            VStack(alignment: .leading, spacing: 3) {
-                                ForEach(Array(recentLines.enumerated()), id: \.offset) { _, line in
-                                    Text(line)
-                                        .font(.system(size: 12))
-                                        .foregroundColor(line.hasPrefix("[") ? DS.Colors.textTertiary : DS.Colors.textSecondary)
-                                        .textSelection(.enabled)
-                                }
-                            }
-                        }
-                    }
-                }
-
-                HomeMeetingLiveHelpCard(meetingRecorder: meetingRecorder, liveHelp: meetingRecorder.liveHelp)
-
-                HomeCard(title: "Saved meetings") {
-                    if meetingRecorder.pastMeetings.isEmpty {
-                        HomeHint("No meetings yet.")
-                    }
-                    ForEach(meetingRecorder.pastMeetings) { meeting in
-                        HStack {
-                            Image(systemName: "doc.text")
-                                .foregroundColor(DS.Colors.textTertiary)
-                            VStack(alignment: .leading, spacing: 1) {
-                                Text(meeting.title)
-                                    .font(.system(size: 12, weight: .medium))
-                                    .foregroundColor(DS.Colors.textPrimary)
-                                    .lineLimit(1)
-                                Text(meeting.date.formatted(date: .abbreviated, time: .shortened))
-                                    .font(.system(size: 10))
-                                    .foregroundColor(DS.Colors.textTertiary)
-                            }
-                            Spacer()
-                            Button("Open") { NSWorkspace.shared.open(meeting.fileURL) }
-                        }
-                    }
-                    HStack {
-                        Spacer()
-                        Button("Show in Finder") {
-                            NSWorkspace.shared.open(DottieMeetingRecorder.meetingsFolderURL)
-                        }
-                    }
+        VStack(spacing: 0) {
+            HomePageHeader(title: "Meetings") {
+                DottieIconButton(systemImageName: "folder", helpText: "Show saved meetings in Finder") {
+                    NSWorkspace.shared.open(DottieMeetingRecorder.meetingsFolderURL)
                 }
             }
-            .padding(20)
+            HomeMorePageColumn(contentWidth: 720) {
+                meetingCard
+                if let statusNote = meetingRecorder.statusNote {
+                    HomeMoreIntro(text: statusNote)
+                }
+                if meetingRecorder.isRecording {
+                    HomeMeetingLiveTranscript(meetingRecorder: meetingRecorder, liveHelp: meetingRecorder.liveHelp)
+                } else {
+                    HomeMeetingLiveHelpSettings(meetingRecorder: meetingRecorder)
+                    savedMeetings
+                }
+            }
         }
         .onAppear { meetingRecorder.reloadPastMeetings() }
     }
+
+    /// The big card at the top (meetingHero): off, writing up, or taking
+    /// notes with the time so far.
+    private var meetingCard: some View {
+        let isLive = meetingRecorder.isRecording
+        return HomeMoreCard(cornerRadius: 12, fill: isLive ? DS.Colors.accentSubtle : DS.Colors.surface1, padding: EdgeInsets(top: 16, leading: 16, bottom: 16, trailing: 16)) {
+            HStack(spacing: 14) {
+                HomeMoreIconTile(systemImageName: isLive ? "record.circle" : "mic", size: 44, colourFamily: isLive ? DotPalette.coral : nil)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(cardTitle)
+                        .dottieTextStyle(.headline)
+                        .foregroundColor(DS.Colors.textPrimary)
+                    Text(isLive
+                         ? "Listening to your mic and the Mac\u{2019}s audio. The audio itself is never kept."
+                         : "Dottie writes down what\u{2019}s said, then saves notes with decisions and action items. Or just say \u{201C}take notes\u{201D}.")
+                        .dottieTextStyle(.caption)
+                        .foregroundColor(DS.Colors.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 8)
+                if isLive {
+                    DottieKitButton(title: "Stop and save", systemImageName: "stop.fill", kind: .secondary) {
+                        _ = meetingRecorder.stop()
+                    }
+                    .keyboardShortcut(.defaultAction)
+                } else if meetingRecorder.isSummarizing {
+                    ProgressView().controlSize(.small)
+                } else {
+                    DottieKitButton(title: "Start taking notes", systemImageName: "mic", kind: .primary) {
+                        Task { _ = await meetingRecorder.start() }
+                    }
+                }
+            }
+        }
+    }
+
+    private var cardTitle: String {
+        if meetingRecorder.isRecording {
+            return "Taking notes · \(meetingRecorder.elapsedText)"
+        }
+        if meetingRecorder.isSummarizing { return "Writing up the notes\u{2026}" }
+        return "Meeting notes are off"
+    }
+
+    private var savedMeetings: some View {
+        HomeMoreGroup(title: "Saved meetings") {
+            if meetingRecorder.pastMeetings.isEmpty {
+                HomeMoreRow(title: "No meetings yet", subtitle: "Notes from each meeting show up here.", trailing: { EmptyView() })
+            }
+            ForEach(Array(meetingRecorder.pastMeetings.enumerated()), id: \.element.id) { meetingIndex, meeting in
+                if meetingIndex > 0 { HomeMoreRowDivider() }
+                let notesText = (try? String(contentsOf: meeting.fileURL, encoding: .utf8)) ?? ""
+                HomeMoreRow(
+                    title: meeting.title,
+                    subtitle: HomeMorePagesPlan.meetingSubtitle(
+                        startedAt: meeting.date,
+                        durationSeconds: nil,
+                        actionItemCount: HomeMorePagesPlan.actionItemCount(inMeetingNotes: notesText),
+                        now: Date()
+                    ),
+                    leading: { HomeMoreIconTile(systemImageName: "doc.text", size: 32) },
+                    trailing: {
+                        DottieKitButton(title: "Open notes", kind: .secondary) { NSWorkspace.shared.open(meeting.fileURL) }
+                    }
+                )
+            }
+        }
+    }
 }
 
-/// Live help: the switch, notes for Dottie before the meeting, and what
-/// each side is saying while it runs.
-private struct HomeMeetingLiveHelpCard: View {
+/// While notes are being taken (meetingsLivePage): what each side says,
+/// "Them" and "You", and the suggested answer as it also shows in the notch.
+private struct HomeMeetingLiveTranscript: View {
     @ObservedObject var meetingRecorder: DottieMeetingRecorder
     @ObservedObject var liveHelp: DottieMeetingLiveHelp
+
+    var body: some View {
+        HomeMoreGroup(title: "Live transcript") {
+            if liveHelp.isRunning {
+                let recentLines = Array(liveHelp.liveLines.suffix(12))
+                if recentLines.isEmpty {
+                    HomeMoreRow(title: "Listening", subtitle: "What each side says shows up here as it\u{2019}s said.", trailing: { EmptyView() })
+                }
+                ForEach(Array(recentLines.enumerated()), id: \.element.id) { lineIndex, liveLine in
+                    if lineIndex > 0 { HomeMoreRowDivider() }
+                    saidRow(speakerName: liveLine.speakerName, text: liveLine.text)
+                }
+            } else {
+                let recentLines = Array(meetingRecorder.transcriptLines.suffix(30))
+                if recentLines.isEmpty {
+                    HomeMoreRow(title: "Listening", subtitle: "The first lines show up within a minute.", trailing: { EmptyView() })
+                }
+                ForEach(Array(recentLines.enumerated()), id: \.offset) { lineIndex, line in
+                    if lineIndex > 0 { HomeMoreRowDivider() }
+                    saidRow(speakerName: nil, text: line)
+                }
+            }
+        }
+        if let statusNote = liveHelp.statusNote {
+            HomeMoreIntro(text: statusNote)
+        }
+        if let latestSuggestion = liveHelp.latestSuggestion, !latestSuggestion.suggestedLines.isEmpty {
+            HomeMoreCard(fill: DS.Colors.surface2, padding: EdgeInsets(top: 12, leading: 14, bottom: 12, trailing: 14)) {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 6) {
+                        Image(systemName: "sparkles")
+                            .font(.system(size: 12))
+                        Text("You could say")
+                            .dottieTextStyle(.captionEmphasised)
+                    }
+                    .foregroundColor(DS.Colors.accentText)
+                    ForEach(Array(latestSuggestion.suggestedLines.enumerated()), id: \.offset) { _, suggestedLine in
+                        Text(suggestedLine)
+                            .dottieTextStyle(.body)
+                            .foregroundColor(DS.Colors.textPrimary)
+                            .textSelection(.enabled)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Text("Shown in the notch too, never spoken.")
+                        .dottieTextStyle(.caption)
+                        .foregroundColor(DS.Colors.textTertiary)
+                }
+            }
+        }
+    }
+
+    private func saidRow(speakerName: String?, text: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 12) {
+            if let speakerName {
+                Text(speakerName)
+                    .dottieTextStyle(.captionEmphasised)
+                    .foregroundColor(speakerName == "You" ? DS.Colors.accentText : DS.Colors.textSecondary)
+                    .frame(width: 44, alignment: .leading)
+            }
+            Text(text)
+                .dottieTextStyle(.body)
+                .foregroundColor(text.hasPrefix("[") ? DS.Colors.textTertiary : DS.Colors.textPrimary)
+                .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
+    }
+}
+
+/// Live help's switch and the notes for Dottie, before a meeting.
+private struct HomeMeetingLiveHelpSettings: View {
+    @ObservedObject var meetingRecorder: DottieMeetingRecorder
     @State private var isLiveHelpEnabled = DottieMeetingLiveHelp.isEnabled
     @AppStorage(DottieMeetingLiveHelp.prepNotesDefaultsKey) private var prepNotes = ""
 
     var body: some View {
-        HomeCard(title: "Live help") {
-            Toggle(isOn: Binding(
-                get: { isLiveHelpEnabled },
-                set: { newValue in
-                    isLiveHelpEnabled = newValue
-                    meetingRecorder.setLiveHelpEnabled(newValue)
-                }
-            )) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Suggest answers during the meeting")
-                        .font(.system(size: 13))
-                        .foregroundColor(DS.Colors.textPrimary)
-                    Text("When someone asks you something, a short answer shows in the notch, never out loud. Press \u{2318}\u{21E7}Return or \u{201C}help me\u{201D} on the notch to ask any time. Uses Apple's speech recognition on your Mac and Groq (GLM if Groq isn't set up).")
-                        .font(.system(size: 11))
-                        .foregroundColor(DS.Colors.textTertiary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-            .toggleStyle(.switch)
-            .pointerCursor()
-
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Notes for Dottie")
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundColor(DS.Colors.textSecondary)
-                TextEditor(text: $prepNotes)
-                    .font(.system(size: 12))
-                    .frame(minHeight: 60, maxHeight: 110)
-                    .scrollContentBackground(.hidden)
-                    .padding(6)
-                    .background(
-                        RoundedRectangle(cornerRadius: DS.CornerRadius.medium, style: .continuous)
-                            .fill(DS.Colors.surface2)
+        HomeMoreGroup(title: "Live help") {
+            HomeMoreRow(
+                title: "Suggest answers during the meeting",
+                subtitle: "When someone asks you something, a short answer shows in the notch, never out loud. \u{2318}\u{21E7}Return asks any time.",
+                trailing: {
+                    DottieToggle(
+                        isOn: Binding(
+                            get: { isLiveHelpEnabled },
+                            set: { newValue in
+                                isLiveHelpEnabled = newValue
+                                meetingRecorder.setLiveHelpEnabled(newValue)
+                            }
+                        ),
+                        accessibilityTitle: "Suggest answers during the meeting"
                     )
-                HomeHint("The agenda, who you're meeting, prices, what you want out of it. Live help uses these in its answers.")
-            }
-
-            if liveHelp.isRunning {
-                if let statusNote = liveHelp.statusNote {
-                    HomeHint(statusNote)
                 }
-                let recentLines = liveHelp.liveLines.suffix(8)
-                if recentLines.isEmpty {
-                    HomeHint("Listening. What each side says shows up here as it's said.")
-                } else {
-                    VStack(alignment: .leading, spacing: 3) {
-                        ForEach(recentLines) { liveLine in
-                            Text("\(liveLine.speakerName): \(liveLine.text)")
-                                .font(.system(size: 12))
-                                .foregroundColor(liveLine.speakerName == "You" ? DS.Colors.textTertiary : DS.Colors.textSecondary)
-                                .textSelection(.enabled)
-                        }
-                    }
-                }
-            }
+            )
+        }
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Notes for Dottie")
+                .dottieTextStyle(.bodyEmphasised)
+                .foregroundColor(DS.Colors.textPrimary)
+            HomeMoreTextBox(
+                text: $prepNotes,
+                placeholder: "The agenda, who you\u{2019}re meeting, prices, what you want out of it. Live help uses these.",
+                minimumHeight: 72
+            )
         }
     }
 }
