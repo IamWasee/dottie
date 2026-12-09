@@ -20,7 +20,8 @@ async function linkPrototype() {
 
   // Home sidebar and the gear.
   const PAGES = { Conversation: 'Conversation · Light', 'Apps she knows': 'Apps she knows · Light', 'Notes and drawings': 'Notes and drawings · Light',
-    Connections: 'Connections · Light', Dots: 'Dots · Light', Skills: 'Skills · Light' };
+    Connections: 'Connections · Light', Dots: 'Dots · Light', Skills: 'Skills · Light', More: 'Projects · Light' };
+  for (const [, label] of MORE_PAGES) PAGES[label] = label + ' · Light';
   const homes = frames.filter(f => f.findOne(n => n.name && n.name.startsWith('Sidebar item/')));
   for (const f of homes) {
     for (const [label, dest] of Object.entries(PAGES)) await go(find(f, 'Sidebar item/' + label), dest);
@@ -44,6 +45,12 @@ async function linkPrototype() {
     await go(find(f, 'Segment/Installed'), 'Skills · Installed · Light');
     await go(find(f, 'Segment/Made by me'), 'Skills · Made by me · Light');
   }
+  // More pages: Brain tabs, Meetings start and stop, Phone pairing.
+  for (const f of frames.filter(f => f.name.startsWith('Brain · ') || f.name === 'Brain · Light'))
+    for (const [i, t] of BRAIN_TABS.entries()) await go(find(f, 'Segment/' + t), (i ? 'Brain · ' + t : 'Brain') + ' · Light');
+  await go(byName['Meetings · Light'] && find(byName['Meetings · Light'], 'Button/Start taking notes'), 'Meetings · Taking notes · Light');
+  await go(byName['Meetings · Taking notes · Light'] && find(byName['Meetings · Taking notes · Light'], 'Button/Stop and save'), 'Meetings · Light');
+  await go(byName['Phone · Light'] && find(byName['Phone · Light'], 'Button/Unpair'), 'Phone · Pairing · Light');
   // Flow F: browse → detail → Add → installed.
   await go(byName['Skills · Light'] && find(byName['Skills · Light'], 'Featured card/Make a slide deck'), 'Skill detail · Light');
   const detail = byName['Skill detail · Light'];

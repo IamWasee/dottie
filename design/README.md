@@ -18,6 +18,11 @@ frame in it comes from `figma-builder/src/`. Read the builder for a screen to se
   drawings** and **Connections** nested under it; then **Dots**; then **Skills**. That's all.
   **Usage and plan** moves inside Settings. **Settings** is not a sidebar page: it opens from a gear
   icon beside the account row at the bottom of the sidebar. (`35-home-kit.js` → `homeWindow`.)
+- **More (owner request, 9 Dec 2026):** a collapsible **More** item under Skills holds Projects, Code,
+  Pictures, Smart Replays, Smart Home, Brain, Meetings, Phone, Profile and Admin (Admin only once
+  unlocked). It's closed unless one of those pages is showing. (`MORE_PAGES` in `35-home-kit.js`.)
+- **Keys are never shown:** MCP tokens, Home Assistant tokens and the like show as "set ••••" with
+  Edit, and live in the Keychain. (Brain → Tools and privacy, Smart Home.)
 - **Permissions:** all 12 the app defines in `DottiePermissions.swift` (the brief lists 10).
 - **Still undecided, don't guess:** accent blue or gold-violet; notes board white or dark (both are
   drawn); Dots Premium-only or not; merging Connections into Skills; which old pages are cut.
@@ -32,6 +37,12 @@ frame in it comes from `figma-builder/src/`. Read the builder for a screen to se
 | Home · Dots (+ Chat, Files, Routines, Settings tabs) | `50-dots.js`, `52-dot-tabs.js` | `HomeClickysView.swift`, `ClickyRoster.swift`, `ClickyRoutines.swift` (Dots are "Clickys" in type names) |
 | Home · Skills (+ Installed, Made by me, states) | `60-skills.js`, `62-skills-tabs.js` | `HomeSkillsView.swift`, `ClickySkillLibrary.swift`, `HomeToolsView.swift`, `HomeAddToolViews.swift` |
 | Settings (10 groups + Account) | `80-settings.js` | `DottieSettingsViews.swift`, `DottieEverydaySettings.swift`, `DottiePermissions.swift`, `DottieUsage.swift`, `DottieUpdater.swift`, `DottieSelfCheck.swift`, `DottieAwayMode.swift` |
+| Home · More: Projects, Pictures | `93-more-work.js` | `HomeLibraryViews.swift`, `DottieProjects.swift`, `DottieImageMemory.swift` |
+| Home · More: Code | `93-more-work.js` (`codePage`) | `HomeCodeView.swift`, `DottieCodeWorkspace.swift` |
+| Home · More: Smart Replays (list + editor) | `93-more-work.js` (`replaysPage`) | `HomeSmartReplaysView.swift`, `DottieSmartReplays.swift` |
+| Home · More: Smart Home | `94-more-home.js` | `HomeSmartHomeView.swift`, `DottieSmartHome.swift` |
+| Home · More: Brain (3 tabs) | `94-more-home.js` | `HomeBrainView.swift`, `DottieEpisodicMemoryTimeline.swift`, `DottieBrain.swift` |
+| Home · More: Meetings, Phone, Profile, Admin | `94b-more-you.js` | `HomeMeetingsView.swift`, `HomePhoneView.swift`, `HomeProfileView.swift`, `HomeFormDetailsSection.swift`, `HomeAdminView.swift` |
 | Notch island (17 states) and Notch · 14", 16", no notch | `10-notch.js`, `97-surfaces.js` (`notchOnMac`) | `NotchRootView.swift`, `NotchPresenter.swift`, `NotchWindowManager.swift`, `NotchPeekFiles.swift` |
 | Menu bar panel | `70-menubar.js` | `MenuBarPanelManager.swift`, `CompanionPanelView.swift` |
 | Dots dock + card, every state | `97-surfaces.js` (`dotTile`, `dockOnEdge`, `overflowGrid`, `dotCard`) | **New.** No dock exists yet: a non-activating `NSPanel` pinned to the main display's right edge, like the notch window |
@@ -62,7 +73,7 @@ frame in it comes from `figma-builder/src/`. Read the builder for a screen to se
 1. Move `DesignTokens.swift` into `leanring-buddy/`, then build the shared components from
    `98c-components.js` as SwiftUI views. Nothing visible changes yet.
 2. Sidebar + Settings window (the new navigation).
-3. Conversation and its three sections.
+3. Conversation and its three sections, then the More pages.
 4. Dots page, then the dock and card.
 5. Skills marketplace.
 6. Notch states and sizes, menu bar panel.
