@@ -154,6 +154,6 @@ struct CodeTrustTests {
         let failureReason = await engine.lastFailureReason
 
         #expect(!isReady)
-        #expect(failureReason == "Dottie didn't load the Needle engine because the library isn't inside Dottie.app.")
+        #expect(failureReason == "Dottie didn't load the on-Mac engine because the library isn't inside Dottie.app.")
     }
 }

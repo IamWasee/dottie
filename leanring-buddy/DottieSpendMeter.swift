@@ -115,11 +115,11 @@ nonisolated enum DottieSpendMeter {
         return first.provider < second.provider
     }
 
-    /// "Claude $0.05, Glm $0.01" for a day row, providers that spent nothing left out.
+    /// "Thinking $0.05, Helpers $0.01" for a day row, providers that spent nothing left out.
     static func providerBreakdownText(_ daySpend: DottieDaySpend) -> String {
         daySpend.dollarsByProvider
             .filter { $0.dollars > 0 }
-            .map { "\($0.provider.capitalized) \(DottieAskUsage.dollarsText($0.dollars))" }
+            .map { "\(DottieAskUsage.partName(forProvider: $0.provider)) \(DottieAskUsage.dollarsText($0.dollars))" }
             .joined(separator: ", ")
     }
 

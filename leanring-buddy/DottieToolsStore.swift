@@ -297,7 +297,7 @@ final class DottieToolsStore: ObservableObject {
         }
         guard !newServers.isEmpty,
               let serversData = try? JSONSerialization.data(withJSONObject: ["mcpServers": newServers]) else {
-            message = "No new connectors in Claude Desktop or Claude Code on this Mac."
+            message = "No new connectors in your other apps on this Mac."
             return nil
         }
         return importJSON(String(decoding: serversData, as: UTF8.self))

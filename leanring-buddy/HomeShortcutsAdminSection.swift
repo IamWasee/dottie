@@ -214,7 +214,7 @@ struct HomeShortcutsAdminSection: View {
             Text("Keyboard shortcuts")
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundColor(DS.Colors.textPrimary)
-            Text("Add the shortcuts you use in an app or site: name it, click the record box, press the keys, then click the tick. Jev uses them there.")
+            Text("Add the shortcuts you use in an app or site: name it, click the record box, press the keys, then click the tick. Dottie uses them there.")
                 .font(.system(size: 11))
                 .foregroundColor(DS.Colors.textTertiary)
                 .fixedSize(horizontal: false, vertical: true)

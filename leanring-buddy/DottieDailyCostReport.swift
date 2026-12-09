@@ -78,7 +78,7 @@ struct DottieDailyCostReport: Equatable {
         var sentences = ["\(answers.formatted()) answers · \(Self.tokensText(inputTokens)) tokens in, \(Self.tokensText(outputTokens)) out."]
         let spendingProviders = providers.filter { $0.dollars > 0 }
         if !spendingProviders.isEmpty {
-            sentences.append(spendingProviders.map { "\($0.name.capitalized) \(DottieAskUsage.dollarsText($0.dollars))" }.joined(separator: ", ") + ".")
+            sentences.append(spendingProviders.map { "\(DottieAskUsage.partName(forProvider: $0.name)) \(DottieAskUsage.dollarsText($0.dollars))" }.joined(separator: ", ") + ".")
         }
         let topFeatures = features.filter { $0.dollars > 0 }.prefix(3)
         if !topFeatures.isEmpty {

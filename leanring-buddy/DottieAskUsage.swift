@@ -71,6 +71,20 @@ nonisolated struct DottieAskUsage: Equatable, Sendable {
         return Self.dollarsText(estimatedDollars)
     }
 
+    /// The part of Dottie a provider plays, for anything the user sees
+    /// (Settings → Usage, the daily report). Outside model and company
+    /// names never show in the app; an unknown provider is "Other".
+    static func partName(forProvider provider: String) -> String {
+        switch provider.lowercased() {
+        case "claude": return "Thinking"
+        case "glm": return "Helpers"
+        case "groq": return "Talking"
+        case "nim": return "Backup"
+        case "jev": return "Hands"
+        default: return "Other"
+        }
+    }
+
     static func dollarsText(_ dollars: Double) -> String {
         if dollars == 0 { return "$0" }
         if dollars < 0.01 { return String(format: "$%.5f", dollars) }

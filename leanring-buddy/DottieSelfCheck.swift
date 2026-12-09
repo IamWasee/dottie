@@ -282,7 +282,7 @@ final class DottieSelfCheck: ObservableObject {
         }
 
         result.append(DotsRuntimeInstaller.isInstalled
-            ? Item(id: "runtime", title: "Helpers' engine", level: .good, detail: "Installed (Gemini CLI \(DotsRuntimeInstaller.geminiCLIVersion)).")
+            ? Item(id: "runtime", title: "Helpers' engine", level: .good, detail: "Installed (version \(DotsRuntimeInstaller.geminiCLIVersion)).")
             : Item(id: "runtime", title: "Helpers' engine", level: .warning,
                    detail: "Not set up yet. Helpers set it up the first time they run, or tap Set up.",
                    fix: .installHelperRuntime, fixLabel: "Set up"))
@@ -379,11 +379,11 @@ final class DottieSelfCheck: ObservableObject {
     private func checkNeedle() async -> Item {
         let engine = DottieNeedleEngine.shared
         guard DottieNeedleEngine.isEnabled else {
-            return Item(id: "needle", title: "Needle (on-Mac commands)", level: .off,
+            return Item(id: "needle", title: "On-Mac commands", level: .off,
                         detail: "Off in Settings → Instant commands.")
         }
         guard engine.isBundled else {
-            return Item(id: "needle", title: "Needle (on-Mac commands)", level: .off,
+            return Item(id: "needle", title: "On-Mac commands", level: .off,
                         detail: "Not included in this build (it was made offline). Dottie works without it.")
         }
         let answer = await engine.toolCalls(
@@ -393,14 +393,14 @@ final class DottieSelfCheck: ObservableObject {
         )
         guard let answer else {
             let failureReason = await engine.lastFailureReason
-            return Item(id: "needle", title: "Needle (on-Mac commands)", level: .warning,
+            return Item(id: "needle", title: "On-Mac commands", level: .warning,
                         detail: (failureReason ?? "It didn't start.") + " Dottie works without it.")
         }
         let understood = answer.toolCalls.first?.name == "open_app"
-        return Item(id: "needle", title: "Needle (on-Mac commands)", level: understood ? .good : .warning,
+        return Item(id: "needle", title: "On-Mac commands", level: understood ? .good : .warning,
                     detail: understood
                         ? "Ready: understood a test ask in \(Int(answer.milliseconds.rounded())) ms, with no internet."
-                        : "Started, but misread a test ask. Dottie still checks every Needle call against your words.")
+                        : "Started, but misread a test ask. Dottie still checks every on-Mac answer against your words.")
     }
 
     private func checkOnDeviceModel() -> Item {

@@ -104,9 +104,9 @@ struct HomeConnectionsView: View {
     // MARK: Claude for Dots
 
     private var claudeGroup: some View {
-        connectionGroup(title: "Claude account for Dots", subtitle: nil) {
+        connectionGroup(title: "Helper account for Dots", subtitle: nil) {
             HomeConnectionRow(
-                title: "Claude",
+                title: "Helper account",
                 statusText: claudeStatusText,
                 isConnected: mausBot.preference == .claudeWithBackup && mausBot.claudeState == .ready
             ) {
@@ -138,7 +138,7 @@ struct HomeConnectionsView: View {
     }
 
     private var claudeStatusText: String {
-        if mausBot.preference == .geminiOnly { return "Off \u{00B7} Dots run on GLM" }
+        if mausBot.preference == .geminiOnly { return "Off \u{00B7} Dots run on Dottie's built-in engine" }
         switch mausBot.claudeState {
         case .ready: return mausBot.claudeStatusLine + " \u{00B7} Dots run on this account"
         case .unknown: return "Checking\u{2026}"
@@ -150,7 +150,7 @@ struct HomeConnectionsView: View {
     private var claudeButton: some View {
         if mausBot.preference == .geminiOnly {
             DottieKitButton(title: "Settings") {
-                companionManager.openSettingsWindow(showingGroup: "Helpers: Claude via MausBot")
+                companionManager.openSettingsWindow(showingGroup: "Helpers' engine")
             }
         } else if mausBot.needsSetUp {
             DottieKitButton(title: "Set up", kind: .primary) { mausBot.setUp() }
@@ -161,7 +161,7 @@ struct HomeConnectionsView: View {
             DottieKitButton(title: "Connect", kind: .primary) { mausBot.openClaudeSignIn() }
         } else if mausBot.claudeState == .ready {
             DottieKitButton(title: "Switch account") { mausBot.switchClaudeAccount() }
-                .help("Sign Claude out and pick another account for the Dots")
+                .help("Sign out and pick another account for the Dots")
         } else {
             DottieKitButton(title: "Check again") { mausBot.refreshStatus(startWorkspace: true) }
         }

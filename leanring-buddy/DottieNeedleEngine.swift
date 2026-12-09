@@ -164,7 +164,7 @@ actor DottieNeedleEngine {
         hasTriedLoading = true
 
         guard let libraryURL, let needleWeightsURL else {
-            lastFailureReason = "This build doesn't include Needle."
+            lastFailureReason = "This build doesn't include the on-Mac engine."
             return false
         }
         // The engine sends anonymous usage counts unless told not to.
@@ -172,11 +172,11 @@ actor DottieNeedleEngine {
         setenv("DO_NOT_TRACK", "1", 1)
 
         if let reasonNotToLoad = reasonNotToLoadLibrary(libraryURL) {
-            lastFailureReason = "Dottie didn't load the Needle engine because \(reasonNotToLoad)."
+            lastFailureReason = "Dottie didn't load the on-Mac engine because \(reasonNotToLoad)."
             return false
         }
         guard let libraryHandle = dlopen(libraryURL.path, RTLD_NOW | RTLD_LOCAL) else {
-            lastFailureReason = "Couldn't open the Needle engine: " + (dlerror().map { String(cString: $0) } ?? "unknown error")
+            lastFailureReason = "Couldn't open the on-Mac engine: " + (dlerror().map { String(cString: $0) } ?? "unknown error")
             return false
         }
         func symbol<FunctionType>(_ symbolName: String, as functionType: FunctionType.Type) -> FunctionType? {
@@ -188,7 +188,7 @@ actor DottieNeedleEngine {
               let completeFunction = symbol("needle_complete", as: CompleteFunction.self),
               let embedFunction = symbol("needle_embed", as: EmbedFunction.self),
               let resetFunction = symbol("needle_reset", as: ResetFunction.self) else {
-            lastFailureReason = "The Needle engine is missing a function this version of Dottie needs."
+            lastFailureReason = "The on-Mac engine is missing a function this version of Dottie needs."
             return false
         }
         let functions = EngineFunctions(
@@ -216,7 +216,7 @@ actor DottieNeedleEngine {
             functions.load(weightsBytes.baseAddress?.assumingMemoryBound(to: CChar.self), UInt64(weightsBytes.count))
         }
         guard loadResult >= 0 else {
-            lastFailureReason = "Needle couldn't load \(weightsURL.lastPathComponent): " + lastEngineError(functions)
+            lastFailureReason = "The on-Mac engine couldn't load \(weightsURL.lastPathComponent): " + lastEngineError(functions)
             return false
         }
         loadedWeightsData.append(weightsData)
@@ -246,7 +246,7 @@ actor DottieNeedleEngine {
             }
             guard initResult >= 0 else {
                 currentToolsetKey = nil
-                lastFailureReason = "Needle couldn't take these tools: " + lastEngineError(functions)
+                lastFailureReason = "The on-Mac engine couldn't take these tools: " + lastEngineError(functions)
                 return nil
             }
             currentToolsetKey = toolsetKey
@@ -263,12 +263,12 @@ actor DottieNeedleEngine {
         }
         let outputText = outputBuffer.withUnsafeBufferPointer { String(cString: $0.baseAddress!) }
         guard completeResult >= 0 else {
-            lastFailureReason = "Needle failed: " + (outputText.isEmpty ? lastEngineError(functions) : outputText)
+            lastFailureReason = "The on-Mac engine failed: " + (outputText.isEmpty ? lastEngineError(functions) : outputText)
             return nil
         }
         guard let outputData = outputText.data(using: .utf8),
               let envelope = try? JSONSerialization.jsonObject(with: outputData) as? [String: Any] else {
-            lastFailureReason = "Needle's answer wasn't readable."
+            lastFailureReason = "The on-Mac engine's answer wasn't readable."
             return nil
         }
 
@@ -376,7 +376,7 @@ actor DottieNeedleEngine {
             }
         }
         guard transcribeResult >= 0 else {
-            lastFailureReason = "Whistle failed: " + lastEngineError(functions)
+            lastFailureReason = "On-Mac hearing failed: " + lastEngineError(functions)
             return nil
         }
         let outputText = outputBuffer.withUnsafeBufferPointer { String(cString: $0.baseAddress!) }

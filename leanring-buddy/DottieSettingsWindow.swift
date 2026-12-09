@@ -42,7 +42,7 @@ enum DottieSettingsPage: String, CaseIterable, Identifiable {
     /// (which DottieSelfKnowledge also uses to open a section).
     var settingsGroupTitles: Set<String> {
         switch self {
-        case .account: return ["Helpers: Claude via MausBot"]
+        case .account: return ["Helpers' engine"]
         case .usageAndPlan: return [Self.usageGroupTitle]
         case .general: return ["Appearance", "Everyday", "Dictation", "Connection"]
         case .voice: return ["Voice"]

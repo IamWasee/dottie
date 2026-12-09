@@ -166,7 +166,7 @@ enum DottieUserShortcutPlan {
     }
 
     static func askText(for place: DottieKnownPlace) -> String {
-        "Which keyboard shortcuts do you use in \(place.appName)? Add them and Jev will use them there."
+        "Which keyboard shortcuts do you use in \(place.appName)? Add them and Dottie will use them there."
     }
 
     /// The list with a new shortcut added: a same-named one at the place is

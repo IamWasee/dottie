@@ -406,11 +406,11 @@ final class DottieScreenTaskRunner {
             switch jevOutcome {
             case .finished(let stepCount):
                 DottieScreenLessons.shared.recordOutcome(lessonIDs: lessonSelection.lessonIDs, succeeded: true)
-                lastReplayReport = "🎯 Jev did it alone in \(stepCount) step\(stepCount == 1 ? "" : "s")"
+                lastReplayReport = "🎯 done on her own in \(stepCount) step\(stepCount == 1 ? "" : "s")"
                 return .finished(answer: "Done.")
             case .answered(let answer, let stepCount):
                 DottieScreenLessons.shared.recordOutcome(lessonIDs: lessonSelection.lessonIDs, succeeded: true)
-                lastReplayReport = "🎯 Jev got there in \(stepCount) step\(stepCount == 1 ? "" : "s") and the answer was read off the screen"
+                lastReplayReport = "🎯 got there in \(stepCount) step\(stepCount == 1 ? "" : "s") and the answer was read off the screen"
                 return .finished(answer: answer)
             case .handedOver(let note):
                 if !note.isEmpty { lessonsText += "\n" + note }

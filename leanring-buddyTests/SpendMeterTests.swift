@@ -97,7 +97,7 @@ struct SpendMeterTests {
             "jev": providerTotals(answers: 30, dollars: 0.003),
             "groq": providerTotals(answers: 7, dollars: 0, withoutPrice: 7)
         ])
-        #expect(Meter.providerBreakdownText(daySpend) == "Claude $0.05, Jev $0.00300")
+        #expect(Meter.providerBreakdownText(daySpend) == "Thinking $0.05, Hands $0.00300")
     }
 
     @Test func emptyDayHasNothing() {

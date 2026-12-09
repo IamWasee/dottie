@@ -46,14 +46,14 @@ enum DottieJevStuckReason: String, Codable, CaseIterable, Sendable {
 
     var title: String {
         switch self {
-        case .noneFits: return "none of Jev's moves fit"
-        case .lowConfidence: return "Jev was guessing"
-        case .doneGuess: return "Jev said done but wasn't sure"
+        case .noneFits: return "none of the moves fit"
+        case .lowConfidence: return "Dottie was guessing"
+        case .doneGuess: return "Dottie said done but wasn't sure"
         case .riskyMove: return "a hard-to-undo move without being sure"
         case .roundNotStarted: return "a round ended before it started"
         case .screenUnchanged: return "moves didn't change the screen"
-        case .stepChecksFailed: return "Jev's step check said moves didn't work"
-        case .jevNoAnswer: return "Jev didn't answer"
+        case .stepChecksFailed: return "the step check said moves didn't work"
+        case .jevNoAnswer: return "the move picker didn't answer"
         case .screenUnreadable: return "the screen couldn't be read"
         case .passwordBox: return "a password box"
         case .stepBudget: return "out of steps"
@@ -184,7 +184,7 @@ enum DottieJevBossPlan {
         return totals
     }
 
-    /// "Moves didn't change the screen 3, Jev was guessing 1", most first.
+    /// "Moves didn't change the screen 3, Dottie was guessing 1", most first.
     static func countsText(_ counts: [DottieJevStuckReason: Int]) -> String {
         counts
             .sorted { $0.value == $1.value ? $0.key.rawValue < $1.key.rawValue : $0.value > $1.value }
@@ -195,11 +195,11 @@ enum DottieJevBossPlan {
     static func totalsText(_ totals: Totals) -> String {
         guard totals.jobs > 0 else { return "No screen jobs reported yet." }
         let handOverCount = totals.handOvers.values.reduce(0, +)
-        var lines = ["Jev handed over \(handOverCount) of \(totals.jobs) jobs" + (handOverCount > 0 ? ": " + countsText(totals.handOvers) + "." : ".")]
+        var lines = ["Dottie handed over \(handOverCount) of \(totals.jobs) jobs" + (handOverCount > 0 ? ": " + countsText(totals.handOvers) + "." : ".")]
         if !totals.stuckMoments.isEmpty {
             lines.append("Stuck moments: " + countsText(totals.stuckMoments) + ".")
         }
-        lines.append("Jev rechecked itself \(totals.rechecks) times. The boss was asked \(totals.bossCalls) times and gave Jev \(totals.bossMoves) moves.")
+        lines.append("Dottie rechecked herself \(totals.rechecks) times. The checker was asked \(totals.bossCalls) times and gave her \(totals.bossMoves) moves.")
         lines.append("Dottie asked you \(totals.questionsAsked) times (\(totals.questionsAnswered) answered) and answered \(totals.answeredFromScreen) questions from the screen.")
         return lines.joined(separator: "\n")
     }

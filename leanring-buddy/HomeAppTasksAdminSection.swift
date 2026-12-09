@@ -65,9 +65,9 @@ struct HomeAppTasksAdminSection: View {
             .padding(16)
             .background(cardBackground)
 
-            sectionTitle("Why Jev gets stuck")
+            sectionTitle("Why screen jobs get stuck")
             VStack(alignment: .leading, spacing: 8) {
-                hintText("When Jev isn't sure it looks again, then Claude (the boss, who sees the screen but has no hands) gives it one move, then Dottie asks you. The job is handed over only after that.")
+                hintText("When Dottie isn't sure she looks again, then her checker (who sees the screen but has no hands) gives one move, then Dottie asks you. The job is handed over only after that.")
                 Text(DottieJevBossPlan.totalsText(DottieJevBossPlan.totals(of: jobReports.reports)))
                     .font(.system(size: 12))
                     .foregroundColor(DS.Colors.textPrimary)

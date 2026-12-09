@@ -43,7 +43,7 @@ struct DottieClaudeSignInPanel: View {
     private var waitingForBrowserView: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(signIn.isSwitchingAccount
-                 ? "Open this link and pick the Claude account helpers should use."
+                 ? "Open this link and pick the account helpers should use."
                  : "Finish signing in in your browser. Wrong account? Open the link in a private window instead.")
                 .font(.system(size: 12))
                 .foregroundColor(DS.Colors.textPrimary)

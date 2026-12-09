@@ -57,7 +57,7 @@ struct DailyCostReportTests {
         #expect(report.notificationTitle == "Dottie spent $0.13 yesterday")
         let body = report.notificationBody
         #expect(body.contains("15 answers · 1.3M tokens in, 18.0K out."))
-        #expect(body.contains("Claude $0.13."))
+        #expect(body.contains("Thinking $0.13."))
         #expect(!body.contains("Groq $"))
         #expect(body.contains("Most went to voice $0.10, screen job plan $0.02, memory $0.00600."))
         #expect(!body.contains("phone"))
