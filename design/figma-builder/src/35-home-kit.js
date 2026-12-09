@@ -49,8 +49,18 @@ const ICONS = {
   home: '<path d="M4 11l8-6.5 8 6.5"/><path d="M6 9.5v10h12v-10"/>',
   power: '<path d="M12 3.5V11"/><path d="M7 6.5a7 7 0 1 0 10 0"/>',
   wifiOff: '<path d="M4 9a12 12 0 0 1 16 0M7 12.5a7.5 7.5 0 0 1 10 0M10 16a3 3 0 0 1 4 0M4 4l16 16"/>',
-  menubar: '<path d="M6 4l10 5-4.5 1.3L10 15z" fill="#000"/><circle cx="17" cy="16" r="3" fill="#000" stroke="none"/>'
+  menubar: '<path d="M6 4l10 5-4.5 1.3L10 15z" fill="#000"/><circle cx="17" cy="16" r="3" fill="#000" stroke="none"/>',
+  replay: '<path d="M4 12a8 8 0 1 0 2.4-5.7L4 8.5"/><path d="M4 4v4.5h4.5"/><path d="M10.5 9v6l4.5-3z"/>',
+  brain: '<path d="M9 4.5a3 3 0 0 0-3 3 3 3 0 0 0-1.5 5.3A3 3 0 0 0 7.5 18 2.5 2.5 0 0 0 12 19.5V6a2 2 0 0 0-3-1.5z"/><path d="M15 4.5a3 3 0 0 1 3 3 3 3 0 0 1 1.5 5.3 3 3 0 0 1-3 5.2A2.5 2.5 0 0 1 12 19.5"/>',
+  wave: '<path d="M4 10v4M8 7v10M12 4v16M16 8v8M20 10.5v3"/>',
+  phone: '<rect x="7" y="2.5" width="10" height="19" rx="2.5"/><path d="M11 18.5h2"/>',
+  star: '<path d="M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z"/>',
+  admin: '<path d="M12 3l7.5 3v5.5c0 4.5-3.2 8-7.5 9.5-4.3-1.5-7.5-5-7.5-9.5V6z"/><path d="M9 12l2 2 4-4"/>'
 };
+
+// Pages under "More" in the sidebar: [icon, label]. Admin shows only once it has been unlocked.
+const MORE_PAGES = [['folder', 'Projects'], ['code', 'Code'], ['photo', 'Pictures'], ['replay', 'Smart Replays'], ['home', 'Smart Home'],
+  ['brain', 'Brain'], ['wave', 'Meetings'], ['phone', 'Phone'], ['star', 'Profile'], ['admin', 'Admin']];
 
 // Everything a builder needs that does not depend on light or dark.
 async function homeContext() {
@@ -232,8 +242,11 @@ function kitFor(ctx, mode) {
 
     // Sidebar: Conversation with its nested sections, then Dots and Skills (Wasee's layout, 4 Dec).
     const nav = box('VERTICAL', 'Pages', { itemSpacing: 2 }); side.appendChild(nav); nav.x = 10; nav.y = 108;
-    const pages = [['chat', 'Conversation', null, 0, true], ['apps', 'Apps she knows', null, 1], ['notes', 'Notes and drawings', null, 1],
-      ['link', 'Connections', null, 1], ['dots', 'Dots', '3', 0], ['skills', 'Skills', null, 0]];
+    // "More" holds the pages people use less often; it opens only while one of them is showing.
+    const moreOpen = MORE_PAGES.some(([, label]) => label === selected);
+    const pages = [['chat', 'Conversation', null, 0, 'open'], ['apps', 'Apps she knows', null, 1], ['notes', 'Notes and drawings', null, 1],
+      ['link', 'Connections', null, 1], ['dots', 'Dots', '3', 0], ['skills', 'Skills', null, 0], ['more', 'More', null, 0, moreOpen ? 'open' : 'closed'],
+      ...(moreOpen ? MORE_PAGES.map(([ic, label]) => [ic, label, null, 1]) : [])];
     for (const [ic, label, count, depth, parent] of pages) {
       const on = label === selected;
       const it = fixed(box('HORIZONTAL', 'Sidebar item/' + label + (on ? ' (selected)' : ''), { itemSpacing: 8, paddingLeft: depth ? 30 : 8, paddingRight: 8 }), 200, depth ? 28 : 30);
@@ -245,9 +258,9 @@ function kitFor(ctx, mode) {
         const b = box('HORIZONTAL', 'Count', { paddingLeft: 6, paddingRight: 6, paddingTop: 1, paddingBottom: 1 });
         b.cornerRadius = 8; b.fills = [C('surface3')]; b.appendChild(await txt(count, 'capE', T.secondary)); it.appendChild(b);
       }
-      if (parent) it.appendChild(icon('chevronDown', 12, T.tertiary));
+      if (parent) it.appendChild(icon(parent === 'open' ? 'chevronDown' : 'chevron', 12, T.tertiary));
       nav.appendChild(it);
-      if (label === 'Connections') { const gap = box('VERTICAL', 'Group gap'); gap.resize(10, 8); gap.primaryAxisSizingMode = 'FIXED'; nav.appendChild(gap); }
+      if (label === 'Connections' || label === 'Skills') { const gap = box('VERTICAL', 'Group gap'); gap.resize(10, 8); gap.primaryAxisSizingMode = 'FIXED'; nav.appendChild(gap); }
     }
 
     // Account row at the bottom, with Settings (gear) beside it. Usage and plan live in Settings.

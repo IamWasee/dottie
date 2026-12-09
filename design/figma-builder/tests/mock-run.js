@@ -91,7 +91,7 @@ function makeFigma(command, done) {
         check(frameNames(s).includes(n), 'conversation: frame "' + n + '"');
       check(s && s.y > 982, 'conversation: section placed below existing frames');
       const win = s && s.children[0];
-      check(count(win, named('Sidebar item/')) === 6, 'conversation: sidebar has Conversation + 3 nested sections, Dots, Skills');
+      check(count(win, named('Sidebar item/')) === 7, 'conversation: sidebar has Conversation + 3 nested sections, Dots, Skills, More (closed)');
       check(count(win, n => n.name === 'Icon button/Settings') === 1, 'conversation: gear beside the account row');
       check(count(win, n => n.name === 'Sidebar item/Usage and plan' || n.name === 'Sidebar item/Settings') === 0, 'conversation: Usage and Settings are not sidebar pages');
       check(count(win, n => n.name === 'Message/You') === 4, 'conversation: 4 user messages');
@@ -212,6 +212,20 @@ function makeFigma(command, done) {
       check(/static let xxl: CGFloat = 32/.test(h) && !/static let \d/.test(h), 'tokens: no Swift names starting with a digit');
       check(!/<script/i.test(h.split('<textarea')[1] || ''), 'tokens: code is escaped inside the text box');
     },
+    more(figma) {
+      const s = sectionOn(figma, 2, 'Home · More');
+      const names = ['Projects', 'Code', 'Pictures', 'Smart Replays', 'Smart Home', 'Brain', 'Brain · Timeline', 'Brain · Tools and privacy',
+        'Meetings', 'Meetings · Taking notes', 'Phone', 'Phone · Pairing', 'Profile', 'Admin'];
+      for (const n of names) for (const m of ['Light', 'Dark']) check(frameNames(s).includes(n + ' · ' + m), 'more: frame "' + n + ' · ' + m + '"');
+      const projects = s && s.children.find(c => c.name === 'Projects · Light');
+      check(count(projects, named('Sidebar item/')) === 17, 'more: sidebar shows More open with its 10 pages');
+      check(count(projects, n => n.name === 'Sidebar item/Projects (selected)') === 1, 'more: Projects selected in the sidebar');
+      check(count(projects, named('Project/')) === 4, 'more: 4 projects');
+      check(count(s && s.children.find(c => c.name === 'Smart Replays · Light'), named('Replay/')) === 4, 'more: 4 replays in the list');
+      check(count(s && s.children.find(c => c.name === 'Brain · Light'), named('Fact card/')) === 6, 'more: 6 brain fact cards');
+      const texts = s ? s.findAll(n => n.type === 'TEXT').map(n => n.characters) : [];
+      check(!texts.some(t => /KGAT_|Bearer /.test(t)), 'more: no keys or tokens shown on any page');
+    },
     flows(figma) {
       for (const [k, n] of [['A', 7], ['B', 4], ['C', 4], ['D', 2], ['E', 4], ['H', 4]]) {
         const s = figma.pages[2].children.find(c => c.name && c.name.startsWith('Flow ' + k + ' · '));
@@ -219,15 +233,19 @@ function makeFigma(command, done) {
       }
     }
   });
-  for (const cmd of ['foundations', 'notch', 'labels', 'conversation', 'dots', 'skills', 'menubar', 'settings', 'sections', 'drawings', 'surfaces', 'states', 'components', 'flows', 'tokens']) {
+  for (const cmd of ['foundations', 'notch', 'labels', 'conversation', 'dots', 'skills', 'menubar', 'settings', 'sections', 'drawings', 'surfaces', 'states', 'components', 'flows', 'more', 'tokens', 'everything']) {
     const { msg, figma } = await new Promise(res => vm.runInNewContext(code, { figma: makeFigma(cmd, res), console }));
     check(!/failed/i.test(msg), cmd + ': ' + msg);
     if (CHECKS[cmd]) CHECKS[cmd](figma);
+    if (cmd === 'everything') {
+      check(/Built 15 of 15 parts/.test(msg), 'everything: every part built');
+      check(figma.pages[2].findAll(n => n.reactions && n.reactions.length).length > 80, 'everything: prototype linked at the end');
+    }
   }
   // Every builder on one document, then the prototype links them.
   {
     let figma; const runOn = cmd => new Promise(res => { if (!figma) figma = makeFigma(cmd, res); figma.command = cmd; figma.closePlugin = msg => res(msg); vm.runInNewContext(code, { figma, console }); });
-    for (const cmd of ['notch', 'conversation', 'sections', 'dots', 'skills', 'settings', 'drawings', 'flows']) await runOn(cmd);
+    for (const cmd of ['notch', 'conversation', 'sections', 'more', 'dots', 'skills', 'settings', 'drawings', 'flows']) await runOn(cmd);
     const msg = await runOn('prototype');
     check(!/failed/i.test(msg), 'prototype: ' + msg);
     const links = figma.pages[2].findAll(n => n.reactions && n.reactions.length).length;
@@ -237,6 +255,12 @@ function makeFigma(command, done) {
     const dotsItem = conv && conv.findOne(n => n.name === 'Sidebar item/Dots');
     const dotsFrame = figma.pages[2].findOne(n => n.name === 'Dots · Light');
     check(dotsItem && dotsItem.reactions && dotsItem.reactions[0].actions[0].destinationId === dotsFrame.id, 'prototype: sidebar Dots opens the Dots page');
+    const brain = figma.pages[2].findOne(n => n.name === 'Brain · Light');
+    const projItem = brain && brain.findOne(n => n.name === 'Sidebar item/Projects');
+    const projFrame = figma.pages[2].findOne(n => n.name === 'Projects · Light');
+    check(projItem && projItem.reactions && projItem.reactions[0].actions[0].destinationId === projFrame.id, 'prototype: More › Projects opens the Projects page');
+    const tl = brain && brain.findOne(n => n.name === 'Segment/Timeline');
+    check(tl && tl.reactions && tl.reactions[0].actions[0].destinationId === figma.pages[2].findOne(n => n.name === 'Brain · Timeline · Light').id, 'prototype: Brain tabs switch pages');
   }
   // Unknown command falls back to the notch builder instead of crashing.
   const { msg } = await new Promise(res => vm.runInNewContext(code, { figma: makeFigma(undefined, res), console }));
