@@ -240,12 +240,15 @@ struct HomeSmartHomeView: View {
         action: @escaping () -> Void,
         @ViewBuilder menuItems: () -> MenuItems
     ) -> some View {
-        HomeMoreCard {
+        // Built once here: the card's content closure escapes, and a
+        // non-escaping view builder can't be called from inside it.
+        let builtMenuItems = menuItems()
+        return HomeMoreCard {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(alignment: .top) {
                     HomeMoreIconTile(systemImageName: systemImageName, size: 32, colourFamily: colourFamily)
                     Spacer()
-                    Menu { menuItems() } label: {
+                    Menu { builtMenuItems } label: {
                         Image(systemName: "ellipsis")
                             .font(.system(size: 12, weight: .medium))
                             .foregroundColor(DS.Colors.textTertiary)
