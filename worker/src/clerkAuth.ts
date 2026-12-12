@@ -37,7 +37,9 @@ export function forgetCachedClerkKeys(): void {
 
 /** The issuer as configured, without a trailing slash, or undefined when sign-in is off. */
 export function configuredClerkIssuer(issuerSetting: string | undefined): string | undefined {
-  const trimmedIssuer = (issuerSetting ?? "").trim().replace(/\/+$/, "");
+  // A loop, not a regular expression, so a long run of slashes costs nothing.
+  let trimmedIssuer = (issuerSetting ?? "").trim();
+  while (trimmedIssuer.endsWith("/")) trimmedIssuer = trimmedIssuer.slice(0, -1);
   return trimmedIssuer.startsWith("https://") ? trimmedIssuer : undefined;
 }
 

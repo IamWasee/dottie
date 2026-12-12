@@ -53,6 +53,7 @@ describe("reading the settings and the header", () => {
     expect(configuredClerkIssuer("")).toBeUndefined();
     expect(configuredClerkIssuer("http://clerk.dottie.test")).toBeUndefined();
     expect(configuredClerkIssuer(" https://clerk.dottie.test/ ")).toBe(ISSUER);
+    expect(configuredClerkIssuer("https://clerk.dottie.test" + "/".repeat(10_000))).toBe(ISSUER);
   });
 
   it("finds a bearer token and nothing else", () => {
