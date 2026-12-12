@@ -149,12 +149,6 @@ final class DottieScreenTaskRunner {
     /// Risky buttons the user allowed from their phone during this job, so
     /// a second click on the same one doesn't ask again.
     private var approvedRiskyLabels: Set<String> = []
-    /// Claude (DottieScreenJobClaudeBrain) thinks for this job until it
-    /// misses a step; then Gemini does the rest.
-    private var usesClaudeForThisJob = false
-    private var claudeHasSeenThisJob = false
-    /// The newest screenshot's size in pixels, for Claude's pixel boxes.
-    private var lastScreenshotPixelSize: CGSize = .zero
 
     var isRunning: Bool { runTask != nil }
     /// The running job's turn with the pointer (DottieScreenJobPointer).
@@ -186,9 +180,6 @@ final class DottieScreenTaskRunner {
         jevHeldBackAFinish = false
         userSecrets = [:]
         approvedRiskyLabels = []
-        usesClaudeForThisJob = DottieScreenJobClaudeBrain.shared.isWorthTrying
-        claudeHasSeenThisJob = false
-        lastScreenshotPixelSize = .zero
         lastTypedIntoSecureField = false
         pendingExtraImageParts = []
         referenceImageParts = referenceImages.enumerated().flatMap { index, referenceImage -> [[String: Any]] in
@@ -245,7 +236,6 @@ final class DottieScreenTaskRunner {
         let stoppedPlayback = DottieGameplayPlayback.shared.stop()
         guard let runTask else { return stoppedPlayback }
         DottieScreenJobQuestions.shared.resolve(with: nil)
-        DottieScreenJobClaudeBrain.shared.stop()
         DottieMouseHold.releaseNow(reason: "the job stopped")
         DottieScreenJobPointer.endJob(currentPointerJobNumber)
         DottieScreenJobHints.shared.reset()
@@ -447,7 +437,6 @@ final class DottieScreenTaskRunner {
             guard let screen = await DottieDisplayCapture.captureActiveDisplay(maximumDimension: screenshotDimension) else {
                 return .failed(reason: "I couldn't see the screen. Dottie needs Screen Recording permission.")
             }
-            lastScreenshotPixelSize = CGSize(width: screen.image.width, height: screen.image.height)
             var screenNote = "Step \(stepNumber). " + Self.describeFrontmostWindow()
             if let windowChangeNote {
                 screenNote += "\n" + windowChangeNote
@@ -1827,25 +1816,6 @@ final class DottieScreenTaskRunner {
     }
 
     private func requestNextActions(contents: [[String: Any]]) async throws -> [[String: Any]] {
-        if usesClaudeForThisJob, let newestTurnParts = contents.last?["parts"] as? [[String: Any]] {
-            if let claudeParts = await DottieScreenJobClaudeBrain.shared.nextActions(
-                newestTurnParts: newestTurnParts,
-                isFirstStepOfJob: !claudeHasSeenThisJob,
-                systemInstruction: Self.systemInstruction,
-                functionDeclarations: Self.functionDeclarations,
-                screenshotPixelSize: lastScreenshotPixelSize,
-                referenceImageParts: referenceImageParts
-            ) {
-                claudeHasSeenThisJob = true
-                return claudeParts
-            }
-            if Task.isCancelled { throw CancellationError() }
-            // Claude would be missing this step from now on, so the
-            // Worker's step model, which reads the whole conversation, does
-            // the rest of the job.
-            DottieLog.warning("⚠️ Screen task: Claude didn't answer, the step model carries on")
-            usesClaudeForThisJob = false
-        }
         do {
             return try await requestNextActionsOnce(contents: contents)
         } catch let error as NSError where error.code == 400 && error.localizedDescription.localizedCaseInsensitiveContains("signature") {

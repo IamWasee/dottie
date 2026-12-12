@@ -35,7 +35,7 @@ struct SettingsAndSidebarTests {
     @Test func sectionsLandOnTheirDesignedPages() {
         #expect(DottieSettingsPage.page(containingGroupTitle: "Voice") == .voice)
         #expect(DottieSettingsPage.page(containingGroupTitle: "Dictation") == .general)
-        #expect(DottieSettingsPage.page(containingGroupTitle: "Helpers' engine") == .account)
+        #expect(DottieSettingsPage.page(containingGroupTitle: "Usage") == .usageAndPlan)
         #expect(DottieSettingsPage.page(containingGroupTitle: "Using your Mac") == .workingOnItsOwn)
         #expect(DottieSettingsPage.page(containingGroupTitle: "Something else") == nil)
     }

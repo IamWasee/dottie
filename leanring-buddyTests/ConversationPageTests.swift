@@ -140,7 +140,7 @@ struct ConversationPageTests {
 
     @Test func suggestedAsksOnTheEmptyPageAreTheDesignsThree() {
         #expect(HomeConversationView.suggestedAsks.count == 3)
-        #expect(HomeConversationView.messageColumnWidth == 680)
+        #expect(HomeConversationView.messageColumnWidth == 820)
     }
 
     // MARK: Apps she knows

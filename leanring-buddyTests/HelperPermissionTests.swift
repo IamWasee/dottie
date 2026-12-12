@@ -3,7 +3,7 @@
 //  leanring-buddyTests
 //
 //  Unit tests for what a helper may do before the user allowed it to act:
-//  the approval level each engine gets, the one shell command (the web
+//  the approval level a turn gets, the one shell command (the web
 //  search) a not-yet-allowed turn may still run, and the install id the
 //  app sends to the Worker so its use can be counted. A mistake here either
 //  lets a helper run anything without the user's say, or stops helpers from
@@ -22,11 +22,6 @@ struct HelperApprovalLevelTests {
 
     @Test func aTurnTheUserHasNotAllowedOnlyEditsFiles() {
         #expect(ClickyComputerUse.geminiApprovalMode(isTurnApprovedToAct: false) == "auto_edit")
-    }
-
-    @Test func claudeHelpersGetFullAccessOnlyAfterAlwaysAllow() {
-        #expect(ClickyComputerUse.mausBotApprovalLevel(isAlwaysAllowed: true) == "full")
-        #expect(ClickyComputerUse.mausBotApprovalLevel(isAlwaysAllowed: false) == "auto")
     }
 
     @Test func helpersAreToldHowToAskBeforeRunningCommands() {

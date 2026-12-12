@@ -18,7 +18,6 @@ struct HomeAddToolCard: View {
 
     var body: some View {
         HomeCard(title: "Add a tool") {
-            HomeHint("Type any command-line tool's name and Dottie finds it on Homebrew, npm, PyPI or crates.io. You can also just ask her: \u{201C}install ffmpeg\u{201D}.")
             HStack {
                 TextField("Like ffmpeg, vercel or yt-dlp", text: $query)
                     .textFieldStyle(.roundedBorder)

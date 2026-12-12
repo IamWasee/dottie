@@ -48,7 +48,8 @@ final class DottieFirstRunWindowManager {
         window.contentView = NSHostingView(rootView: DottieFirstRunView(
             companionManager: companionManager,
             onFinish: { [weak self] in self?.finish() }
-        ))
+        )
+        .fontDesign(.rounded))
         window.center()
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)

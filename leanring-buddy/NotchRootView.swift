@@ -217,7 +217,7 @@ struct NotchRootView: View {
                     .font(.system(size: 10, weight: .bold, design: .rounded))
                     .foregroundColor(.white)
                     .frame(minWidth: 16, minHeight: 16)
-                    .background(Circle().fill(DS.Colors.overlayCursorBlue))
+                    .background(Circle().fill(DS.Colors.overlayCursorAccent))
                     .help("\(notchPresenter.unreadDotCount) \(notchPresenter.unreadDotCount == 1 ? "Dot has" : "Dots have") something new")
             }
         }
@@ -564,7 +564,7 @@ private struct NotchDotRow: View {
             NotchWorkingLight()
         case .hasNew:
             Circle()
-                .fill(DS.Colors.overlayCursorBlue)
+                .fill(DS.Colors.overlayCursorAccent)
                 .frame(width: 6, height: 6)
         case .idle:
             Circle()
@@ -580,7 +580,7 @@ private struct NotchWorkingLight: View {
 
     var body: some View {
         Circle()
-            .fill(DS.Colors.overlayCursorBlue)
+            .fill(DS.Colors.overlayCursorAccent)
             .frame(width: 6, height: 6)
             .opacity(isDimmed ? 0.3 : 1)
             .onAppear {
@@ -629,7 +629,7 @@ struct NotchEyeView: View {
 
     private var eye: some View {
         Capsule()
-            .fill(mood == .listening ? DS.Colors.overlayCursorBlue : Color.white)
+            .fill(mood == .listening ? DS.Colors.overlayCursorAccent : Color.white)
             .frame(width: 6, height: isBlinking ? 1.5 : 10)
             .animation(.easeInOut(duration: 0.08), value: isBlinking)
     }
@@ -656,7 +656,7 @@ private struct NotchWaveformView: View {
         HStack(spacing: 3) {
             ForEach(0..<barCount, id: \.self) { barIndex in
                 Capsule()
-                    .fill(DS.Colors.overlayCursorBlue)
+                    .fill(DS.Colors.overlayCursorAccent)
                     .frame(width: 3, height: barHeight(forBarIndex: barIndex))
             }
         }
@@ -715,7 +715,7 @@ private struct NotchTextInputSurface: View {
             Button(action: { notchPresenter.submitDraft() }) {
                 Image(systemName: "arrow.up.circle.fill")
                     .font(.system(size: 18))
-                    .foregroundColor(notchPresenter.draftText.isEmpty ? .white.opacity(0.3) : DS.Colors.overlayCursorBlue)
+                    .foregroundColor(notchPresenter.draftText.isEmpty ? .white.opacity(0.3) : DS.Colors.overlayCursorAccent)
             }
             .buttonStyle(.plain)
             .pointerCursor()
@@ -749,7 +749,7 @@ private struct NotchTextResponseSurface: View {
                 HStack(spacing: 6) {
                     Image(systemName: notchPresenter.learnedDictionaryWord != nil ? "text.book.closed.fill" : "checkmark.circle.fill")
                         .font(.system(size: 11))
-                        .foregroundColor(DS.Colors.overlayCursorBlue)
+                        .foregroundColor(DS.Colors.overlayCursorAccent)
                     Text(responseTitle)
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundColor(.white.opacity(0.8))

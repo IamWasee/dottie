@@ -42,7 +42,7 @@ struct HomeNewDotSheet: View {
                 .dottieTextStyle(.headline)
                 .foregroundColor(DS.Colors.textPrimary)
 
-            if !isDotsRuntimeReady && !DottieMausBot.shared.isSetUp {
+            if !isDotsRuntimeReady {
                 Text("Dottie is still getting Dots ready (a one-time download of about 70 MB). You can make one now; its first task starts as soon as that's done.")
                     .dottieTextStyle(.caption)
                     .foregroundColor(DS.Colors.textSecondary)
@@ -230,7 +230,7 @@ struct HomeDotLogoPicker: View {
                         .stroke(isSelected ? DS.Colors.accent : Color.clear, lineWidth: 2)
                 )
         }
-        .buttonStyle(.plain)
+        .buttonStyle(DottiePressableStyle())
         .help(shapeIdentity.defaultName.components(separatedBy: " ").first ?? "")
         .pointerCursor()
     }
@@ -245,7 +245,7 @@ struct HomeDotLogoPicker: View {
                 .frame(width: 18, height: 18)
                 .overlay(Circle().stroke(isSelected ? DS.Colors.textPrimary : Color.clear, lineWidth: 2))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(DottiePressableStyle())
         .help(DottieDotIdentity.colourFamilyNames[colourFamilyIndex])
         .pointerCursor()
     }

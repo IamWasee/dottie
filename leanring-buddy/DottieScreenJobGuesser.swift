@@ -128,10 +128,7 @@ final class DottieScreenJobGuesser {
 
     // MARK: - Asking for the plan
 
-    /// The plan comes from the Worker alone, GLM first (`"provider":
-    /// "plan"`). A Claude planner bot used to be asked when that failed:
-    /// another 8 s of "working out the steps" and a MausBot turn that loads
-    /// about 55k cached tokens, for a guess the screenshot steps make anyway.
+    /// The plan comes from the Worker alone (`"provider": "plan"`).
     private func askForPlan(_ question: String) async -> [String: Any]? {
         await askGeminiForPlan(question)
     }
@@ -158,7 +155,7 @@ final class DottieScreenJobGuesser {
             .filter { ($0["thought"] as? Bool) != true }
             .compactMap { $0["text"] as? String }
             .joined()
-        return DottieClaudeBot.jsonObject(in: replyText)
+        return DottieReplyJSON.object(in: replyText)
     }
 
     private static let plannerInstructions = """

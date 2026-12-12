@@ -128,8 +128,6 @@ struct DottieToolsFileExtras: Codable, Equatable {
     var servers: [String: DottieMCPServerSettings] = [:]
     /// Servers Dottie added to Claude Code, by Claude Code name → fingerprint.
     var claudeCodeSynced: [String: String] = [:]
-    /// Servers Dottie added to OpenMausBot, by name → fingerprint.
-    var openMausBotSynced: [String: String] = [:]
 
     init() {}
 
@@ -137,7 +135,6 @@ struct DottieToolsFileExtras: Codable, Equatable {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         servers = (try? container.decodeIfPresent([String: DottieMCPServerSettings].self, forKey: .servers)) ?? [:]
         claudeCodeSynced = (try? container.decodeIfPresent([String: String].self, forKey: .claudeCodeSynced)) ?? [:]
-        openMausBotSynced = (try? container.decodeIfPresent([String: String].self, forKey: .openMausBotSynced)) ?? [:]
     }
 }
 

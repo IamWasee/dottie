@@ -31,8 +31,11 @@ struct HomeConversationView: View {
     @FocusState private var isComposerFocused: Bool
     @FocusState private var isSearchFieldFocused: Bool
 
-    /// The design's message column; wider windows keep it centred.
-    static let messageColumnWidth: CGFloat = 680
+    /// The message column; wider windows keep it centred.
+    static let messageColumnWidth: CGFloat = 820
+    /// An invisible mark under the last message, so scrolling to the end
+    /// shows all of it instead of stopping at its top.
+    private static let bottomOfThreadID = "bottom-of-thread"
 
     private struct AttachedImage: Identifiable {
         let id = UUID()
@@ -130,45 +133,74 @@ struct HomeConversationView: View {
     private var messageThread: some View {
         ScrollViewReader { scrollProxy in
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 22) {
-                    if shownEntries.isEmpty {
-                        Text("No messages match \u{201C}\(searchText)\u{201D}")
-                            .dottieTextStyle(.body)
-                            .foregroundColor(DS.Colors.textTertiary)
-                            .frame(maxWidth: .infinity)
-                            .padding(.top, 40)
-                    }
-                    ForEach(ConversationPageLayout.entriesGroupedByDay(shownEntries)) { dayOfEntries in
-                        Text(ConversationPageLayout.dayDividerTitle(for: dayOfEntries.dayStart, now: Date()))
-                            .dottieTextStyle(.captionEmphasised)
-                            .foregroundColor(DS.Colors.textTertiary)
-                            .frame(maxWidth: .infinity)
-                        ForEach(dayOfEntries.entries) { entry in
-                            HomeConversationEntryView(
-                                entry: entry,
-                                imageFolderURL: companionManager.imageMemory.folderURL,
-                                onDelete: {
-                                    withAnimation { companionManager.forgetConversationEntry(entry.id) }
-                                }
-                            )
-                            .id(entry.id)
+                VStack(spacing: 0) {
+                    VStack(alignment: .leading, spacing: 22) {
+                        if shownEntries.isEmpty {
+                            Text("No messages match \u{201C}\(searchText)\u{201D}")
+                                .dottieTextStyle(.body)
+                                .foregroundColor(DS.Colors.textTertiary)
+                                .frame(maxWidth: .infinity)
+                                .padding(.top, 40)
+                        }
+                        ForEach(ConversationPageLayout.entriesGroupedByDay(shownEntries)) { dayOfEntries in
+                            Text(ConversationPageLayout.dayDividerTitle(for: dayOfEntries.dayStart, now: Date()))
+                                .dottieTextStyle(.captionEmphasised)
+                                .foregroundColor(DS.Colors.textTertiary)
+                                .frame(maxWidth: .infinity)
+                            ForEach(dayOfEntries.entries) { entry in
+                                HomeConversationEntryView(
+                                    entry: entry,
+                                    imageFolderURL: companionManager.imageMemory.folderURL,
+                                    onDelete: {
+                                        withAnimation { companionManager.forgetConversationEntry(entry.id) }
+                                    }
+                                )
+                                .id(entry.id)
+                                // A new message rises in from the composer; a deleted one fades away.
+                                .transition(.asymmetric(
+                                    insertion: .opacity.combined(with: .offset(y: 14)),
+                                    removal: .opacity.combined(with: .scale(scale: 0.97))
+                                ))
+                            }
                         }
                     }
+                    .animation(DottieMotion.appear, value: shownEntries.count)
+                    .frame(maxWidth: Self.messageColumnWidth)
+                    .padding(.top, 20)
+                    .padding(.bottom, 16)
+                    .padding(.horizontal, 24)
+                    .frame(maxWidth: .infinity)
+                    Color.clear
+                        .frame(height: 1)
+                        .id(Self.bottomOfThreadID)
                 }
-                .frame(maxWidth: Self.messageColumnWidth)
-                .padding(.top, 20)
-                .padding(.bottom, 8)
-                .padding(.horizontal, 24)
-                .frame(maxWidth: .infinity)
             }
+            .defaultScrollAnchor(.bottom)
             .onAppear {
-                scrollProxy.scrollTo(conversationStore.entries.last?.id, anchor: .bottom)
+                scrollToBottom(using: scrollProxy, animated: false)
             }
             .onChange(of: conversationStore.entries.count) { _, _ in
                 guard searchText.isEmpty else { return }
-                withAnimation {
-                    scrollProxy.scrollTo(conversationStore.entries.last?.id, anchor: .bottom)
+                scrollToBottom(using: scrollProxy, animated: true)
+            }
+            .onChange(of: conversationStore.entries.last?.clickyText) { _, _ in
+                // An answer that grows as it streams keeps its end in view.
+                guard searchText.isEmpty else { return }
+                scrollToBottom(using: scrollProxy, animated: false)
+            }
+        }
+    }
+
+    /// Scrolls to the very end once the newest message has its real
+    /// height (the lazy list only knows estimates until it's laid out).
+    private func scrollToBottom(using scrollProxy: ScrollViewProxy, animated: Bool) {
+        DispatchQueue.main.async {
+            if animated {
+                withAnimation(DottieMotion.page) {
+                    scrollProxy.scrollTo(Self.bottomOfThreadID, anchor: .bottom)
                 }
+            } else {
+                scrollProxy.scrollTo(Self.bottomOfThreadID, anchor: .bottom)
             }
         }
     }
@@ -190,16 +222,13 @@ struct HomeConversationView: View {
             Text("Hi, I\u{2019}m Dottie")
                 .dottieTextStyle(.title3)
                 .foregroundColor(DS.Colors.textPrimary)
-            Text("Ask me anything, or tell me what to do on your screen.")
-                .dottieTextStyle(.body)
-                .foregroundColor(DS.Colors.textSecondary)
-                .multilineTextAlignment(.center)
             VStack(spacing: 8) {
-                ForEach(Self.suggestedAsks, id: \.askText) { suggestedAsk in
+                ForEach(Array(Self.suggestedAsks.enumerated()), id: \.element.askText) { order, suggestedAsk in
                     HomeConversationSuggestedAskButton(systemImageName: suggestedAsk.systemImageName, askText: suggestedAsk.askText) {
                         typedMessage = suggestedAsk.askText
                         isComposerFocused = true
                     }
+                    .dottieAppear(order: order + 1)
                 }
             }
             .padding(.top, 12)
@@ -226,10 +255,7 @@ struct HomeConversationView: View {
             }
             HStack(spacing: 6) {
                 DottieIconButton(systemImageName: "photo", helpText: "Add a picture (or drop or paste one)", action: pickImages)
-                TextField(attachedImages.isEmpty
-                          ? "Ask Dottie anything, or tell her what to do"
-                          : "Say what it is, like \u{201C}this is my golden sword\u{201D}",
-                          text: $typedMessage)
+                TextField(attachedImages.isEmpty ? "Ask Dottie" : "What is it?", text: $typedMessage)
                     .textFieldStyle(.plain)
                     .dottieTextStyle(.body)
                     .foregroundColor(DS.Colors.textPrimary)
@@ -246,16 +272,16 @@ struct HomeConversationView: View {
             .onPasteCommand(of: [.image, .fileURL]) { providers in
                 loadImages(from: providers)
             }
-            Text(isListeningFromMicButton
-                 ? "Listening\u{2026} tap the mic again to send"
-                 : "Hold \(shortcutMonitor.talkHotkey.displayText) to talk \u{00B7} Return to send")
-                .dottieTextStyle(.caption)
-                .foregroundColor(DS.Colors.textTertiary)
+            if isListeningFromMicButton {
+                Text("Listening\u{2026} tap the mic again to send")
+                    .dottieTextStyle(.caption)
+                    .foregroundColor(DS.Colors.textTertiary)
+            }
         }
         .frame(maxWidth: Self.messageColumnWidth)
         .padding(.horizontal, 24)
-        .padding(.top, 12)
-        .padding(.bottom, 14)
+        .padding(.top, 10)
+        .padding(.bottom, 12)
         .frame(maxWidth: .infinity)
     }
 
@@ -278,7 +304,7 @@ struct HomeConversationView: View {
                                         .foregroundColor(.white)
                                         .background(Circle().fill(Color.black.opacity(0.6)))
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(DottiePressableStyle())
                                 .pointerCursor()
                                 .help("Take this picture off")
                                 .offset(x: 5, y: -5)
@@ -287,9 +313,6 @@ struct HomeConversationView: View {
                 }
                 .padding(.top, 6)
             }
-            Text("Dottie saves pictures and remembers them by name, so later you can say \u{201C}go grab that\u{201D}.")
-                .dottieTextStyle(.caption)
-                .foregroundColor(DS.Colors.textTertiary)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -308,7 +331,7 @@ struct HomeConversationView: View {
                 )
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(DottiePressableStyle())
         .pointerCursor()
         .help(isListeningFromMicButton ? "Send what you said" : "Talk (or hold \(shortcutMonitor.talkHotkey.displayText))")
         .accessibilityLabel(isListeningFromMicButton ? "Stop talking" : "Talk")
@@ -322,7 +345,7 @@ struct HomeConversationView: View {
                 .frame(width: 28, height: 28)
                 .background(Circle().fill(DS.Colors.accent.opacity(canSend ? 1 : 0.35)))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(DottiePressableStyle())
         .pointerCursor(isEnabled: canSend)
         .disabled(!canSend)
         .help("Send")
@@ -533,7 +556,7 @@ private struct HomeConversationDottieMessage: View {
         HStack(alignment: .top, spacing: 12) {
             DottieEyesBadge(size: 24, cornerRadius: 7)
             VStack(alignment: .leading, spacing: 8) {
-                Text(messageText)
+                Text(ConversationMarkdown.attributedText(from: messageText))
                     .dottieTextStyle(.body)
                     .foregroundColor(DS.Colors.textPrimary)
                     .textSelection(.enabled)
@@ -608,7 +631,7 @@ private struct HomeConversationSuggestedAskButton: View {
             )
             .contentShape(RoundedRectangle(cornerRadius: DSRadius.large, style: .continuous))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(DottiePressableStyle())
         .onHover { hovering in isHovered = hovering }
         .pointerCursor()
         .help("Put this ask in the box below")
@@ -637,8 +660,11 @@ struct HomeCopyableCodeRow: View {
                 Label(wasJustCopied ? "Copied" : "Copy", systemImage: wasJustCopied ? "checkmark" : "doc.on.doc")
                     .font(.system(size: 11, weight: .medium))
                     .foregroundColor(DS.Colors.textSecondary)
+                    // The copy icon turns into a tick and back.
+                    .contentTransition(.symbolEffect(.replace))
+                    .animation(DottieMotion.selection, value: wasJustCopied)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(DottiePressableStyle())
             .pointerCursor()
             .help("Copy to the clipboard")
         }

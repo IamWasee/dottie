@@ -715,10 +715,6 @@ struct HomeInstantLaneSettings: View {
                     .toggleStyle(.switch)
                     .disabled(!areInstantCommandsEnabled)
             }
-            Text("A small engine that runs on your Mac (no internet, about a tenth of a second) catches other ways of saying these, like “pop Safari open”, “kill Zoom” or “stop the song”, plus “remind me tomorrow at 7 pm to …” and “put lunch with Sam on my calendar Friday at noon”. It only acts when your words back it up; anything else goes to Dottie's thinking. When that can't be reached, it still does these on the Mac.")
-                .font(.system(size: 11))
-                .foregroundColor(DS.Colors.textTertiary)
-                .fixedSize(horizontal: false, vertical: true)
             if !needleStatusText.isEmpty {
                 Text(needleStatusText)
                     .font(.system(size: 11))
@@ -735,10 +731,6 @@ struct HomeInstantLaneSettings: View {
                     .toggleStyle(.switch)
                     .disabled(!areInstantCommandsEnabled || !isNeedleEnabled)
             }
-            Text("Only used when Speech Recognition isn't allowed for Dottie: a short push-to-talk ask is heard on your Mac (in English) so the instant lane still works.")
-                .font(.system(size: 11))
-                .foregroundColor(DS.Colors.textTertiary)
-                .fixedSize(horizontal: false, vertical: true)
 
             HStack {
                 Text("Learn shortcuts from what works")
@@ -749,10 +741,6 @@ struct HomeInstantLaneSettings: View {
                     .labelsHidden()
                     .toggleStyle(.switch)
             }
-            Text("When Dottie gets an ask done with direct actions (a page, keys, an Apple shortcut, a script, a smart home device), saying the same words again redoes it instantly. Say “when I say focus mode, quit Slack and open Notes” to name one yourself, or “minimize means command M” to teach a key.")
-                .font(.system(size: 11))
-                .foregroundColor(DS.Colors.textTertiary)
-                .fixedSize(horizontal: false, vertical: true)
 
             HStack {
                 Text(store.shortcuts.isEmpty ? "No shortcuts yet" : "\(store.shortcuts.count) saved")

@@ -239,7 +239,7 @@ private struct HomeCodeTreeRow: View {
                 )
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(DottiePressableStyle())
             .pointerCursor()
             .onHover { isHovered = $0 }
             .contextMenu {

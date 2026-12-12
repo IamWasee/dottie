@@ -70,9 +70,6 @@ struct HomeProfileView: View {
                         keepWorkingRow(job)
                     }
                 }
-                if !keepWorking.activeJobs.isEmpty {
-                    HomeMoreIntro(text: "Your Mac won\u{2019}t go to sleep on its own while these run. The screen can still turn off.")
-                }
                 if screenLock.isLocked {
                     Text("Your screen is locked: Dots keep going, and screen jobs wait until you unlock.")
                         .dottieTextStyle(.caption)
@@ -202,7 +199,7 @@ struct HomeProfileView: View {
             )
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(DottiePressableStyle())
         .pointerCursor(isEnabled: isUnlocked)
         .help(isUnlocked ? "Wear \(unlockable.name)" : "Unlocks at level \(unlockable.level)")
     }

@@ -63,7 +63,7 @@ enum DottieSelfKnowledge: DottieToolModule {
     static var voicePromptSection: String {
         let pageNames = HomeSpaceRootView.HomeSection.allCases.map { $0.rawValue.lowercased() }.joined(separator: ", ")
         var section = """
-        about yourself: you're dottie \(appVersion), a mac companion in the notch and the menu bar, with a home window (\(pageNames)). never guess about yourself, your settings or your state: use_tool about_me (action features, how_to, status, troubleshoot, open, guide, ask_permission, fix or switch_claude_account; about for the topic). when one of your own things fails, say so plainly and offer the fix.
+        about yourself: you're dottie \(appVersion), a mac companion in the notch and the menu bar, with a home window (\(pageNames)). never guess about yourself, your settings or your state: use_tool about_me (action features, how_to, status, troubleshoot, open, guide, ask_permission or fix; about for the topic). when one of your own things fails, say so plainly and offer the fix.
         """
         if isNewUser {
             section += "\nthis user is new to you: after your first answer, offer a quick tour of what you can do in a few words."
@@ -81,7 +81,7 @@ enum DottieSelfKnowledge: DottieToolModule {
     }
 
     private enum Action: String, CaseIterable {
-        case features, status, troubleshoot, how_to, open, guide, ask_permission, fix, switch_claude_account
+        case features, status, troubleshoot, how_to, open, guide, ask_permission, fix
     }
 
     private static func actions(for audience: DottieTool.Audience) -> [Action] {
@@ -90,7 +90,7 @@ enum DottieSelfKnowledge: DottieToolModule {
 
     private static func aboutMeTool(for audience: DottieTool.Audience) -> DottieTool {
         let actionNames = actions(for: audience).map(\.rawValue)
-        let description = "Dottie's knowledge of herself: her features, where every setting lives in her app, and her live state. Call it instead of guessing whenever the user asks what you can do, how to do something in Dottie, where a setting is, what version you are, what's missing or not working, or wants to be shown around or walked through your app. features: everything you can do and where. how_to: the best matching features for a question. status: live facts. troubleshoot: likely problems with their fixes (uses the self-check). open: open a Home page or Settings section. guide: walk them through a topic in your app step by step on screen. ask_permission: start macOS's permission prompt. fix: run a fix troubleshoot named (its id). switch_claude_account: sign Claude out and start a new sign-in so they can pick which Claude account helpers use (status says which one is in use now). Answer a \"how do i…\" in one sentence, then offer to show them (guide; next and stop work like any guide). When one of your own things fails (a missing permission, helpers not ready, phone not paired, an update waiting), say so plainly and offer the fix (troubleshoot, then ask_permission or fix). Asked what you can do: name three or four things in a sentence or two and offer a quick tour (guide with about \"tour\")."
+        let description = "Dottie's knowledge of herself: her features, where every setting lives in her app, and her live state. Call it instead of guessing whenever the user asks what you can do, how to do something in Dottie, where a setting is, what version you are, what's missing or not working, or wants to be shown around or walked through your app. features: everything you can do and where. how_to: the best matching features for a question. status: live facts. troubleshoot: likely problems with their fixes (uses the self-check). open: open a Home page or Settings section. guide: walk them through a topic in your app step by step on screen. ask_permission: start macOS's permission prompt. fix: run a fix troubleshoot named (its id). Answer a \"how do i…\" in one sentence, then offer to show them (guide; next and stop work like any guide). When one of your own things fails (a missing permission, helpers not ready, phone not paired, an update waiting), say so plainly and offer the fix (troubleshoot, then ask_permission or fix). Asked what you can do: name three or four things in a sentence or two and offer a quick tour (guide with about \"tour\")."
         return DottieTool(
             name: "about_me",
             description: description,
@@ -135,22 +135,7 @@ enum DottieSelfKnowledge: DottieToolModule {
         case .guide: return startWalkthrough(topic: about)
         case .ask_permission: return await askPermission(named: about)
         case .fix: return await applySelfCheckFix(named: about)
-        case .switch_claude_account: return switchClaudeAccount()
         }
-    }
-
-    /// Signs Claude out, starts a new sign-in and shows its panel in
-    /// Settings, where the user opens the link in a private window.
-    private static func switchClaudeAccount() -> String {
-        let mausBot = DottieMausBot.shared
-        guard mausBot.isSetUp, mausBot.claudeState != .notInstalled else {
-            return "the helper account isn't set up yet, so there's no account to switch. offer to show Settings → Helpers' engine (Set up)."
-        }
-        let previousEmail = mausBot.claudeAccount?.email
-        mausBot.switchClaudeAccount()
-        show(.settings("Helpers' engine"))
-        let previousAccountText = previousEmail.map { " (was \($0))" } ?? ""
-        return "signing the helper account out\(previousAccountText) and starting a new sign-in. Settings → Helpers is open: tell them in one line to click Open in a private window there and pick the account. helpers use the built-in engine until it's done."
     }
 }
 
@@ -194,8 +179,6 @@ extension DottieSelfKnowledge {
          ["permission", "access", "privacy", "allow"]),
         SettingsSection("Updates", "Check for updates automatically", "Updates: check for a new version and install it right here.",
          ["update", "version", "upgrade"]),
-        SettingsSection("Helpers' engine", "Run helpers on", "Helpers: whether helpers run on your own plan through MausBot, with Dottie's built-in engine as the backup.",
-         ["mausbot", "claude", "helper engine", "engine", "backup", "helpers settings"]),
         SettingsSection("Check everything", "Check everything", "Check everything: one button that tests every part I need and says what's wrong.",
          ["self check", "check", "test", "diagnose", "health"]),
         SettingsSection("Instant replays", "Instant replays", "Instant replays: screen jobs I remember and redo straight away.",
@@ -208,14 +191,12 @@ extension DottieSelfKnowledge {
          ["shortcut", "hotkey", "hotkeys", "keys", "keyboard shortcut", "circle", "type to ask", "fix text"]),
         SettingsSection("Everyday", "Focus mode", "Everyday: focus mode, what it blocks, and undoing the last folder cleanup.",
          ["focus", "focus mode", "block", "blocked", "cleanup", "clean up"]),
-        SettingsSection("Appearance", "Show Dottie in the notch", "Appearance: the notch, my blue cursor and its shape, and notifications.",
+        SettingsSection("Appearance", "Show Dottie in the notch", "Appearance: the notch, my cursor and notifications.",
          ["notch", "cursor", "look", "notifications", "notification"]),
         SettingsSection("Dictation", "Words to spell your way", "Dictation: hold to type with your voice, languages, and words to spell your way.",
          ["dictate", "language", "languages", "words", "spelling"]),
-        SettingsSection("Using your Mac", "Let Dots click and type without asking", "Using your Mac: whether Dots ask before they click and type, and the tips I learned.",
+        SettingsSection("Using your Mac", "Let Dots act without asking", "Using your Mac: whether Dots ask before they click and type, and the tips I learned.",
          ["computer use", "driver", "tips", "clicking", "use my mac"]),
-        SettingsSection("Connection", "Server", "Connection: the server that talks to the AI models for me.",
-         ["server", "worker", "secret", "internet"]),
         SettingsSection("History", "saved exchanges", "History: clear our saved conversation.",
          ["clear history", "clear conversation", "clear chat"])
     ]
@@ -433,7 +414,7 @@ extension DottieSelfKnowledge {
                 id: "talk",
                 title: "Talking to me",
                 keywords: ["talk", "speak", "push to talk", "ask", "hold", "listen", "hear", "voice"],
-                summary: "Hold \(talkKeys) and talk; let go and I answer out loud. I see your screen while you hold it, point at things with my blue cursor, and remember our conversation.",
+                summary: "Hold \(talkKeys) and talk; let go and I answer out loud. I see your screen while you hold it, point at things with my cursor, and remember our conversation.",
                 whereToFind: "Anywhere. Change the shortcut in Settings → Shortcuts.",
                 place: .settings("Shortcuts"),
                 steps: [
@@ -509,8 +490,8 @@ extension DottieSelfKnowledge {
                 id: "helpers",
                 title: "Helpers (Dots)",
                 keywords: ["helper", "helpers", "dot", "dots", "agent", "background", "research", "website", "build", "code", "routine", "routines", "delegate", "team"],
-                summary: "Helpers (Dots) work on their own in a folder on your Mac with a shell, files and the web: research, documents, code, whole websites. Ask me out loud or give one a task in Home → Dots. They tell you in the notch when they're done. They run on your own plan through MausBot when it's set up, with Dottie's built-in engine as the backup. Routines run tasks on a schedule, and a team splits a big job between several helpers.",
-                whereToFind: "Home → Dots. Which engine they run on: Settings → Helpers' engine.",
+                summary: "Helpers (Dots) work on their own in a folder on your Mac with a shell, files and the web: research, documents, code, whole websites. Ask me out loud or give one a task in Home → Dots. They tell you in the notch when they're done. Routines run tasks on a schedule, and a team splits a big job between several helpers.",
+                whereToFind: "Home → Dots.",
                 place: Place(section: .clickys),
                 steps: [
                     WalkStep(target: .page(.clickys), say: "This is Dots, your background helpers.", wait: .none),
@@ -667,37 +648,6 @@ extension DottieSelfKnowledge {
                     WalkStep(target: .text(["Your apps"]), say: "The ones you connected show up here.", wait: .none),
                     WalkStep(target: .text(["Command-line tools"]), say: "And these are tools I can install for the helpers.", wait: .none)
                 ]
-            ),
-            Feature(
-                id: "mausbot",
-                title: "Helpers on your own plan",
-                keywords: ["mausbot", "claude", "claude code", "engine", "backup", "gemini backup", "sign in", "limit", "paused", "account", "claude account", "switch account"],
-                summary: "Helpers can run on your own plan through MausBot, a free app I install for you in the background, at no extra cost. If your plan hits its limit or isn't signed in, they switch to my built-in engine by themselves and try your plan again later. Or pick the built-in engine only. It shows which account they use, and Use a different account switches it.",
-                whereToFind: "Settings → Helpers' engine.",
-                place: .settings("Helpers' engine"),
-                steps: [
-                    WalkStep(target: .text(["Run helpers on"]), say: "Pick what helpers run on here.", wait: .none),
-                    WalkStep(
-                        target: .text(["Set up"]),
-                        say: "Click Set up and I install the MausBot app and what it needs for you.",
-                        wait: .click,
-                        isNeeded: { DottieMausBot.shared.needsSetUp }
-                    ),
-                    WalkStep(
-                        target: .text(["Sign in"]),
-                        say: "Then click Sign in. Allow it once in your browser and I pick it up.",
-                        wait: .click,
-                        isNeeded: { DottieMausBot.shared.claudeState == .notSignedIn },
-                        secondsToWaitForNeed: 6
-                    ),
-                    WalkStep(
-                        target: .text(["Try my plan now"]),
-                        say: "Your plan is paused for now. Click Try my plan now to give it another go.",
-                        wait: .click,
-                        isNeeded: { DottieMausBot.shared.claudePausedUntil != nil }
-                    )
-                ],
-                doneLine: "That's it. Helpers use your plan when they can and my built-in engine when they can't."
             )
         ]
         return features
@@ -839,13 +789,12 @@ extension DottieSelfKnowledge {
             Feature(
                 id: "cursor",
                 title: "My cursor",
-                keywords: ["cursor", "blue cursor", "shape", "cat", "pet", "costume", "emoji", "roam", "walk around", "hide cursor"],
-                summary: "My blue cursor points at things. Say \"turn into a cat\" (any emoji works) and it can roam your screen like a pet. Keep it always visible or only while we talk, and pick a shape, in Settings → Appearance.",
+                keywords: ["cursor", "shape", "cat", "pet", "costume", "emoji", "roam", "walk around", "hide cursor"],
+                summary: "My cursor points at things. Say \"turn into a cat\" (any emoji works) and it can roam your screen like a pet. Keep it always visible or only while we talk in Settings → Appearance.",
                 whereToFind: "Settings → Appearance, or by voice.",
                 place: .settings("Appearance"),
                 steps: [
-                    WalkStep(target: .text(["Keep the blue cursor visible"]), say: "This keeps my cursor on screen. Off, it only shows while we talk.", wait: .none),
-                    WalkStep(target: .text(["Cursor shape"]), say: "Pick a shape here, or just tell me to turn into something.", wait: .none)
+                    WalkStep(target: .text(["Always show Dottie's cursor"]), say: "This keeps my cursor on screen. Off, it only shows while we talk.", wait: .none)
                 ]
             ),
             Feature(
@@ -934,17 +883,8 @@ extension DottieSelfKnowledge {
                 whereToFind: "Settings → Using your Mac.",
                 place: .settings("Using your Mac"),
                 steps: [
-                    WalkStep(target: .text(["Let Dots click and type without asking"]), say: "Switch this on to let Dots click and type without asking.", wait: .click)
+                    WalkStep(target: .text(["Let Dots act without asking"]), say: "Switch this on to let Dots click and type without asking.", wait: .click)
                 ]
-            ),
-            Feature(
-                id: "connection",
-                title: "My server",
-                keywords: ["server", "connection", "worker", "secret", "not working", "offline"],
-                summary: "The server that talks to the AI models for me (it holds the keys, so the app never sees them).",
-                whereToFind: "Settings → Connection.",
-                place: .settings("Connection"),
-                steps: [WalkStep(target: .text(["Server", "Server address"]), say: "This is my server.", wait: .none)]
             ),
             Feature(
                 id: "history",
@@ -1074,11 +1014,10 @@ extension DottieSelfKnowledge {
         lines.append("Voice: \(DottieKokoroVoices.chosenVoice().name) (on this Mac), personality \(companionManager.selectedPersonality.displayName).")
         lines.append(shortcutsDescription())
         lines.append(await helpersDescription())
-        lines.append(helperEngineDescription())
         lines.append("Phone: " + phoneDescription())
         lines.append(memoryAndModesDescription())
         lines.append(levelsDescription())
-        lines.append("Notch: \(companionManager.isNotchEnabled ? "shown" : "hidden"). Blue cursor: \(companionManager.isClickyCursorEnabled ? "always visible" : "only while you talk").")
+        lines.append("Notch: \(companionManager.isNotchEnabled ? "shown" : "hidden"). Cursor: \(companionManager.isClickyCursorEnabled ? "always visible" : "only while you talk").")
         lines.append(toolsDescription())
         lines.append("Smart home: \(companionManager.smartHome.promptSummary.isEmpty ? "nothing set up yet" : "set up").")
         lines.append("Server: \(serverDescription()).")
@@ -1124,25 +1063,6 @@ extension DottieSelfKnowledge {
         let askBarKeys = globalShortcuts.hotkey(for: .askBar)?.displayText ?? "off"
         let fixTextKeys = globalShortcuts.hotkey(for: .fixText)?.displayText ?? "off"
         return "Shortcuts: hold \(shortcutMonitor.talkHotkey.displayText) to talk, \(shortcutMonitor.dictationHotkey.displayText) to dictate (dictation \(isDictationOn ? "on" : "off")). Type to Dottie: \(askBarKeys). Fix selected text: \(fixTextKeys)."
-    }
-
-    private static func helperEngineDescription() -> String {
-        let mausBot = DottieMausBot.shared
-        guard mausBot.preference == .claudeWithBackup else {
-            return "Helper engine: built-in engine only."
-        }
-        var description = "Helper engine: your plan through MausBot, built-in engine as backup. MausBot: \(mausBot.mausBotStatusLine). Account: \(mausBot.claudeStatusLine)."
-        if mausBot.isDesktopAppHoldingWorkspace {
-            description += " The MausBot app is open; its workspace refuses Dottie's changes, so helpers use the built-in engine until it's quit."
-        }
-        if mausBot.isInstallingDesktopApp {
-            description += " Dottie is installing the MausBot app in the background right now (\(mausBot.busyText ?? "downloading"))."
-        }
-        if let pausedUntil = mausBot.claudePausedUntil {
-            let reason = mausBot.claudePauseReason ?? "Your plan is paused"
-            description += " \(reason): helpers use the built-in engine until \(pausedUntil.formatted(date: .omitted, time: .shortened))."
-        }
-        return description
     }
 
     private static func memoryAndModesDescription() -> String {
@@ -1233,8 +1153,7 @@ extension DottieSelfKnowledge {
     private static let selfCheckReuseSeconds: TimeInterval = 10 * 60
 
     /// The speed pack's self-check does the real testing (permissions,
-    /// server, Gemini, voice, microphone, screen, helpers' engine, MausBot,
-    /// Claude, phone). This adds what it doesn't look at and puts what
+    /// server, Gemini, voice, microphone, screen, helpers' engine, phone). This adds what it doesn't look at and puts what
     /// matches the question first.
     /// Helpers don't start a self-check (it listens to the microphone for a
     /// second); they get the last results.
@@ -1300,7 +1219,7 @@ extension DottieSelfKnowledge {
         }
         switch item.id {
         case "worker", "gemini", "live":
-            fix = "Settings → Connection for the server; if the models are busy, try again in a few seconds."
+            fix = "If the models are busy, try again in a few seconds."
             keywords += ["voice", "talk", "answer", "answers", "slow", "server", "working", "respond"]
         case "mic":
             keywords += ["hear", "voice", "talk", "sound", "microphone"]
@@ -1309,9 +1228,9 @@ extension DottieSelfKnowledge {
         case "cua":
             fix = "Settings → Using your Mac explains how to get the driver."
             keywords += ["helper", "helpers", "dots", "click", "type"]
-        case "runtime", "openmausbot", "claude":
-            if item.fix == nil { fix = "Settings → Helpers' engine." }
-            keywords += ["helper", "helpers", "dot", "dots", "mausbot", "claude", "task"]
+        case "runtime":
+            if item.fix == nil { fix = "Settings → Check everything → Set up." }
+            keywords += ["helper", "helpers", "dot", "dots", "task"]
         case "telegram":
             fix = "Home → Phone (about_me guide 'phone')."
             keywords += ["phone", "telegram", "text", "bot"]
@@ -1324,7 +1243,6 @@ extension DottieSelfKnowledge {
     /// Things the self-check doesn't test: Dottie's own settings and modes.
     private static func stateProblems() async -> [Problem] {
         settingAndHelperWaitProblems()
-            + helperEngineProblems()
             + shortcutFocusAndLockProblems()
             + connectedAppProblems()
             + updateProblems()
@@ -1366,46 +1284,6 @@ extension DottieSelfKnowledge {
                     text: "Dictation is switched off.",
                     fix: "Settings → Dictation, first switch.",
                     keywords: ["dictate", "dictation", "type"],
-                    isMajor: false
-                ))
-            }
-        }
-        return problems
-    }
-
-    /// Why helpers are on the Gemini backup instead of Claude.
-    private static func helperEngineProblems() -> [Problem] {
-        var problems: [Problem] = []
-        let mausBot = DottieMausBot.shared
-        if mausBot.preference == .claudeWithBackup {
-            if mausBot.isDesktopAppHoldingWorkspace {
-                problems.append(Problem(
-                    text: "The MausBot app is open, and its workspace doesn't take changes from me, so helpers use my built-in engine.",
-                    fix: "Quit the MausBot app; I run MausBot myself when a helper needs it.",
-                    keywords: ["helper", "helpers", "dots", "claude", "mausbot", "answering", "responding"],
-                    isMajor: false
-                ))
-            } else if let pausedUntil = mausBot.claudePausedUntil {
-                problems.append(Problem(
-                    text: "\(mausBot.claudePauseReason ?? "Your plan is paused"), so helpers use my built-in engine until \(pausedUntil.formatted(date: .omitted, time: .shortened)).",
-                    fix: "Settings → Helpers' engine → Try my plan now (about_me guide 'mausbot').",
-                    keywords: ["helper", "helpers", "dots", "claude", "mausbot", "slow", "gemini", "limit"],
-                    isMajor: false
-                ))
-            } else if mausBot.claudeState == .notSignedIn {
-                problems.append(Problem(
-                    text: "The helper account isn't signed in, so helpers use my built-in engine.",
-                    fix: "Settings → Helpers' engine → Sign in (about_me guide 'mausbot').",
-                    keywords: ["helper", "helpers", "dots", "claude", "mausbot", "sign"],
-                    isMajor: false
-                ))
-            } else if mausBot.hasLookedForMausBot && !mausBot.isSetUp {
-                problems.append(Problem(
-                    text: mausBot.isInstallingDesktopApp
-                        ? "I'm installing the MausBot app in the background. Until it's ready, helpers run on my built-in engine instead of your plan."
-                        : "MausBot isn't set up, so helpers run on my built-in engine instead of your plan.",
-                    fix: "Settings → Helpers' engine → Set up (about_me guide 'mausbot').",
-                    keywords: ["helper", "helpers", "dots", "claude", "mausbot"],
                     isMajor: false
                 ))
             }
