@@ -34,10 +34,6 @@ struct HomeSelfCheckSettings: View {
             ForEach(selfCheck.items) { item in
                 row(item)
             }
-            Text("Takes a few seconds. It listens to your microphone for one second and sends the AI models one tiny message.")
-                .font(.system(size: 11))
-                .foregroundColor(DS.Colors.textTertiary)
-                .fixedSize(horizontal: false, vertical: true)
         }
     }
 
@@ -128,10 +124,6 @@ struct HomeReplaySettings: View {
                     .pointerCursor()
                 }
             }
-            Text("When a screen job works, Dottie remembers its steps. Ask for the same thing again in the same app or site and she redoes it straight away, checking each step first. If the screen looks different, she works it out again.")
-                .font(.system(size: 11))
-                .foregroundColor(DS.Colors.textTertiary)
-                .fixedSize(horizontal: false, vertical: true)
         }
     }
 

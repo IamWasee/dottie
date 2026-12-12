@@ -17,7 +17,8 @@ import SwiftUI
 
 // MARK: - Text styles
 
-/// The plugin's text styles, all the system font (Figma used Inter as a stand-in for SF Pro).
+/// The plugin's sizes, in Dottie's own rounded type (SF Pro Rounded) so
+/// her text never looks like a stock Mac app's.
 enum DottieTextStyle {
     case caption
     case captionEmphasised
@@ -29,13 +30,13 @@ enum DottieTextStyle {
 
     var font: Font {
         switch self {
-        case .caption: return .system(size: 11)
-        case .captionEmphasised: return .system(size: 11, weight: .semibold)
-        case .body: return .system(size: 13)
-        case .bodyEmphasised: return .system(size: 13, weight: .semibold)
-        case .headline: return .system(size: 17, weight: .semibold)
-        case .title3: return .system(size: 20, weight: .semibold)
-        case .title1: return .system(size: 28, weight: .bold)
+        case .caption: return .system(size: 11, design: .rounded)
+        case .captionEmphasised: return .system(size: 11, weight: .semibold, design: .rounded)
+        case .body: return .system(size: 13, design: .rounded)
+        case .bodyEmphasised: return .system(size: 13, weight: .semibold, design: .rounded)
+        case .headline: return .system(size: 17, weight: .semibold, design: .rounded)
+        case .title3: return .system(size: 20, weight: .semibold, design: .rounded)
+        case .title1: return .system(size: 28, weight: .bold, design: .rounded)
         }
     }
 }
@@ -51,6 +52,32 @@ extension View {
 enum DottieSurfaceKind {
     case home
     case floating
+}
+
+// MARK: - Motion
+
+/// How Dottie's controls move, in one place so every click and page change
+/// feels the same: a quick squeeze while pressed that springs back, and a
+/// soft slide when a page or a selection changes.
+enum DottieMotion {
+    static let press = Animation.spring(response: 0.22, dampingFraction: 0.6)
+    static let hover = Animation.easeOut(duration: 0.12)
+    static let selection = Animation.spring(response: 0.3, dampingFraction: 0.82)
+    static let page = Animation.spring(response: 0.34, dampingFraction: 0.88)
+    /// How small a control gets while it's held down.
+    static let pressedScale: CGFloat = 0.96
+}
+
+/// A plain button that squeezes a little while pressed and springs back,
+/// for rows, chips and tiles that draw their own look.
+struct DottiePressableStyle: ButtonStyle {
+    var pressedScale: CGFloat = DottieMotion.pressedScale
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? pressedScale : 1)
+            .animation(DottieMotion.press, value: configuration.isPressed)
+    }
 }
 
 // MARK: - Buttons
@@ -95,8 +122,10 @@ private struct DottieKitButtonBody: View {
             )
             .opacity(kind == .primary && configuration.isPressed ? 0.85 : 1)
             .contentShape(RoundedRectangle(cornerRadius: DSRadius.small, style: .continuous))
+            .scaleEffect(configuration.isPressed ? DottieMotion.pressedScale : 1)
+            .animation(DottieMotion.press, value: configuration.isPressed)
             .onHover { hovering in isHovered = hovering }
-            .animation(.easeOut(duration: DS.Animation.fast), value: isHovered)
+            .animation(DottieMotion.hover, value: isHovered)
             .pointerCursor()
     }
 
@@ -188,6 +217,9 @@ private struct DottieIconButtonStyle: ButtonStyle {
                 RoundedRectangle(cornerRadius: DSRadius.small, style: .continuous)
                     .fill(backgroundColor(isPressed: configuration.isPressed))
             )
+            .scaleEffect(configuration.isPressed ? 0.92 : 1)
+            .animation(DottieMotion.press, value: configuration.isPressed)
+            .animation(DottieMotion.hover, value: isHovered)
     }
 
     private func backgroundColor(isPressed: Bool) -> Color {
@@ -229,8 +261,10 @@ struct DottieChip: View {
                 Capsule().stroke(isSelected ? Color.clear : DS.Colors.borderSubtle, lineWidth: 1)
             )
             .contentShape(Capsule())
+            .animation(DottieMotion.hover, value: isHovered)
+            .animation(DottieMotion.selection, value: isSelected)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(DottiePressableStyle())
         .onHover { hovering in isHovered = hovering }
         .pointerCursor()
     }
@@ -294,10 +328,10 @@ struct DottieToggle: View {
                     .frame(width: 13, height: 13)
                     .padding(.horizontal, 1)
             }
-            .animation(.easeOut(duration: DS.Animation.fast), value: isOn)
+            .animation(DottieMotion.selection, value: isOn)
             .contentShape(Capsule())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(DottiePressableStyle())
         .accessibilityLabel(accessibilityTitle)
         .accessibilityValue(isOn ? "On" : "Off")
         .pointerCursor()
@@ -314,7 +348,9 @@ struct DottieSegmentedControl: View {
             ForEach(Array(segmentTitles.enumerated()), id: \.offset) { segmentIndex, segmentTitle in
                 let isSelected = segmentIndex == selectedSegmentIndex
                 Button {
-                    selectedSegmentIndex = segmentIndex
+                    withAnimation(DottieMotion.selection) {
+                        selectedSegmentIndex = segmentIndex
+                    }
                 } label: {
                     Text(segmentTitle)
                         .dottieTextStyle(isSelected ? .bodyEmphasised : .body)
@@ -331,7 +367,7 @@ struct DottieSegmentedControl: View {
                         )
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(DottiePressableStyle())
                 .pointerCursor()
             }
         }
@@ -390,8 +426,10 @@ struct DottieSidebarItem: View {
                     .fill(isSelected ? DS.Colors.accentSubtle : (isHovered ? DS.Colors.surface2 : Color.clear))
             )
             .contentShape(RoundedRectangle(cornerRadius: DSRadius.small, style: .continuous))
+            .animation(DottieMotion.hover, value: isHovered)
+            .animation(DottieMotion.selection, value: isSelected)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(DottiePressableStyle(pressedScale: 0.97))
         .onHover { hovering in isHovered = hovering }
         .pointerCursor()
     }

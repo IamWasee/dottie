@@ -134,7 +134,7 @@ struct HomeSmartReplaysView: View {
             )
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(DottiePressableStyle())
         .pointerCursor()
     }
 }

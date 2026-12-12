@@ -28,7 +28,6 @@ struct HomePhoneView: View {
             HomePageHeader(title: "Phone")
             HomeMorePageColumn(contentWidth: 640) {
                 if !phoneBridge.isConnected {
-                    HomeMoreIntro(text: "Text Dottie from your phone with Telegram. Only your paired phone can use it, and the Mac has to be awake with Dottie running.")
                     connectCard
                     DottieKitButton(
                         title: isShowingOwnBotSetup ? "Hide my own Telegram bot" : "Use my own Telegram bot instead",
@@ -40,15 +39,12 @@ struct HomePhoneView: View {
                         ownBotSetupCard
                     }
                 } else if phoneBridge.pairedChatID == nil, phoneBridge.usesDottieBot {
-                    HomeMoreIntro(text: "Text Dottie from your phone with Telegram. Only your paired phone can use it, and the Mac has to be awake with Dottie running.")
                     pairingCard
                         .task { await phoneBridge.refreshPairingLinkIfOld() }
                     DottieKitButton(title: "Cancel", kind: .plain) { phoneBridge.disconnect() }
                 } else if phoneBridge.pairedChatID == nil {
-                    HomeMoreIntro(text: "Text Dottie from your phone with Telegram, through your own bot.")
                     ownBotPairingCard
                 } else {
-                    HomeMoreIntro(text: "Text Dottie from your phone with Telegram. A helper called Phone does the job on this Mac and texts you back.")
                     pairedGroup
                     awayGroup
                     latestMessages

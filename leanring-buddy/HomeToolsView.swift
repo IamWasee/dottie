@@ -299,7 +299,6 @@ private struct HomeConnectedAppsSection: View {
                 .pointerCursor()
                 .help("Adds the connectors your other assistant apps on this Mac already use")
             }
-            HomeHint("Apps marked \u{201C}sign in once\u{201D} work like connectors in other assistant apps: the first time, your browser opens the app's own sign-in page.")
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 220), spacing: 10, alignment: .top)], alignment: .leading, spacing: 10) {
                 ForEach(filteredPresets) { preset in
                     presetTile(preset)
@@ -355,7 +354,6 @@ private struct HomeConnectedAppsSection: View {
 
     private var customCard: some View {
         HomeCard(title: "Add your own") {
-            HomeHint("Any MCP server works. Type the command that starts it (like npx -y some-mcp-server) or its web address. Keys you type here are kept in your Mac's Keychain.")
             HStack {
                 TextField("Short name, like notes", text: $customName)
                     .textFieldStyle(.roundedBorder)
@@ -635,7 +633,6 @@ private struct HomeAddPresetSheet: View {
                 HomeHint("Filled in from your GitHub CLI sign-in, so there's nothing to copy. Just press Add.")
             }
             if preset.needsKey && (!hasSignInFirst || isShowingTokenFallback) {
-                HomeHint("Keys are kept in your Mac's Keychain, not in a file.")
             }
             if let problem {
                 Text(problem)
@@ -778,7 +775,6 @@ private struct HomeCommandLineToolsSection: View {
                         ProgressView().controlSize(.small)
                     }
                 }
-                HomeHint("Helpers can use any tool that's installed. \(cliTools.installedToolIDs.count) of \(DottieCLICatalog.all.count) are on this Mac.")
                 ForEach(filteredTools) { tool in
                     toolRow(tool)
                 }

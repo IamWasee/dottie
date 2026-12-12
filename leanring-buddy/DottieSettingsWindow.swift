@@ -42,7 +42,7 @@ enum DottieSettingsPage: String, CaseIterable, Identifiable {
     /// (which DottieSelfKnowledge also uses to open a section).
     var settingsGroupTitles: Set<String> {
         switch self {
-        case .account: return ["Helpers' engine"]
+        case .account: return []
         case .usageAndPlan: return [Self.usageGroupTitle]
         case .general: return ["Appearance", "Everyday", "Dictation", "Connection"]
         case .voice: return ["Voice"]
@@ -127,7 +127,8 @@ final class DottieSettingsWindowManager: NSObject, NSWindowDelegate {
             window.contentView = NSHostingView(rootView: DottieSettingsRootView(
                 companionManager: companionManager,
                 conversationStore: conversationStore
-            ))
+            )
+            .fontDesign(.rounded))
             window.center()
             window.delegate = self
             settingsWindow = window
@@ -282,7 +283,7 @@ private struct DottieSettingsSearchField: View {
                         .font(.system(size: 12))
                         .foregroundColor(DS.Colors.textTertiary)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(DottiePressableStyle())
                 .pointerCursor()
                 .help("Clear search")
             }
@@ -327,7 +328,7 @@ private struct DottieSettingsAccountRow: View {
             )
             .contentShape(RoundedRectangle(cornerRadius: DSRadius.medium, style: .continuous))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(DottiePressableStyle())
         .onHover { hovering in isHovered = hovering }
         .pointerCursor()
         .accessibilityLabel(Text("Account"))
@@ -389,7 +390,7 @@ private struct DottieSettingsGroupRow: View {
             )
             .contentShape(RoundedRectangle(cornerRadius: DSRadius.small, style: .continuous))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(DottiePressableStyle())
         .onHover { hovering in isHovered = hovering }
         .pointerCursor()
         .accessibilityLabel(Text(page.rawValue))
@@ -473,7 +474,7 @@ private struct DottieSettingsLinkRow: View {
             .background(isHovered ? DS.Colors.surface2 : Color.clear)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(DottiePressableStyle())
         .onHover { hovering in isHovered = hovering }
         .pointerCursor()
     }

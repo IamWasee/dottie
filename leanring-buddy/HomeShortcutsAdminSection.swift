@@ -89,7 +89,7 @@ struct DottieShortcutAdderRow: View {
                             .font(.system(size: 12))
                             .foregroundColor(DS.Colors.textTertiary)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(DottiePressableStyle())
                     .help("Clear the keys")
                     .pointerCursor()
                 }
@@ -140,7 +140,7 @@ struct DottieShortcutAdderRow: View {
             )
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(DottiePressableStyle())
         .help("Click, press the keys, then click the tick")
         .pointerCursor()
     }

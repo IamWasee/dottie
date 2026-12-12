@@ -10,8 +10,7 @@
 //  Checks: permissions, the Worker (and how quick it is), one tiny Gemini
 //  answer, a voice (Live) token, a second of microphone sound, reading the
 //  frontmost app with Accessibility, a screenshot, the bundled cua-driver,
-//  the helpers' runtime (plus the openmausbot and claude command-line
-//  tools if installed), the Telegram bridge, and Apple's on-device model.
+//  the helpers' runtime, the Telegram bridge, and Apple's on-device model.
 //
 
 import AppKit
@@ -287,75 +286,7 @@ final class DottieSelfCheck: ObservableObject {
                    detail: "Not set up yet. Helpers set it up the first time they run, or tap Set up.",
                    fix: .installHelperRuntime, fixLabel: "Set up"))
 
-        async let mausBotSearch = DottieSelfCheckProbes.findExecutable("openmausbot")
-        async let claudeSearch = DottieSelfCheckProbes.findExecutable("claude")
-        let foundMausBotURL = await mausBotSearch
-        let foundClaudeURL = await claudeSearch
-        if let mausBotURL = foundMausBotURL {
-            result.append(await checkMausBot(at: mausBotURL))
-        } else {
-            result.append(Item(id: "openmausbot", title: "openmausbot", level: .off, detail: "Not installed (optional)."))
-        }
-        if let claudeURL = foundClaudeURL {
-            let output = await DottieSelfCheckProbes.run(claudeURL, arguments: ["--version"], timeoutSeconds: 8)
-            let version = output?.output.trimmingCharacters(in: .whitespacesAndNewlines).components(separatedBy: .newlines).first ?? ""
-            result.append(Item(id: "claude", title: "claude", level: .good, detail: "Found at \(claudeURL.path)\(version.isEmpty ? "" : " (\(version.prefix(40)))")."))
-        } else {
-            result.append(Item(id: "claude", title: "claude", level: .off, detail: "Not installed (optional)."))
-        }
         return result
-    }
-
-    private static func checkMausBot(at executableURL: URL) async -> Item {
-        guard let output = await DottieSelfCheckProbes.run(executableURL, arguments: ["doctor", "--json"], timeoutSeconds: 20) else {
-            return Item(id: "openmausbot", title: "openmausbot", level: .warning, detail: "Found at \(executableURL.path), but its doctor check didn't finish.")
-        }
-        let text = output.output
-        if let jsonStart = text.firstIndex(where: { $0 == "{" || $0 == "[" }),
-           let jsonObject = try? JSONSerialization.jsonObject(with: Data(text[jsonStart...].utf8)) {
-            let (passed, failedNames) = doctorResults(in: jsonObject)
-            if let ok = (jsonObject as? [String: Any])?["ok"] as? Bool, failedNames.isEmpty {
-                return Item(id: "openmausbot", title: "openmausbot", level: ok ? .good : .warning,
-                            detail: ok ? "Its doctor says everything is fine." : "Its doctor found a problem. Run `openmausbot doctor` in Terminal to see it.")
-            }
-            if failedNames.isEmpty {
-                return Item(id: "openmausbot", title: "openmausbot", level: .good, detail: "Its doctor passed \(passed) check\(passed == 1 ? "" : "s").")
-            }
-            return Item(id: "openmausbot", title: "openmausbot", level: .warning,
-                        detail: "Its doctor found problems with: \(failedNames.prefix(4).joined(separator: ", ")).")
-        }
-        let firstLine = text.trimmingCharacters(in: .whitespacesAndNewlines).components(separatedBy: .newlines).first ?? ""
-        return Item(id: "openmausbot", title: "openmausbot", level: output.status == 0 ? .good : .warning,
-                    detail: output.status == 0 ? "Its doctor ran fine." : "Its doctor said: \(firstLine.prefix(120))")
-    }
-
-    /// Counts passed checks and names failed ones in a doctor report,
-    /// whatever its exact shape: entries with "ok", "passed" or "status".
-    private static func doctorResults(in jsonObject: Any) -> (passed: Int, failedNames: [String]) {
-        var passed = 0
-        var failedNames: [String] = []
-        func visit(_ value: Any, name: String?) {
-            if let dictionary = value as? [String: Any] {
-                let entryName = (dictionary["name"] as? String) ?? (dictionary["check"] as? String) ?? (dictionary["id"] as? String) ?? name
-                var verdict: Bool?
-                if let ok = (dictionary["ok"] as? Bool) ?? (dictionary["passed"] as? Bool) { verdict = ok }
-                if let status = (dictionary["status"] as? String)?.lowercased() {
-                    if ["ok", "pass", "passed", "good", "success"].contains(status) { verdict = true }
-                    if ["fail", "failed", "error", "missing", "bad"].contains(status) { verdict = false }
-                }
-                if let verdict, entryName != nil {
-                    if verdict { passed += 1 } else { failedNames.append(entryName ?? "something") }
-                    return
-                }
-                for (key, child) in dictionary where !(child is String) && !(child is NSNumber) {
-                    visit(child, name: key)
-                }
-            } else if let array = value as? [Any] {
-                for child in array { visit(child, name: nil) }
-            }
-        }
-        visit(jsonObject, name: nil)
-        return (passed, failedNames)
     }
 
     private func checkTelegram() -> Item {

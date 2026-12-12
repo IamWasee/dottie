@@ -22,12 +22,12 @@ nonisolated enum DottieCostCategory {
     /// Every category, with the files whose requests count toward it.
     static let filesByCategory: [String: [String]] = [
         "voice": ["DottieTalker", "GeminiAPI", "CompanionManager", "CompanionManager+ClassicVoice", "CompanionManager+TypedAndInstant"],
-        "screen_job_steps": ["DottieScreenTaskRunner", "DottieScreenJobClaudeBrain"],
+        "screen_job_steps": ["DottieScreenTaskRunner"],
         "screen_job_plan": ["DottieScreenJobGuesser", "DottieTaskGoal", "DottieJevTextPieces"],
         "jev": ["DottieJev", "DottieJevDriver"],
         "jev_advisor": ["DottieJevAdvisor"],
         "tv_jobs": ["DottieTVTaskRunner"],
-        "guides": ["DottieGuide", "DottieGuideBrain"],
+        "guides": ["DottieGuide"],
         "pointing": ["PointingRefiner", "PointingPrecision", "DottieReadClosely"],
         "drawing_and_teaching": ["DottieTeaching", "DottieSketchArtist", "DottieNotesBoard", "DottieCodeOnScreen"],
         "watch_and_learn": ["DottieWatchAndLearn"],

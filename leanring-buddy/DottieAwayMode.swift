@@ -282,7 +282,6 @@ enum DottieAwayModeTools: DottieToolModule {
 struct HomeWorkingAloneSettings: View {
     @ObservedObject private var awayMode = DottieAwayMode.shared
     @ObservedObject private var keepAwake = DottieKeepAwake.shared
-    @AppStorage(DottieScreenJobClaudeBrain.isEnabledDefaultsKey) private var screenJobsUseClaude = false
     @AppStorage(DottieScreenJobGuesser.isEnabledDefaultsKey) private var screenJobsGuessFirst = true
     @AppStorage(DottieWorkRoutes.helpersCanUseHomeFoldersDefaultsKey) private var helpersCanUseHomeFolders = true
     @AppStorage(DottieMacActions.alwaysAllowsScriptsDefaultsKey) private var alwaysAllowsScripts = false
@@ -295,31 +294,21 @@ struct HomeWorkingAloneSettings: View {
             ))
             .toggleStyle(.switch)
             .pointerCursor()
-            hint("Dottie keeps working while you're gone. Questions, and anything that pays, sends, posts or deletes, go to your phone (Home → Phone) with Allow and Deny buttons. Text \u{201C}report\u{201D} to see what she's done.")
             Toggle("Keep the screen on while Dottie works", isOn: $keepAwake.keepsScreenOnWhileWorking)
                 .toggleStyle(.switch)
                 .pointerCursor()
-            hint("While a screen job, a helper, a 24/7 job, meeting notes, a gameplay recording, typing or away mode runs, the screen doesn't dim, the screensaver doesn't start and the Mac doesn't lock itself, so Dottie can keep using it. A screensaver that's already on is closed when work starts. If you lock the Mac yourself, she can't see past the lock (no app can): screen jobs wait and your phone gets a text, everything else carries on.")
-            Toggle("Keep my Mac awake all the time while Dottie is open", isOn: $keepAwake.keepsAwakeAlways)
+            Toggle("Always keep my Mac awake", isOn: $keepAwake.keepsAwakeAlways)
                 .toggleStyle(.switch)
                 .pointerCursor()
-            hint("Even when she isn't working on anything: the screen stays on and the screensaver and auto-lock never start until you quit Dottie or turn this off.")
-            Toggle("Screen jobs think on your helper plan", isOn: $screenJobsUseClaude)
+            Toggle("Guess steps before looking", isOn: $screenJobsGuessFirst)
                 .toggleStyle(.switch)
                 .pointerCursor()
-            hint("Off by default. Uses your helper plan through MausBot; each step can wait up to 20 s for it, then Dottie's built-in engine takes over.")
-            Toggle("Guess the steps first, look only when a guess misses", isOn: $screenJobsGuessFirst)
-                .toggleStyle(.switch)
-                .pointerCursor()
-            hint("Menus, shortcuts and buttons are tried by name before any screenshot is sent, since most apps are laid out the way everyone knows.")
             Toggle("Helpers can use my Documents, Desktop and Downloads", isOn: $helpersCanUseHomeFolders)
                 .toggleStyle(.switch)
                 .pointerCursor()
-            hint("They still ask before deleting or overwriting your files. Takes effect the next time Dottie opens.")
             Toggle("Run scripts without asking", isOn: $alwaysAllowsScripts)
                 .toggleStyle(.switch)
                 .pointerCursor()
-            hint("Off: Dottie asks before a script that runs a command, types keys, writes a file, sends or deletes (on your phone in away mode). On: she just does it. \u{201C}Always allow\u{201D} in that question turns this on.")
             HStack {
                 Text(awayMode.log.isEmpty ? "Nothing logged yet" : "\(awayMode.log.count) things logged")
                     .font(.system(size: 12))
@@ -330,12 +319,5 @@ struct HomeWorkingAloneSettings: View {
                     .pointerCursor()
             }
         }
-    }
-
-    private func hint(_ text: String) -> some View {
-        Text(text)
-            .font(.system(size: 11))
-            .foregroundColor(DS.Colors.textTertiary)
-            .fixedSize(horizontal: false, vertical: true)
     }
 }

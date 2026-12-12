@@ -86,7 +86,7 @@ final class DottieVoiceTools {
     /// Gemini's vision models are trained to point in.
     private static let pointAtElementFunctionDeclaration: [String: Any] = [
         "name": "point_at_element",
-        "description": "Fly the user's blue companion cursor to a specific UI element visible in the most recent screen frame. Use it whenever pointing at something on screen would help: a button, menu, field, icon, or area the user is asking about. Call it at most once per answer, before or while you speak.",
+        "description": "Fly Dottie's cursor to a specific UI element visible in the most recent screen frame. Use it whenever pointing at something on screen would help: a button, menu, field, icon, or area the user is asking about. Call it at most once per answer, before or while you speak.",
         "parameters": [
             "type": "OBJECT",
             "properties": [

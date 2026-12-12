@@ -47,7 +47,6 @@ struct HomeProjectsView: View {
                 }
             }
             HomeMorePageColumn(contentWidth: 720) {
-                HomeMoreIntro(text: "Everything your Dots make lives in a project: its own folder, with a PROJECT.md of what\u{2019}s done and what\u{2019}s left. Say \u{201C}work on the café site again\u{201D} and the work goes back into the same one.")
 
                 if projects.projects.isEmpty {
                     DottieEmptyState(
@@ -228,7 +227,6 @@ struct HomePicturesView: View {
                 DottieKitButton(title: "Add a picture", systemImageName: "plus", kind: .primary) { choosePicture() }
             }
             HomeMorePageColumn {
-                HomeMoreIntro(text: "Pictures Dottie remembers by name. Say what each one is and where it\u{2019}s from, and when you ask her to \u{201C}grab the golden sword\u{201D} she knows what to look for on the screen.")
 
                 if newPictureData != nil {
                     newPictureCard
@@ -279,7 +277,7 @@ struct HomePicturesView: View {
             )
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(DottiePressableStyle())
         .pointerCursor()
     }
 

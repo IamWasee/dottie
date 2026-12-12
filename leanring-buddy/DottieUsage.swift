@@ -5,8 +5,7 @@
 //  Counts the tokens Dottie spends, per area, so changes that are meant to
 //  save tokens can be judged on real numbers instead of estimates. Gemini
 //  reports usage on each answer (usageMetadata, and Gemini CLI's result
-//  stats); Claude helper turns are counted as turns and time, since
-//  MausBot doesn't report tokens. Also keeps how long voice answers take
+//  stats). Also keeps how long voice answers take
 //  to start, so saving tokens never quietly makes Dottie slower.
 //
 //  Kept per day in UserDefaults, last 14 days. Shown in Settings → Usage.
@@ -26,6 +25,7 @@ final class DottieUsage: ObservableObject {
         case pointing = "Pointing and teaching"
         case memory = "Memory"
         case geminiHelpers = "Helpers on GLM"
+        /// Only in days saved before helpers had one engine.
         case claudeHelpers = "Helpers on Claude"
         case otherGemini = "Other model calls"
 
@@ -33,7 +33,7 @@ final class DottieUsage: ObservableObject {
         var displayName: String {
             switch self {
             case .geminiHelpers: return "Helpers (built in)"
-            case .claudeHelpers: return "Helpers (your plan)"
+            case .claudeHelpers: return "Helpers (old)"
             case .otherGemini: return "Other"
             default: return rawValue
             }
@@ -334,7 +334,7 @@ struct HomeUsageSettings: View {
                     .font(.system(size: 12))
                     .foregroundColor(DS.Colors.textSecondary)
             }
-            ForEach(DottieUsage.Area.allCases, id: \.self) { area in
+            ForEach(DottieUsage.Area.allCases.filter { $0 != .claudeHelpers }, id: \.self) { area in
                 if let areaTotals = totals.areas[area] {
                     row(area: area, areaTotals: areaTotals)
                 }
@@ -356,10 +356,6 @@ struct HomeUsageSettings: View {
                             .foregroundColor(DS.Colors.textSecondary)
                     }
                 }
-                Text("Estimated from the tokens each model reported and the prices set on the Worker. Models without a price set count as answers only.")
-                    .font(.system(size: 11))
-                    .foregroundColor(DS.Colors.textTertiary)
-                    .fixedSize(horizontal: false, vertical: true)
             }
             dailyReport
             claudeCallMeter
@@ -375,10 +371,6 @@ struct HomeUsageSettings: View {
                         .foregroundColor(DS.Colors.textSecondary)
                 }
             }
-            Text("Tokens used in each area. Helpers on your plan are counted in turns, since MausBot doesn't report tokens.")
-                .font(.system(size: 11))
-                .foregroundColor(DS.Colors.textTertiary)
-                .fixedSize(horizontal: false, vertical: true)
         }
     }
 
@@ -402,10 +394,6 @@ struct HomeUsageSettings: View {
             ForEach(Array(calls.suffix(8).reversed().enumerated()), id: \.offset) { _, call in
                 meterRow("\(call.date.formatted(date: .omitted, time: .shortened)) · \(call.area)", DottieSpendMeter.callDetailText(call))
             }
-            Text("The newest \(calls.count) thinking calls from this Mac. The account's own console also counts calls from the release checks.")
-                .font(.system(size: 11))
-                .foregroundColor(DS.Colors.textTertiary)
-                .fixedSize(horizontal: false, vertical: true)
         }
     }
 
@@ -487,10 +475,6 @@ struct HomeUsageSettings: View {
     }
 
     private func detailText(area: DottieUsage.Area, areaTotals: DottieUsage.AreaTotals) -> String {
-        if area == .claudeHelpers {
-            let minutes = Int((areaTotals.seconds / 60).rounded())
-            return "\(areaTotals.requests) turn\(areaTotals.requests == 1 ? "" : "s"), \(minutes) min"
-        }
         return "\(Self.compactCount(areaTotals.inputTokens)) in, \(Self.compactCount(areaTotals.outputTokens)) out"
     }
 

@@ -292,7 +292,7 @@ struct HomeAppsSheKnowsView: View {
                 }
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(DottiePressableStyle())
             .pointerCursor()
 
             if isOpen {
@@ -489,7 +489,7 @@ private struct HomeKnownPlaceRow: View {
             )
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(DottiePressableStyle())
         .onHover { hovering in isHovered = hovering }
         .pointerCursor()
     }

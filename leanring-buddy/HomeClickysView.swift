@@ -204,7 +204,7 @@ private struct HomeDotRow: View {
             )
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(DottiePressableStyle())
         .onHover { hovering in isHovered = hovering }
         .pointerCursor()
     }
@@ -232,7 +232,7 @@ struct HomeDotPage: View {
     static func dotState(of agent: ClickyAgent, in clickyRoster: ClickyRoster) -> HomeDotsPlan.DotState {
         HomeDotsPlan.dotState(
             isRunning: clickyRoster.isRunning(agent),
-            isWaitingForTheUser: clickyRoster.pendingMausBotApproval(for: agent) != nil || clickyRoster.pendingComputerUseRequest(for: agent) != nil,
+            isWaitingForTheUser: clickyRoster.pendingComputerUseRequest(for: agent) != nil,
             latestMessageKind: HomeDotsPlan.latestMessageKind(in: clickyRoster.transcriptsByAgentID[agent.id] ?? [])
         )
     }

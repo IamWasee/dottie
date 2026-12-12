@@ -112,6 +112,7 @@ final class NotchWindowManager {
             notchWidth: geometry.notchWidth,
             notchHeight: geometry.notchHeight
         )
+        .fontDesign(.rounded)
         let hostingView = NSHostingView(rootView: rootView)
         hostingView.wantsLayer = true
         hostingView.layer?.backgroundColor = .clear

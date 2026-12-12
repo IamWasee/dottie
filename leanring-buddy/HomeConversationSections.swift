@@ -204,7 +204,7 @@ private struct HomeNotesPageCard: View {
                 )
                 .contentShape(RoundedRectangle(cornerRadius: DSRadius.large, style: .continuous))
             }
-            .buttonStyle(.plain)
+            .buttonStyle(DottiePressableStyle())
             .pointerCursor()
             .help("Open this notes page")
             .overlay(alignment: .topTrailing) {

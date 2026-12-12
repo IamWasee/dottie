@@ -182,7 +182,6 @@ final class DottieGuide {
     func stop() -> Bool {
         guard let guideTask else { return false }
         guideTask.cancel()
-        DottieGuideBrain.shared.stop()
         resumeStepWait(with: .timedOut)
         finish(spokenGoodbye: nil)
         return true
@@ -713,20 +712,7 @@ final class DottieGuide {
     ) async -> [Step]? {
         let frontmostApp = NSWorkspace.shared.frontmostApplication?.localizedName ?? "unknown"
         let stepInstruction = Self.instruction(goal: goal, mode: mode, history: history, remainingRounds: remainingRounds, frontmostApp: frontmostApp, howToText: howToText)
-        // Claude Sonnet first (the user's Claude plan); Gemini when it
-        // isn't there or is too slow.
-        if let claudeAnswer = await DottieGuideBrain.shared.askClaude(
-            systemInstruction: Self.systemInstruction,
-            stepInstruction: stepInstruction,
-            screenshotJPEG: screen.jpegData,
-            screenshotPixelSize: CGSize(width: screen.image.width, height: screen.image.height)
-        ), let steps = Self.parseSteps(from: claudeAnswer, screen: screen), !steps.isEmpty {
-            return steps
-        }
-        if Task.isCancelled { return nil }
         let requestBody: [String: Any] = [
-            // Groq first when Claude isn't there (the Worker asks it for
-            // pixels and hands back box_2d); Gemini when Groq can't answer.
             "provider": "groq",
             "model": DottieModelPicker.shared.pick(.normal),
             "systemInstruction": ["parts": [["text": Self.systemInstruction]]],

@@ -236,7 +236,7 @@ struct HomeSkillsView: View {
                             .dottieTextStyle(selectedCategory == category ? .bodyEmphasised : .body)
                             .foregroundColor(selectedCategory == category ? DS.Colors.accentText : DS.Colors.textSecondary)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(DottiePressableStyle())
                     .pointerCursor()
                 }
             }
@@ -397,7 +397,7 @@ struct HomeSkillsView: View {
                             DottieDotLogo(identity: clickyRoster.dotIdentity(for: agent), size: 22)
                                 .opacity(isOn ? 1 : 0.25)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(DottiePressableStyle())
                         .pointerCursor()
                         .help(isOn ? "\(agent.name) uses it. Click to take it away." : "Give it to \(agent.name)")
                     }

@@ -4,10 +4,8 @@
 //
 //  Background agents ("Clickys"). You can spin up named agents that work on
 //  a task in their own folder while you keep going, and report back in the
-//  notch when they finish. Each turn runs on Claude through
-//  OpenMausBot when it's set up (DottieMausBotRuntime, each helper is a
-//  MausBot bot), and on Gemini CLI (GeminiCLIAgentRuntime) otherwise or
-//  when Claude's plan runs out. This file owns the list of agents, their
+//  notch when they finish. Each turn runs on Dottie's built-in engine
+//  (GeminiCLIAgentRuntime). This file owns the list of agents, their
 //  workspaces on disk and their transcripts.
 //
 //  On disk, under ~/Library/Application Support/Dottie/Dots/:
@@ -46,45 +44,25 @@ struct ClickyAgent: Codable, Identifiable, Equatable {
     /// Dottie's second brain (see DottieBrain): one per Mac, with the
     /// user's chosen folders and the memory folder.
     var isBrain: Bool?
-    /// The helper's bot in OpenMausBot, when it runs on Claude.
-    var mausBotID: String?
-    var mausBotName: String?
-    /// Fingerprint of what the bot was last given (instructions, skills,
-    /// folder), so it's only updated when something changed.
-    var mausBotSpecHash: String?
-    /// "claude", "gemini", or "gemini-backup" (Claude was meant to take the
-    /// turn and couldn't): the engine its latest turn ran on.
-    var lastHelperEngine: String?
     /// The chat with the user starts a fresh conversation, with a short
     /// handover, after a long break or many turns, so each turn doesn't
     /// re-read a long history (see ClickyRoster.mainChatConversation).
     var mainSessionTurnCount: Int?
     var mainSessionLastTurnAt: Date?
-    /// The MausBot thread of the chat with the user, once known.
-    var claudeMainThreadID: String?
-    /// Which engine the user picked for this helper in Home → Helpers:
-    /// "claude", "groq" or "gemini". Nil follows the Settings choice and
-    /// Dottie's own routing.
-    var engineChoice: String?
     /// The logo it wears in the revamp (shape and colour). Dots made before
     /// it existed get one when the roster loads.
     var dotIdentity: DottieDotIdentity?
 }
 
-/// Which conversation a helper turn continues, on each engine.
+/// Which conversation a helper turn continues.
 struct ClickyTurnConversation {
     var geminiSessionID: UUID
     var isFirstGeminiTurn: Bool
-    /// Gemini didn't hear the recent chat (a fresh session, or Claude ran
-    /// the last turns), so the turn starts with it.
+    /// The engine didn't hear the recent chat (a fresh session), so the
+    /// turn starts with it.
     var geminiNeedsHandover: Bool
-    /// MausBot's --task: "current", "new" or a thread ID.
-    var claudeConversation: String
-    var claudeNeedsHandover: Bool
     /// Set for a routine run, which keeps its own conversation.
     var routineID: UUID?
-    /// Easy work (routine checks) stays on Gemini.
-    var mayUseClaude: Bool
 }
 
 struct ClickyAgentTranscriptItem: Codable, Identifiable, Equatable {
@@ -98,7 +76,7 @@ struct ClickyAgentTranscriptItem: Codable, Identifiable, Equatable {
         case computerUseRequest
         /// Marks the start of a scheduled routine run (see ClickyRoutines).
         case routineRun
-        /// A Claude helper stopped for an approval or a question in MausBot.
+        /// Kept only so chats saved before helpers had one engine still load.
         case needsApproval
     }
 
@@ -161,8 +139,6 @@ final class ClickyRoster: ObservableObject {
     let routineStore: ClickyRoutineStore
 
     private let runtime = GeminiCLIAgentRuntime()
-    /// Claude turns through OpenMausBot (see DottieMausBot).
-    private let mausBotRuntime = DottieMausBotRuntime()
     /// Tasks sent to a Dot while it was busy, oldest first. The next one
     /// starts when its turn ends.
     @Published private(set) var queuedMessagesByAgentID: [UUID: [String]] = [:]
@@ -195,7 +171,6 @@ final class ClickyRoster: ObservableObject {
         GeminiCLIAgentRuntime.prepareCLIHome(at: cliHomeURL, skillLibraryURL: skillLibrary.libraryURL, helperToolInstructions: DottieToolRegistry.helperPromptSections)
         loadRoster()
         startRoutineScheduler()
-        DottieMausBot.shared.warmUpAfterLaunch()
     }
 
     // MARK: - Agents
@@ -273,7 +248,6 @@ final class ClickyRoster: ObservableObject {
     func deleteAgent(_ agent: ClickyAgent) {
         queuedMessagesByAgentID[agent.id] = nil
         stopAgent(agent)
-        mausBotRuntime.cancelFollowUp(agentID: agent.id)
         agents.removeAll { $0.id == agent.id }
         transcriptsByAgentID[agent.id] = nil
         recentlyDeletedAgentNames.removeAll { $0.caseInsensitiveCompare(agent.name) == .orderedSame }
@@ -393,7 +367,7 @@ final class ClickyRoster: ObservableObject {
     /// request, so a short handover is far cheaper and loses little.
     private func mainChatConversation(for agent: ClickyAgent, messageText: String, isComputerUseApproved: Bool) -> ClickyTurnConversation {
         let lastMainTurnAt = agent.mainSessionLastTurnAt ?? agent.lastActivityAt
-        let hasConversation = agent.hasStartedSession || agent.claudeMainThreadID != nil || agent.lastHelperEngine == "claude"
+        let hasConversation = agent.hasStartedSession
         let isQuietOrLong = Date().timeIntervalSince(lastMainTurnAt) > Self.mainSessionIdleSecondsBeforeFreshStart
             || (agent.mainSessionTurnCount ?? 0) >= Self.mainSessionTurnsBeforeFreshStart
         let startsFresh = hasConversation && isQuietOrLong
@@ -401,13 +375,12 @@ final class ClickyRoster: ObservableObject {
         guard let agentIndex = agents.firstIndex(where: { $0.id == agent.id }) else {
             return ClickyTurnConversation(
                 geminiSessionID: agent.sessionID, isFirstGeminiTurn: !agent.hasStartedSession, geminiNeedsHandover: false,
-                claudeConversation: "current", claudeNeedsHandover: false, routineID: nil, mayUseClaude: true
+                routineID: nil
             )
         }
         if startsFresh {
             agents[agentIndex].sessionID = UUID()
             agents[agentIndex].hasStartedSession = false
-            agents[agentIndex].claudeMainThreadID = nil
             agents[agentIndex].mainSessionTurnCount = 0
         }
         agents[agentIndex].mainSessionTurnCount = (agents[agentIndex].mainSessionTurnCount ?? 0) + 1
@@ -415,55 +388,12 @@ final class ClickyRoster: ObservableObject {
         saveRoster()
         let currentAgent = agents[agentIndex]
 
-        let claudeConversation: String
-        if startsFresh {
-            claudeConversation = "new"
-        } else if let claudeMainThreadID = currentAgent.claudeMainThreadID {
-            claudeConversation = claudeMainThreadID
-        } else if routineStore.routines(for: agent.id).contains(where: { $0.claudeThreadID != nil }) {
-            // A routine's thread may be the bot's open one by now.
-            claudeConversation = "new"
-        } else {
-            claudeConversation = "current"
-        }
-        let previousEngine = currentAgent.lastHelperEngine
-        let isContinuingClaudeWork = !startsFresh && previousEngine == "claude"
         return ClickyTurnConversation(
             geminiSessionID: currentAgent.sessionID,
             isFirstGeminiTurn: !currentAgent.hasStartedSession,
-            geminiNeedsHandover: startsFresh || previousEngine == "claude",
-            claudeConversation: claudeConversation,
-            claudeNeedsHandover: claudeConversation == "new"
-                || (previousEngine != nil && previousEngine != "claude")
-                || (previousEngine == nil && currentAgent.hasStartedSession),
-            routineID: nil,
-            mayUseClaude: isContinuingClaudeWork || !Self.isEasyWorkForGemini(
-                agent: currentAgent,
-                messageText: messageText,
-                isComputerUseApproved: isComputerUseApproved
-            )
+            geminiNeedsHandover: startsFresh,
+            routineID: nil
         )
-    }
-
-    /// Words that mean real building or multi-step work, which goes to
-    /// Claude when it's set up.
-    private static let buildingWords = [
-        "build", "make", "create", "write", "code", "app", "website", "site", "script",
-        "fix", "debug", "refactor", "project", "research", "analy", "plan", "design",
-        "report", "deploy", "automate", "organize", "organise", "set up", "setup"
-    ]
-
-    /// Easy work stays on Gemini to save the Claude subscription: the
-    /// Brain's quick answers, turns that click on screen (Claude helpers
-    /// can't), and short asks that aren't building anything. A follow-up in
-    /// a chat Claude is already working in stays with Claude.
-    private static func isEasyWorkForGemini(agent: ClickyAgent, messageText: String, isComputerUseApproved: Bool) -> Bool {
-        if agent.isBrain == true || isComputerUseApproved {
-            return true
-        }
-        let lowercasedMessage = messageText.lowercased()
-        let mentionsBuilding = buildingWords.contains { lowercasedMessage.contains($0) }
-        return messageText.count <= 160 && !mentionsBuilding
     }
 
     /// Routine runs keep their own conversations, so the chat with the user
@@ -530,45 +460,13 @@ final class ClickyRoster: ObservableObject {
         if agent.name == DottieCodeWorkspace.coderHelperName {
             additionalDirectoryURLs += DottieCodeWorkspace.shared.roots.map(\.url)
         }
-        let claudeSpec = mausBotSpec(for: agent, extraFolderURLs: additionalDirectoryURLs)
-        // What was said before, for an engine that didn't hear it.
+        // What was said before, for a fresh session that didn't hear it.
         let conversationContext = recentConversationContext(forAgentID: agentID)
-
-        // The engine the user picked for this helper wins over the routing.
-        let engineChoice = self.agent(withID: agentID)?.engineChoice
-        let mayUseClaude: Bool
-        switch engineChoice {
-        case "claude": mayUseClaude = true
-        // "groq" and "gemini" are older saved choices; both mean GLM now.
-        case "glm", "groq", "gemini": mayUseClaude = false
-        // Automatic is GLM: Claude only when the user picks it for this
-        // helper (celly's call, so helpers don't spend her Claude plan).
-        default: mayUseClaude = false
-        }
-        // The Worker sends every helper turn on this route to GLM.
+        // The Worker sends every helper turn on this route to the helpers' model.
         let workerRoute = "/gemini"
 
         Task { [weak self] in
             guard let self else { return }
-            if mayUseClaude, await self.runTurnOnClaudeIfPossible(
-                agent: agent,
-                spec: claudeSpec,
-                message: fullMessageForAgent,
-                conversation: conversation,
-                conversationContext: conversationContext,
-                isChosenByUser: engineChoice == "claude"
-            ) {
-                self.finishTurn(agentID: agentID)
-                return
-            }
-            // A routine run doesn't change which engine the chat is on.
-            // "gemini-backup" only when Claude was meant to take this turn
-            // and couldn't, so the badge doesn't call planned Gemini work a
-            // backup.
-            if routineID == nil {
-                let claudeWasWanted = mayUseClaude && (engineChoice == "claude" || DottieMausBot.shared.preference == .claudeWithBackup)
-                self.setLastHelperEngine(claudeWasWanted ? "gemini-backup" : "glm", forAgentID: agentID)
-            }
             let geminiMessage = conversation.geminiNeedsHandover ? conversationContext + fullMessageForAgent : fullMessageForAgent
             do {
                 try await self.runTurnOnGeminiCLI(
@@ -732,7 +630,6 @@ final class ClickyRoster: ObservableObject {
     func stopAgent(_ agent: ClickyAgent) {
         guard isRunning(agent) else { return }
         runtime.stopTurn(agentID: agent.id)
-        mausBotRuntime.stopTurn(agentID: agent.id)
         appendTranscriptItem(.status, text: "Stopped", to: agent.id)
     }
 
@@ -801,14 +698,7 @@ final class ClickyRoster: ObservableObject {
             // ended), so say what happened and how to carry on. A helper set
             // to Groq falls back to Gemini whenever a step is too big for
             // Groq, so naming only one of them would mislead.
-            let finishedAgentForMessage = agent(withID: agentID)
-            let engineName: String
-            if finishedAgentForMessage?.lastHelperEngine == "claude" {
-                engineName = "Your helper plan"
-            } else {
-                engineName = "Dottie's built-in engine"
-            }
-            appendTranscriptItem(.error, text: "Stopped before finishing: \(engineName) stopped answering partway, maybe because it was busy. Send \"carry on\" to pick up where it left off.", to: agentID)
+            appendTranscriptItem(.error, text: "Stopped partway. Send \"carry on\" to pick up where it left off.", to: agentID)
         }
         saveTranscript(for: agentID)
 
@@ -845,7 +735,7 @@ final class ClickyRoster: ObservableObject {
         let finalItem = foundNothingNew ? nil : transcriptsByAgentID[agentID]?
             .last { $0.kind == .assistant || $0.kind == .error || $0.kind == .needsApproval }
         let finalReply = finalItem.map { item in
-            item.kind == .needsApproval ? "Needs your OK in MausBot: \(item.text)" : item.text
+            item.text
         } ?? ""
         onAgentTurnFinished?(ClickyAgentTurnResult(
             agent: finishedAgent,
@@ -1036,9 +926,6 @@ final class ClickyRoster: ObservableObject {
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
                     self?.runDueRoutines()
-                    // Hourly at most: idle helper bots are paused so MausBot's
-                    // nightly memory run skips them (DottieMausBotIdlePause).
-                    Task { await DottieMausBotIdlePause.shared.pauseIdleBotsIfDue() }
                 }
             }
         }
@@ -1084,8 +971,7 @@ final class ClickyRoster: ObservableObject {
         }
     }
 
-    /// Starts a routine run in the routine's own conversation, on Gemini
-    /// (24/7 jobs, which build things, may run on Claude).
+    /// Starts a routine run in the routine's own conversation.
     private func startRoutineRun(routineID: UUID) {
         guard let routine = routineStore.routine(withID: routineID),
               let agent = agent(withID: routine.agentID),
@@ -1117,10 +1003,7 @@ final class ClickyRoster: ObservableObject {
                 geminiSessionID: geminiSessionID,
                 isFirstGeminiTurn: currentRoutine.hasStartedGeminiSession != true,
                 geminiNeedsHandover: false,
-                claudeConversation: currentRoutine.claudeThreadID ?? "new",
-                claudeNeedsHandover: false,
-                routineID: routineID,
-                mayUseClaude: currentRoutine.keepWorking != nil
+                routineID: routineID
             )
         )
     }
@@ -1227,27 +1110,6 @@ final class ClickyRoster: ObservableObject {
         ]
         if let settingsData = try? JSONSerialization.data(withJSONObject: geminiSettings, options: [.prettyPrinted, .sortedKeys]) {
             DottieFileSaver.save(settingsData, to: agentWorkspaceURL.appendingPathComponent(".gemini/settings.json"))
-        }
-    }
-
-    /// Keeps connected apps' full tool descriptions out of every Claude
-    /// step. With ENABLE_TOOL_SEARCH on, Claude Code sends only a list of
-    /// tool names; the helper looks a tool up and loads its description
-    /// when a task needs it. Without it, every step of every helper carried
-    /// every connector's tools (about 47k tokens a step on a Mac with ten
-    /// connectors), which is most of why helper steps were slow. MausBot
-    /// keeps project settings, so the helper's own folder carries it.
-    fileprivate static func ensureClaudeToolSearch(inWorkspace agentWorkspaceURL: URL) {
-        let claudeSettingsFolderURL = agentWorkspaceURL.appendingPathComponent(".claude", isDirectory: true)
-        let claudeSettingsFileURL = claudeSettingsFolderURL.appendingPathComponent("settings.json")
-        var settingsObject = (try? JSONSerialization.jsonObject(with: Data(contentsOf: claudeSettingsFileURL))) as? [String: Any] ?? [:]
-        var environmentSettings = settingsObject["env"] as? [String: Any] ?? [:]
-        guard environmentSettings["ENABLE_TOOL_SEARCH"] == nil else { return }
-        environmentSettings["ENABLE_TOOL_SEARCH"] = "true"
-        settingsObject["env"] = environmentSettings
-        try? FileManager.default.createDirectory(at: claudeSettingsFolderURL, withIntermediateDirectories: true)
-        if let settingsData = try? JSONSerialization.data(withJSONObject: settingsObject, options: [.prettyPrinted, .sortedKeys]) {
-            DottieFileSaver.save(settingsData, to: claudeSettingsFileURL)
         }
     }
 
@@ -1389,170 +1251,9 @@ final class ClickyRoster: ObservableObject {
     }
 }
 
-// MARK: - Claude through OpenMausBot
+// MARK: - Turn bookkeeping
 
 extension ClickyRoster {
-    /// Runs the turn on Claude when MausBot is ready and Claude is chosen.
-    /// Returns true when the turn was handled there (finished, stopped, or
-    /// waiting for the user in MausBot); false sends it to Gemini CLI, after
-    /// a note in the chat when Claude was expected and couldn't take it.
-    fileprivate func runTurnOnClaudeIfPossible(
-        agent: ClickyAgent,
-        spec: DottieMausBotSpec,
-        message: String,
-        conversation: ClickyTurnConversation,
-        conversationContext: String,
-        isChosenByUser: Bool = false
-    ) async -> Bool {
-        let agentID = agent.id
-        let launcher: DottieMausBotLauncher
-        switch await DottieMausBot.shared.readinessForHelperTurn(isChosenByUser: isChosenByUser) {
-        case .skip:
-            return false
-        case .fallback(let reason):
-            noteClaudeFallback(reason, agentID: agentID)
-            return false
-        case .ready(let readyLauncher):
-            launcher = readyLauncher
-        }
-
-        Self.ensureClaudeToolSearch(inWorkspace: URL(fileURLWithPath: spec.workspacePath, isDirectory: true))
-
-        var currentSpec = spec
-        for attempt in 0..<2 {
-            let identity: DottieMausBotIdentity
-            switch await mausBotRuntime.ensureBot(for: currentSpec, launcher: launcher) {
-            case .failure(let reason):
-                noteClaudeFallback(reason, agentID: agentID)
-                return false
-            case .success(let readyIdentity):
-                identity = readyIdentity
-            }
-            rememberMausBot(identity, forAgentID: agentID)
-
-            // A fresh bot (second attempt) starts a new thread too.
-            let claudeMessage = conversation.claudeNeedsHandover || attempt > 0
-                ? conversationContext + message
-                : message
-            let routineID = conversation.routineID
-            if routineID == nil {
-                setLastHelperEngine("claude", forAgentID: agentID)
-            }
-
-            let claudeTurnStartedAt = Date()
-            let outcome = await mausBotRuntime.runTurn(
-                agentID: agentID,
-                botID: identity.botID,
-                message: claudeMessage,
-                conversation: attempt == 0 ? conversation.claudeConversation : "new",
-                launcher: launcher,
-                onConversationStarted: { [weak self] threadID in
-                    self?.rememberClaudeThread(threadID, agentID: agentID, routineID: routineID)
-                }
-            ) { [weak self] event in
-                self?.handleClaudeEvent(event, agentID: agentID)
-            }
-            DottieUsage.shared.record(
-                area: .claudeHelpers,
-                inputTokens: 0,
-                outputTokens: 0,
-                seconds: Date().timeIntervalSince(claudeTurnStartedAt)
-            )
-
-            switch outcome {
-            case .finished(let succeeded, let errorText):
-                lastTurnSucceededByAgentID[agentID] = succeeded
-                if !succeeded, let errorText {
-                    appendTranscriptItem(.error, text: errorText, to: agentID)
-                }
-                return true
-            case .stopped:
-                return true
-            case .needsInput(let question, let threadID, let since):
-                lastTurnSucceededByAgentID[agentID] = true
-                appendTranscriptItem(.needsApproval, text: question, to: agentID)
-                startClaudeFollowUp(agentID: agentID, botID: identity.botID, threadID: threadID, since: since, launcher: launcher)
-                return true
-            case .stillRunning(let threadID, let since):
-                lastTurnSucceededByAgentID[agentID] = true
-                appendTranscriptItem(.status, text: "Still working on it in MausBot. The answer will show up here.", to: agentID)
-                startClaudeFollowUp(agentID: agentID, botID: identity.botID, threadID: threadID, since: since, launcher: launcher)
-                return true
-            case .botMissing where attempt == 0:
-                // Deleted in MausBot: make a fresh bot and try once more.
-                forgetMausBot(forAgentID: agentID)
-                currentSpec = mausBotSpec(for: self.agent(withID: agentID) ?? agent, extraFolderURLs: [])
-                continue
-            case .botMissing:
-                noteClaudeFallback(.engineProblem("the bot is missing"), agentID: agentID)
-                return false
-            case .fallback(let reason):
-                noteClaudeFallback(reason, agentID: agentID)
-                return false
-            }
-        }
-        return false
-    }
-
-    /// Claude's events go to the same transcript handling as Gemini's,
-    /// except the end of the turn, which runTurnOnClaudeIfPossible reads
-    /// from MausBot's own verdict (and which mustn't mark a Gemini session
-    /// as started).
-    private func handleClaudeEvent(_ event: GeminiCLIAgentEvent, agentID: UUID) {
-        switch event {
-        case .finished, .sessionStarted:
-            markGettingStartedDone(agentID: agentID)
-        default:
-            handleRuntimeEvent(event, agentID: agentID)
-        }
-    }
-
-    private func noteClaudeFallback(_ reason: DottieClaudeFallbackReason, agentID: UUID) {
-        DottieMausBot.shared.pauseClaude(for: reason)
-        appendTranscriptItem(.status, text: reason.noteForTranscript, to: agentID, persist: false)
-        if case .engineProblem(let detail) = reason {
-            DottieLog.warning("⚠️ Claude helper turn moved to Gemini: \(detail)")
-        }
-    }
-
-    /// Keeps listening after the turn paused in MausBot, and adds what it
-    /// finally says as if the turn had just finished.
-    private func startClaudeFollowUp(agentID: UUID, botID: String, threadID: String, since: Double, launcher: DottieMausBotLauncher) {
-        mausBotRuntime.followUp(agentID: agentID, botID: botID, threadID: threadID, since: since, launcher: launcher) { [weak self] result in
-            self?.finishClaudeFollowUp(agentID: agentID, result: result)
-        }
-    }
-
-    private func finishClaudeFollowUp(agentID: UUID, result: DottieMausBotFollowUpResult) {
-        guard let followedAgent = agent(withID: agentID), !isRunning(followedAgent) else { return }
-        if let replyText = result.replyText {
-            appendTranscriptItem(.assistant, text: replyText, to: agentID)
-        } else if !result.succeeded, let errorText = result.errorText {
-            appendTranscriptItem(.error, text: errorText, to: agentID)
-        } else {
-            return
-        }
-        applyRoutineBlocksInLastReply(agentID: agentID)
-        let computerUseRequest = moveComputerUseRequestOutOfLastReply(agentID: agentID)
-        passInstallToolRequestFromLastReply(agentID: agentID)
-        if let agentIndex = agents.firstIndex(where: { $0.id == agentID }) {
-            agents[agentIndex].hasUnreadReply = true
-            agents[agentIndex].lastActivityAt = Date()
-            saveRoster()
-        }
-        saveTranscript(for: agentID)
-        guard let finishedAgent = agent(withID: agentID) else { return }
-        let finalReply = transcriptsByAgentID[agentID]?.last { $0.kind == .assistant || $0.kind == .error }?.text ?? ""
-        onAgentTurnFinished?(ClickyAgentTurnResult(
-            agent: finishedAgent,
-            finalReply: finalReply,
-            succeeded: result.succeeded,
-            computerUseRequest: computerUseRequest,
-            routineTitle: nil
-        ))
-        postHelperFinished(agent: finishedAgent, result: finalReply, succeeded: result.succeeded)
-    }
-
     /// Tells listeners (episodic memory, XP) a helper task is done, once
     /// per finished task, whichever engine ran it.
     fileprivate func postHelperFinished(agent finishedAgent: ClickyAgent, result: String, succeeded: Bool) {
@@ -1569,8 +1270,7 @@ extension ClickyRoster {
                 "task": taskText,
                 "result": result,
                 "summary": String(result.prefix(400)),
-                "succeeded": succeeded,
-                "engine": finishedAgent.lastHelperEngine ?? "gemini"
+                "succeeded": succeeded
             ]
         )
     }
@@ -1584,132 +1284,7 @@ extension ClickyRoster {
         transcriptsByAgentID[agentID] = transcript
     }
 
-    /// The user's engine pick for one helper (nil: automatic).
-    func setEngineChoice(_ engineChoice: String?, forAgentID agentID: UUID) {
-        guard let agentIndex = agents.firstIndex(where: { $0.id == agentID }) else { return }
-        agents[agentIndex].engineChoice = engineChoice
-        saveRoster()
-    }
-
-    fileprivate func setLastHelperEngine(_ engineName: String, forAgentID agentID: UUID) {
-        guard let agentIndex = agents.firstIndex(where: { $0.id == agentID }),
-              agents[agentIndex].lastHelperEngine != engineName else { return }
-        agents[agentIndex].lastHelperEngine = engineName
-        saveRoster()
-    }
-
-    /// The thread a Claude turn ran in, so the next turn continues it.
-    fileprivate func rememberClaudeThread(_ threadID: String, agentID: UUID, routineID: UUID?) {
-        if let routineID {
-            routineStore.recordClaudeThread(threadID, routineID: routineID)
-            return
-        }
-        guard let agentIndex = agents.firstIndex(where: { $0.id == agentID }),
-              agents[agentIndex].claudeMainThreadID != threadID else { return }
-        agents[agentIndex].claudeMainThreadID = threadID
-        saveRoster()
-    }
-
-    private func rememberMausBot(_ identity: DottieMausBotIdentity, forAgentID agentID: UUID) {
-        guard let agentIndex = agents.firstIndex(where: { $0.id == agentID }) else { return }
-        let currentAgent = agents[agentIndex]
-        guard currentAgent.mausBotID != identity.botID
-                || currentAgent.mausBotName != identity.botName
-                || currentAgent.mausBotSpecHash != identity.specHash else { return }
-        agents[agentIndex].mausBotID = identity.botID
-        agents[agentIndex].mausBotName = identity.botName
-        agents[agentIndex].mausBotSpecHash = identity.specHash
-        saveRoster()
-    }
-
-    private func forgetMausBot(forAgentID agentID: UUID) {
-        guard let agentIndex = agents.firstIndex(where: { $0.id == agentID }) else { return }
-        agents[agentIndex].mausBotID = nil
-        agents[agentIndex].mausBotName = nil
-        agents[agentIndex].mausBotSpecHash = nil
-        saveRoster()
-    }
-
-    // MARK: Bot instructions
-
-    /// What the helper's bot is given: the same standing instructions Gemini
-    /// CLI reads from AGENTS.md, minus what MausBot does its own way (web
-    /// search, computer use), plus the folders it may use.
-    fileprivate func mausBotSpec(for agent: ClickyAgent, extraFolderURLs: [URL]) -> DottieMausBotSpec {
-        let agentWorkspaceURL = workspaceURL(for: agent)
-        var folderURLs = extraFolderURLs
-        if folderURLs.isEmpty {
-            folderURLs = [skillLibrary.libraryURL] + sharedFolderURLs
-                + (agent.isBrain == true ? [DottieBrain.defaultBrainFolderURL] + (brainFolderURLsProvider?() ?? []) : [])
-        }
-        let folderLines = folderURLs.map { "- `\($0.path)`" }.joined(separator: "\n")
-        let helperToolSection = DottieToolRegistry.helperPromptSections
-        let instructionSections = [
-            Self.agentInstructions(for: agent),
-            """
-            ## Your folder and notes
-
-            Your folder is `\(agentWorkspaceURL.path)` (you start there). `AGENTS.md` in it starts with the same instructions you already have here, then your standing notes under its `## Notes` heading. When you start a task, read just the notes (`sed -n '/^## Notes/,$p' AGENTS.md`), not the whole file, and add short notes there about the user's preferences and what you learned, so you remember them next time.
-
-            Other folders you may use:
-            \(folderLines)
-
-            """,
-            """
-            # Using the Mac
-
-            You don't click or type on the screen yourself; Dottie does that. When a task needs an app or a website rather than files, use the command-line ways below (AppleScript, Shortcuts, `open`, fetching pages). If it truly needs clicking on screen, finish everything else and end your reply with a <SCREEN_JOB> block (see "Getting it done"); Dottie does those steps and sends you the result.
-
-            """,
-            DottieWorkRoutes.helperInstructions,
-            ClickySkillLibrary.globalAgentInstructions(libraryURL: skillLibrary.libraryURL),
-            ClickyRoutinePrompts.globalAgentInstructions,
-            DottieBrowser.agentInstructions,
-            helperToolSection
-        ]
-        let instructions = instructionSections
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { !$0.isEmpty }
-            .joined(separator: "\n\n")
-        let enabledSkillNames = Set(agent.enabledSkillNames ?? [])
-        // Building and Mac-app instructions, read only when a task needs them.
-        let builtInSkillFileURLs = DottieBuiltInSkills.write(
-            DottieBuiltInSkills.skills(includesComputerUse: false),
-            into: cliHomeURL.appendingPathComponent("claude-helper-skills", isDirectory: true)
-        )
-        let skillFiles = skillLibrary.skills
-            .filter { FileManager.default.fileExists(atPath: $0.skillFileURL.path) }
-            .map { (path: $0.skillFileURL.path, isEnabled: enabledSkillNames.contains($0.name)) }
-            + builtInSkillFileURLs.map { (path: $0.path, isEnabled: true) }
-        let title = agent.isBrain == true
-            ? "Dottie's second brain"
-            : (agent.purpose.isEmpty ? "One of Dottie's helpers" : agent.purpose)
-        return DottieMausBotSpec(
-            helperName: agent.name,
-            title: title,
-            instructions: instructions,
-            workspacePath: agentWorkspaceURL.path,
-            skillFiles: skillFiles,
-            // The Brain's answers are read out loud right away: keep it quick.
-            // Other helpers think at medium: Claude's default effort spent
-            // most of each step thinking, which made helpers feel stuck,
-            // and their everyday jobs don't need it.
-            effort: agent.isBrain == true ? "low" : "medium",
-            knownBotID: agent.mausBotID,
-            knownBotName: agent.mausBotName,
-            knownSpecHash: agent.mausBotSpecHash
-        )
-    }
-
     // MARK: For Home
-
-    /// What the helper is waiting for the user to OK in MausBot, if anything.
-    func pendingMausBotApproval(for agent: ClickyAgent) -> String? {
-        guard !isRunning(agent),
-              let lastItem = transcriptsByAgentID[agent.id]?.last(where: { $0.kind != .tool && $0.kind != .status }),
-              lastItem.kind == .needsApproval else { return nil }
-        return lastItem.text
-    }
 
     /// The line a helper card shows: the step it's on while working, else
     /// the start of its latest message.
@@ -1717,9 +1292,6 @@ extension ClickyRoster {
         let transcript = transcriptsByAgentID[agent.id] ?? []
         if isRunning(agent) {
             return transcript.last { $0.kind == .tool }?.text ?? "Getting started…"
-        }
-        if let approval = pendingMausBotApproval(for: agent) {
-            return "Needs your OK: \(approval)"
         }
         if pendingComputerUseRequest(for: agent) != nil {
             return "Wants to use your Mac"

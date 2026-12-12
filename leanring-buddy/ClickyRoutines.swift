@@ -65,7 +65,6 @@ struct ClickyRoutine: Codable, Identifiable, Equatable {
     /// over only the last report.
     var geminiSessionID: UUID?
     var hasStartedGeminiSession: Bool?
-    var claudeThreadID: String?
     var runsInCurrentSession: Int?
     /// The previous run's answer, trimmed, handed to a fresh session.
     var lastRunReport: String?
@@ -353,7 +352,7 @@ final class ClickyRoutineStore: ObservableObject {
     /// Whether this run should start a fresh conversation for the routine.
     func startsFreshSession(routineID: UUID) -> Bool {
         guard let routine = routine(withID: routineID) else { return true }
-        let hasConversation = routine.hasStartedGeminiSession == true || routine.claudeThreadID != nil
+        let hasConversation = routine.hasStartedGeminiSession == true
         return !hasConversation || (routine.runsInCurrentSession ?? 0) >= Self.runsPerRoutineSession
     }
 
@@ -364,7 +363,6 @@ final class ClickyRoutineStore: ObservableObject {
         guard let routineIndex = routines.firstIndex(where: { $0.id == routineID }) else { return freshSessionID }
         routines[routineIndex].geminiSessionID = freshSessionID
         routines[routineIndex].hasStartedGeminiSession = false
-        routines[routineIndex].claudeThreadID = nil
         routines[routineIndex].runsInCurrentSession = 0
         save()
         return freshSessionID
@@ -373,13 +371,6 @@ final class ClickyRoutineStore: ObservableObject {
     func recordGeminiSessionStarted(routineID: UUID) {
         guard let routineIndex = routines.firstIndex(where: { $0.id == routineID }) else { return }
         routines[routineIndex].hasStartedGeminiSession = true
-        save()
-    }
-
-    func recordClaudeThread(_ threadID: String, routineID: UUID) {
-        guard let routineIndex = routines.firstIndex(where: { $0.id == routineID }),
-              routines[routineIndex].claudeThreadID != threadID else { return }
-        routines[routineIndex].claudeThreadID = threadID
         save()
     }
 
@@ -542,10 +533,9 @@ enum ClickyRoutinePrompts {
         let routineLines = agentRoutines.map { routine in
             "- \"\(routine.title)\": \(routine.cadenceDescription)\(routine.isPaused ? " (paused)" : ""). Task: \(routine.task)"
         }
-        // Claude helpers also see MausBot's own triggers; these are Dottie's,
-        // and only a <ROUTINE> block changes them.
+        // Only a <ROUTINE> block changes these.
         return "[Your current routines (the title is the handle you use to change one):\n" + routineLines.joined(separator: "\n")
-            + "\nThese are Dottie's routines, not MausBot triggers or cron jobs. To stop, pause or resume one, end your reply with "
+            + "\nThese are Dottie's routines, not cron jobs. To stop, pause or resume one, end your reply with "
             + "<ROUTINE>{\"action\":\"delete\",\"title\":\"<its title>\"}</ROUTINE> (or \"pause\" / \"resume\").]"
     }
 

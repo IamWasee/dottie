@@ -89,18 +89,6 @@ struct ScreenJobDragTests {
         #expect(description.contains("checkbox"), "tells the model never to tick a box to move something")
     }
 
-    /// Claude's pixel boxes become the drag's 0-1000 boxes, drop spot included.
-    @Test func claudesPixelBoxesBecomeTheDragsBoxes() throws {
-        let converted = DottieScreenJobClaudeBrain.argumentsWithGeminiBoxes(
-            ["box_px": [100, 50, 200, 100], "to_box_px": [500, 300, 700, 400], "label": "Read 4A to Saturday"],
-            screenshotPixelSize: CGSize(width: 1000, height: 1000)
-        )
-        let toBox = try #require(converted["to_box_2d"] as? [Double])
-        #expect(toBox == [300, 500, 400, 700])
-        #expect(converted["box_2d"] != nil)
-        #expect(converted["label"] as? String == "Read 4A to Saturday")
-    }
-
     @Test func workingOutAPathIsQuick() {
         let startedAt = Date()
         var pointCount = 0
