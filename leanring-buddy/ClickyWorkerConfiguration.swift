@@ -124,9 +124,11 @@ enum ClickyWorkerConfiguration {
     /// What Gemini CLI and the Gemini passthrough send as their "API key":
     /// the shared secret (any placeholder works without one) with the
     /// install id after it. The Worker checks the first part, counts under
-    /// the second, and swaps in the real key.
+    /// the second, and swaps in the real key. This copy's version goes on
+    /// the end for the minimum version gate.
     static var passthroughAPIKey: String {
         (appSharedSecret ?? "clicky-worker") + ":" + installIdentifier
+            + DottieMinimumVersionPlan.passthroughKeySuffix(versionToSend: DottieMinimumVersionGate.versionToSend)
     }
 
     static func url(forRoute routePath: String) -> URL {
@@ -163,7 +165,7 @@ enum ClickyWorkerConfiguration {
     }
 
     /// Adds the shared-secret header when one is configured, this install's
-    /// id, and what the request is for (DottieCostCategory, from the file
+    /// id, this copy's version (the minimum version gate), and what the request is for (DottieCostCategory, from the file
     /// that made it). Every request to the Worker goes through here so none
     /// of them is ever forgotten.
     static func applyAuthenticationHeaders(to request: inout URLRequest, callerFile: String = #fileID) {
@@ -171,6 +173,7 @@ enum ClickyWorkerConfiguration {
             request.setValue(appSharedSecret, forHTTPHeaderField: "x-clicky-secret")
         }
         request.setValue(installIdentifier, forHTTPHeaderField: "x-dottie-install")
+        request.setValue(DottieMinimumVersionGate.versionToSend, forHTTPHeaderField: DottieMinimumVersionPlan.appVersionHeaderName)
         request.setValue(DottieCostCategory.category(forCallerFile: callerFile), forHTTPHeaderField: DottieCostCategory.headerName)
     }
 }

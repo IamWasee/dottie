@@ -12,6 +12,8 @@ import { chatAnswer, fakeFetch, jsonAnswer, sseJSON } from "./helpers";
  * check that the routes still fit together.
  */
 const BOT_TOKEN = "123456:journey-bot-token";
+/** The copy of Dottie these journeys play: the oldest one wrangler.toml still answers. */
+const CURRENT_APP_VERSION = (workerBindings as unknown as Env).MINIMUM_APP_VERSION || "1.0.0";
 
 /** wrangler.toml's own settings and bindings, plus made-up keys. */
 function deployedEnv(overrides: Partial<Env> = {}): Env {
@@ -31,7 +33,9 @@ function appCaller(env: Env, callerAddress = newCallerAddress()) {
     const hasBody = options.body !== undefined;
     const request = new Request(`https://worker.test${path}`, {
       method: options.method ?? (hasBody ? "POST" : "GET"),
-      headers: { "cf-connecting-ip": callerAddress, ...options.headers },
+      // The app sends its version on its own requests; Gemini CLI can only
+      // send a key, so a helper's version rides at the end of that instead.
+      headers: { "cf-connecting-ip": callerAddress, ...(path.startsWith("/gemini/") ? {} : { "x-dottie-app-version": CURRENT_APP_VERSION }), ...options.headers },
       body: hasBody ? JSON.stringify(options.body) : undefined,
     });
     return worker.fetch(request, env);
@@ -55,7 +59,7 @@ describe("opening Dottie", () => {
     const callWorker = appCaller(deployedEnv());
     const calls = fakeFetch([]);
 
-    expect(await (await callWorker("/health")).json()).toEqual({ ok: true, app: "dottie", hasModelKey: false });
+    expect(await (await callWorker("/health")).json()).toEqual({ ok: true, app: "dottie", hasModelKey: false, minimumAppVersion: CURRENT_APP_VERSION });
     const configuration = (await (await callWorker("/config")).json()) as Record<string, unknown>;
     expect(configuration.claude).toBe("off");
     expect(configuration.chatModel).toBeUndefined();
@@ -140,7 +144,7 @@ describe("a screen job and a helper on the paid models", () => {
     expect((await sseJSON(screenStep)).candidates[0].content.parts[0].functionCall).toMatchObject({ name: "click", args: { box_2d: [1, 2, 3, 4] } });
 
     const helperCalls = fakeFetch([["api.z.ai", chatAnswer({ content: "Site built." })]]);
-    const helperTurn = await callWorker("/gemini/v1beta/models/gemini-3.8-flash:generateContent", { body: { contents: [userText("build my site")] } });
+    const helperTurn = await callWorker("/gemini/v1beta/models/gemini-3.8-flash:generateContent", { body: { contents: [userText("build my site")] }, headers: { "x-goog-api-key": `the-cli-key:v${CURRENT_APP_VERSION}` } });
     expect(((await helperTurn.json()) as any).candidates[0].content.parts[0].text).toBe("Site built.");
 
     expect(calls.map((recorded) => new URL(recorded.url).host)).toEqual(["api.anthropic.com"]);
@@ -152,7 +156,7 @@ describe("a helper's turn through Gemini CLI", () => {
   it("lists models and counts tokens here, runs a turn on GLM, and is refused anything else", async () => {
     const callWorker = appCaller(deployedEnv({ ZAI_API_KEY: "test-zai-key" }));
     const calls = fakeFetch([["api.z.ai", chatAnswer({ content: "Done. The file is in output/." })]]);
-    const cliHeaders = { "x-goog-api-key": "whatever-the-cli-was-given" };
+    const cliHeaders = { "x-goog-api-key": `whatever-the-cli-was-given:v${CURRENT_APP_VERSION}` };
 
     const listResponse = await callWorker("/gemini/v1beta/models?pageSize=50", { headers: cliHeaders });
     expect(((await listResponse.json()) as { models: unknown[] }).models).toHaveLength(1);
@@ -252,5 +256,28 @@ describe("one caller asking far too often", () => {
     expect(firstRefusal).toBeGreaterThanOrEqual(300);
     expect(statuses.slice(0, firstRefusal).every((status) => status === 200)).toBe(true);
     expect((await otherCaller("/config")).status).toBe(200);
+  });
+});
+
+describe("an old copy of Dottie", () => {
+  it("learns the version it needs from /health and is refused everything else until it updates", async () => {
+    const env = deployedEnv({ ANTHROPIC_API_KEY: "test-claude-key" });
+    const callWorker = appCaller(env);
+    const calls = fakeFetch([]);
+    const minimumVersion = ((await (await callWorker("/health")).json()) as { minimumAppVersion: string }).minimumAppVersion;
+    expect(minimumVersion).toBe(CURRENT_APP_VERSION);
+
+    const fromBeforeTheGate = { "x-dottie-app-version": "" };
+    for (const [path, body] of [["/chat", { contents: [userText("hi")] }], ["/jev", {}], ["/config", undefined], ["/search?q=cats", undefined]] as const) {
+      const refused = await callWorker(path, { body, headers: fromBeforeTheGate });
+      expect(refused.status).toBe(426);
+      expect(((await refused.json()) as { minimumAppVersion: string }).minimumAppVersion).toBe(minimumVersion);
+    }
+    const oldHelper = await callWorker("/gemini/v1beta/models/gemini-3.6-flash:generateContent", { body: { contents: [userText("x")] }, headers: { "x-goog-api-key": "the-cli-key:v0.9.1" } });
+    expect(oldHelper.status).toBe(426);
+    expect(calls).toHaveLength(0);
+
+    const updated = await callWorker("/config");
+    expect(updated.status).toBe(200);
   });
 });

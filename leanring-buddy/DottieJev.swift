@@ -213,6 +213,7 @@ enum DottieJev {
             let (answerData, response) = try await URLSession.shared.data(for: request)
             let statusCode = (response as? HTTPURLResponse)?.statusCode ?? 0
             guard statusCode == 200 else {
+                DottieMinimumVersionGate.noteWorkerAnswer(statusCode: statusCode, body: answerData)
                 let errorDetail = String(decoding: answerData.prefix(300), as: UTF8.self)
                 DottieLog.warning("⚠️ Jev answered \(public: statusCode) (\(errorDetail)); leaving it alone for a while")
                 pausedUntil = Date().addingTimeInterval(pauseAfterFailureSeconds)

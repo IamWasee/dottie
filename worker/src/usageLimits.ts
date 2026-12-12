@@ -16,6 +16,7 @@
  * fails never blocks anyone.
  */
 
+import { passthroughKeyWithoutVersion } from "./appVersion";
 import { jsonResponse } from "./http";
 
 /** The slice of the Worker's settings the limits read. */
@@ -81,8 +82,10 @@ export function dailyLimits(limitsSetting: string | undefined): Record<LimitName
  * install id comes back whole.
  */
 export function splitPassthroughKey(sentKey: string): { secret: string; installID?: string } {
-  const match = sentKey.match(KEY_WITH_INSTALL_ID_PATTERN);
-  return match ? { secret: match[1], installID: match[2] } : { secret: sentKey };
+  // A key may end with the app's version (":v1.0.92", appVersion.ts).
+  const keyWithoutVersion = passthroughKeyWithoutVersion(sentKey);
+  const match = keyWithoutVersion.match(KEY_WITH_INSTALL_ID_PATTERN);
+  return match ? { secret: match[1], installID: match[2] } : { secret: keyWithoutVersion };
 }
 
 /** Who a request is counted against: its install id when it sends a believable one, else its address. */

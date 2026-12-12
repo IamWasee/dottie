@@ -126,10 +126,13 @@ struct InstallIdentifierTests {
         #expect(Date().timeIntervalSince(startedAt) < 1.0)
     }
 
-    @Test func thePassthroughKeyEndsWithTheInstallIdentifier() {
+    @Test func thePassthroughKeyEndsWithTheInstallIdentifierAndTheVersion() {
         let passthroughAPIKey = ClickyWorkerConfiguration.passthroughAPIKey
+        // The minimum version gate puts ":v<version>" after the install id.
+        let installIdentifierAndVersion = ":" + ClickyWorkerConfiguration.installIdentifier
+            + ":v" + DottieMinimumVersionGate.versionToSend
 
-        #expect(passthroughAPIKey.hasSuffix(":" + ClickyWorkerConfiguration.installIdentifier))
+        #expect(passthroughAPIKey.hasSuffix(installIdentifierAndVersion))
         #expect(passthroughAPIKey.count > ClickyWorkerConfiguration.installIdentifier.count + 1)
     }
 
