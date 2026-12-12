@@ -155,6 +155,7 @@ final class GeminiAPI {
         }
 
         guard (200...299).contains(httpResponse.statusCode) else {
+            DottieMinimumVersionGate.noteWorkerAnswer(statusCode: httpResponse.statusCode, body: nil)
             DottieModelPicker.shared.record(model: requestedModel, seconds: Date().timeIntervalSince(startTime), statusCode: httpResponse.statusCode)
             var errorBodyLines: [String] = []
             for try await line in byteStream.lines {

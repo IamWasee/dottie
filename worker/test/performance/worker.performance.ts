@@ -1,6 +1,7 @@
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { fittedForProvider, groqProvider, pixelBoxConversion, toChatRequest, toGeminiResponse, estimatedTokens } from "../../src/chatCompletions";
 import { fromAnthropicResponse, toAnthropicRequest } from "../../src/anthropicMessages";
+import { sentAppVersion, updateRequiredRefusal } from "../../src/appVersion";
 import { fetchReadableText, htmlToText, meaningfulQueryWords, queryWordCoverage, searchBing } from "../../src/search";
 
 /**
@@ -135,5 +136,14 @@ describe("Claude's Messages format", () => {
     await expectWithinBudget("Gemini body → Claude Messages request (40 steps)", 15, () => toAnthropicRequest(toChatRequest({ contents, tools })));
     const answer = { content: [{ type: "text", text: "ok" }, { type: "tool_use", id: "t", name: "click", input: { x: 1 } }], usage: { input_tokens: 1, output_tokens: 1 } };
     await expectWithinBudget("Claude answer → Gemini response", 2, () => toGeminiResponse(fromAnthropicResponse(answer), "claude/x"));
+  });
+});
+
+describe("the minimum version gate", () => {
+  it("checks a request's version in well under a millisecond, since every request goes through it", async () => {
+    const url = new URL("https://worker.test/gemini/v1beta/models?key=secret:0f8fad5b-d9cb-469f-a165-70867728950e:v1.0.92");
+    const request = new Request(url, { headers: { "x-dottie-app-version": "1.0.100" } });
+    await expectWithinBudget("updateRequiredRefusal (allowed)", 0.5, () => updateRequiredRefusal(request, url, "1.0.92"), 200);
+    await expectWithinBudget("sentAppVersion from Gemini CLI's key", 0.5, () => sentAppVersion(new Request(url), url), 200);
   });
 });

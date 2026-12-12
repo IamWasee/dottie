@@ -562,7 +562,10 @@ enum DottieTalker {
         request.httpBody = try JSONSerialization.data(withJSONObject: requestBody)
         let (responseData, response) = try await URLSession.shared.data(for: request)
         let statusCode = (response as? HTTPURLResponse)?.statusCode ?? 0
-        guard statusCode == 200 else { throw TalkerError.workerAnswered(statusCode) }
+        guard statusCode == 200 else {
+            DottieMinimumVersionGate.noteWorkerAnswer(statusCode: statusCode, body: responseData)
+            throw TalkerError.workerAnswered(statusCode)
+        }
         if let answerUsage = DottieAskUsage.fromServerSentEvents(String(decoding: responseData, as: UTF8.self)) {
             DottieAskUsageLog.note(answerUsage, area: .voice, costCategory: "voice")
         }
