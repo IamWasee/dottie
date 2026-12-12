@@ -90,8 +90,10 @@ struct HomeNotesAndDrawingsView: View {
                                     .dottieTextStyle(.bodyEmphasised)
                                     .foregroundColor(DS.Colors.textPrimary)
                                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 170), spacing: 16, alignment: .top)], alignment: .leading, spacing: 20) {
-                                    ForEach(groupPages) { notesPage in
+                                    ForEach(Array(groupPages.enumerated()), id: \.element.id) { order, notesPage in
                                         HomeNotesPageCard(notesPage: notesPage, onMovedToTrash: loadNotesPages)
+                                            .dottieHoverLift()
+                                            .dottieAppear(order: order)
                                     }
                                 }
                             }

@@ -156,9 +156,15 @@ struct HomeConversationView: View {
                                     }
                                 )
                                 .id(entry.id)
+                                // A new message rises in from the composer; a deleted one fades away.
+                                .transition(.asymmetric(
+                                    insertion: .opacity.combined(with: .offset(y: 14)),
+                                    removal: .opacity.combined(with: .scale(scale: 0.97))
+                                ))
                             }
                         }
                     }
+                    .animation(DottieMotion.appear, value: shownEntries.count)
                     .frame(maxWidth: Self.messageColumnWidth)
                     .padding(.top, 20)
                     .padding(.bottom, 16)
@@ -217,11 +223,12 @@ struct HomeConversationView: View {
                 .dottieTextStyle(.title3)
                 .foregroundColor(DS.Colors.textPrimary)
             VStack(spacing: 8) {
-                ForEach(Self.suggestedAsks, id: \.askText) { suggestedAsk in
+                ForEach(Array(Self.suggestedAsks.enumerated()), id: \.element.askText) { order, suggestedAsk in
                     HomeConversationSuggestedAskButton(systemImageName: suggestedAsk.systemImageName, askText: suggestedAsk.askText) {
                         typedMessage = suggestedAsk.askText
                         isComposerFocused = true
                     }
+                    .dottieAppear(order: order + 1)
                 }
             }
             .padding(.top, 12)
@@ -653,6 +660,9 @@ struct HomeCopyableCodeRow: View {
                 Label(wasJustCopied ? "Copied" : "Copy", systemImage: wasJustCopied ? "checkmark" : "doc.on.doc")
                     .font(.system(size: 11, weight: .medium))
                     .foregroundColor(DS.Colors.textSecondary)
+                    // The copy icon turns into a tick and back.
+                    .contentTransition(.symbolEffect(.replace))
+                    .animation(DottieMotion.selection, value: wasJustCopied)
             }
             .buttonStyle(DottiePressableStyle())
             .pointerCursor()

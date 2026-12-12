@@ -149,6 +149,8 @@ struct DottieSettingsRootView: View {
     @State private var selectedPage: DottieSettingsPage = .general
     @State private var settingsSearchText = ""
     @State private var groupToScrollTo: String?
+    /// Lets the selected group's highlight slide from row to row.
+    @Namespace private var settingsSelectionNamespace
 
     static let sidebarWidth: CGFloat = 210
 
@@ -185,12 +187,12 @@ struct DottieSettingsRootView: View {
 
             ScrollView(.vertical, showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 2) {
-                    DottieSettingsAccountRow(isSelected: isShowing(.account)) {
+                    DottieSettingsAccountRow(isSelected: isShowing(.account), selectionNamespace: settingsSelectionNamespace) {
                         show(.account)
                     }
                     Color.clear.frame(height: 6)
                     ForEach(DottieSettingsPage.groupPages) { page in
-                        DottieSettingsGroupRow(page: page, isSelected: isShowing(page)) {
+                        DottieSettingsGroupRow(page: page, isSelected: isShowing(page), selectionNamespace: settingsSelectionNamespace) {
                             show(page)
                         }
                     }
@@ -208,8 +210,10 @@ struct DottieSettingsRootView: View {
     }
 
     private func show(_ page: DottieSettingsPage) {
-        settingsSearchText = ""
-        selectedPage = page
+        withAnimation(DottieMotion.page) {
+            settingsSearchText = ""
+            selectedPage = page
+        }
     }
 
     // MARK: Page
@@ -223,6 +227,12 @@ struct DottieSettingsRootView: View {
                 .padding(.horizontal, 28)
                 .frame(height: 52)
             pageContent
+                // A new page slides up a touch and fades in, like Home's pages.
+                .id(settingsSearchText.isEmpty ? selectedPage.rawValue : "search")
+                .transition(.asymmetric(
+                    insertion: .opacity.combined(with: .offset(y: 8)),
+                    removal: .opacity
+                ))
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }
         .ignoresSafeArea(edges: .top)
@@ -301,6 +311,7 @@ private struct DottieSettingsSearchField: View {
 /// Accounts aren't built yet, so it shows the Mac's own user name.
 private struct DottieSettingsAccountRow: View {
     let isSelected: Bool
+    let selectionNamespace: Namespace.ID
     let action: () -> Void
     @State private var isHovered = false
 
@@ -322,10 +333,16 @@ private struct DottieSettingsAccountRow: View {
             }
             .padding(.leading, 8)
             .frame(height: 48)
-            .background(
-                RoundedRectangle(cornerRadius: DSRadius.medium, style: .continuous)
-                    .fill(isSelected ? DS.Colors.accentSubtle : (isHovered ? DS.Colors.surface2 : Color.clear))
-            )
+            .background {
+                ZStack {
+                    RoundedRectangle(cornerRadius: DSRadius.medium, style: .continuous)
+                        .fill(isHovered && !isSelected ? DS.Colors.surface2 : Color.clear)
+                    if isSelected {
+                        DottieSlidingSelectionPill(selectionNamespace: selectionNamespace)
+                    }
+                }
+            }
+            .animation(DottieMotion.hover, value: isHovered)
             .contentShape(RoundedRectangle(cornerRadius: DSRadius.medium, style: .continuous))
         }
         .buttonStyle(DottiePressableStyle())
@@ -362,6 +379,7 @@ private struct DottieSettingsAvatar: View {
 private struct DottieSettingsGroupRow: View {
     let page: DottieSettingsPage
     let isSelected: Bool
+    let selectionNamespace: Namespace.ID
     let action: () -> Void
     @State private var isHovered = false
 
@@ -384,11 +402,17 @@ private struct DottieSettingsGroupRow: View {
             }
             .padding(.leading, 8)
             .frame(height: 28)
-            .background(
-                RoundedRectangle(cornerRadius: DSRadius.small, style: .continuous)
-                    .fill(isSelected ? DS.Colors.accentSubtle : (isHovered ? DS.Colors.surface2 : Color.clear))
-            )
+            .background {
+                ZStack {
+                    RoundedRectangle(cornerRadius: DSRadius.small, style: .continuous)
+                        .fill(isHovered && !isSelected ? DS.Colors.surface2 : Color.clear)
+                    if isSelected {
+                        DottieSlidingSelectionPill(selectionNamespace: selectionNamespace)
+                    }
+                }
+            }
             .contentShape(RoundedRectangle(cornerRadius: DSRadius.small, style: .continuous))
+            .animation(DottieMotion.hover, value: isHovered)
         }
         .buttonStyle(DottiePressableStyle())
         .onHover { hovering in isHovered = hovering }

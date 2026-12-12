@@ -242,5 +242,6 @@ struct HomeMoreCard<Content: View>: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous).fill(fill))
             .overlay(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous).stroke(DS.Colors.borderSubtle, lineWidth: 1))
+            .dottieAppear()
     }
 }

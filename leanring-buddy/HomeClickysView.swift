@@ -139,7 +139,7 @@ struct HomeClickysView: View {
                             .foregroundColor(DS.Colors.textTertiary)
                             .padding(.top, 16)
                     }
-                    ForEach(shownAgents) { agent in
+                    ForEach(Array(shownAgents.enumerated()), id: \.element.id) { order, agent in
                         HomeDotRow(
                             clickyRoster: clickyRoster,
                             agent: agent,
@@ -148,8 +148,11 @@ struct HomeClickysView: View {
                         ) {
                             selectedAgentID = agent.id
                         }
+                        .dottieAppear(order: order)
                     }
                 }
+                // Rows slide into their new places when the filter changes.
+                .animation(DottieMotion.selection, value: listFilter)
                 .padding(.horizontal, 8)
                 .padding(.bottom, 12)
             }

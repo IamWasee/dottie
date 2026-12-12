@@ -130,13 +130,14 @@ struct HomeAppsSheKnowsView: View {
                             .foregroundColor(DS.Colors.textTertiary)
                             .padding(.top, 12)
                     }
-                    ForEach(matchingPlaces) { place in
+                    ForEach(Array(matchingPlaces.enumerated()), id: \.element.id) { order, place in
                         HomeKnownPlaceRow(
                             place: place,
                             isSelected: place.placeKey == selectedPlace?.placeKey
                         ) {
                             selectedPlaceKey = place.placeKey
                         }
+                        .dottieAppear(order: order)
                     }
                 }
                 .padding(.horizontal, 8)

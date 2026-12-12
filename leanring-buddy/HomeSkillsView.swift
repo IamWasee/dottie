@@ -257,8 +257,10 @@ struct HomeSkillsView: View {
                     .foregroundColor(DS.Colors.textPrimary)
                     .padding(.top, 6)
                 LazyVGrid(columns: Self.gridColumns, alignment: .leading, spacing: 16) {
-                    ForEach(HomeSkillsPlan.featuredItems(catalogItems)) { featuredItem in
+                    ForEach(Array(HomeSkillsPlan.featuredItems(catalogItems).enumerated()), id: \.element.id) { order, featuredItem in
                         card(featuredItem, isFeatured: true)
+                            .dottieHoverLift()
+                            .dottieAppear(order: order)
                     }
                 }
             }
@@ -267,8 +269,10 @@ struct HomeSkillsView: View {
                 .foregroundColor(DS.Colors.textPrimary)
                 .padding(.top, 6)
             LazyVGrid(columns: Self.gridColumns, alignment: .leading, spacing: 16) {
-                ForEach(shownItems.filter { isNarrowed || !$0.isFeatured }) { shownItem in
+                ForEach(Array(shownItems.filter { isNarrowed || !$0.isFeatured }.enumerated()), id: \.element.id) { order, shownItem in
                     card(shownItem, isFeatured: false)
+                        .dottieHoverLift()
+                        .dottieAppear(order: order)
                 }
             }
         }

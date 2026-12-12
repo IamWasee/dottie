@@ -155,6 +155,8 @@ struct HomeSpaceRootView: View {
     /// Whether the user opened "More" themselves. More is also open while
     /// one of its pages shows, and closes again when they pick a page above it.
     @State private var userOpenedMore = false
+    /// Lets the selected row's highlight slide from page to page.
+    @Namespace private var sidebarSelectionNamespace
 
     private var showsMoreSections: Bool {
         HomeMorePagesPlan.moreIsOpen(
@@ -297,10 +299,13 @@ struct HomeSpaceRootView: View {
                 isNested: isNested,
                 countText: section == .clickys && !clickyRoster.agents.isEmpty ? "\(clickyRoster.agents.count)" : nil,
                 showsDisclosureChevron: section == .conversation,
+                selectionNamespace: sidebarSelectionNamespace,
                 action: { select(section) }
             )
             .accessibilityLabel(Text(section.rawValue))
             .accessibilityAddTraits(selectedSection.shownInSidebarAs == section ? .isSelected : [])
+            // More's pages drop in under it when it unfolds.
+            .transition(.opacity.combined(with: .offset(y: -6)))
         case .groupGap:
             Color.clear.frame(height: Self.sidebarGroupGap)
         case .moreHeader:
@@ -402,10 +407,13 @@ private struct HomeSidebarMoreRow: View {
                     .dottieTextStyle(.body)
                     .foregroundColor(DS.Colors.textSecondary)
                 Spacer(minLength: 0)
-                Image(systemName: isOpen ? "chevron.down" : "chevron.right")
+                // One chevron that turns as More folds and unfolds.
+                Image(systemName: "chevron.right")
                     .font(.system(size: 10, weight: .semibold))
                     .frame(width: 12, height: 12)
                     .foregroundColor(DS.Colors.textTertiary)
+                    .rotationEffect(.degrees(isOpen ? 90 : 0))
+                    .animation(DottieMotion.selection, value: isOpen)
             }
             .padding(.horizontal, 8)
             .frame(height: HomeSpaceRootView.sidebarRowHeight)
