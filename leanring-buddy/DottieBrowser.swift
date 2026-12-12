@@ -690,3 +690,151 @@ enum DottieBrowser {
     }
     """
 }
+
+// MARK: - Working in the page while the Mac is locked
+
+/// The page access a locked web job uses (DottieLockedBrowserJob): the page
+/// read as numbered parts, and clicks, typing and moves done inside the
+/// page through the browser's scripting, so nothing needs the screen, the
+/// mouse or the browser in front.
+extension DottieBrowser {
+    /// The page as text with its parts numbered, or why it can't be read.
+    enum NumberedPageRead {
+        case page(String)
+        case unavailable(reason: String)
+    }
+
+    /// How many of a page's parts get a number.
+    static let numberedPartLimit = 150
+
+    /// Whether a browser Dottie can script is open.
+    static var canScriptABrowser: Bool {
+        currentBrowser() != nil
+    }
+
+    /// Whether the browser the user uses is the app in front.
+    static var browserIsInFront: Bool {
+        isBrowser(bundleIdentifier: NSWorkspace.shared.frontmostApplication?.bundleIdentifier)
+    }
+
+    static func readNumberedPage() async -> NumberedPageRead {
+        guard let browser = currentBrowser() else { return .unavailable(reason: "no browser Dottie can script is open") }
+        let pageText = await runPageScript(numberedPageJavaScript, in: browser).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard pageText.hasPrefix("title:") else {
+            return .unavailable(reason: String(pageText.prefix(200)))
+        }
+        return .page(pageText)
+    }
+
+    /// Clicks a numbered part. "OK", "NOTFOUND" or why it failed.
+    static func clickNumberedPart(_ partNumber: Int) async -> String {
+        guard let browser = currentBrowser() else { return "NOBROWSER" }
+        let script = "(\(clickNumberedPartJavaScript)).apply(null,\(jsonArrayLiteral([partNumber])))"
+        return await runPageScript(script, in: browser).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// Types into a numbered box (replacing what's there), optionally
+    /// pressing Return. "OK", "NOTFOUND", "PASSWORD", "NOTABOX", "NOOPTION".
+    static func typeIntoNumberedPart(_ partNumber: Int, text: String, pressesReturn: Bool) async -> String {
+        guard let browser = currentBrowser() else { return "NOBROWSER" }
+        let script = "(\(typeIntoNumberedPartJavaScript)).apply(null,\(jsonArrayLiteral([partNumber, text, pressesReturn])))"
+        return await runPageScript(script, in: browser).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// Opens an address in the tab in front, without bringing the browser
+    /// forward: inside the page first, else through the browser's own
+    /// scripting (a new-tab page runs no page scripts).
+    static func openInFrontTabQuietly(_ address: String) async -> String {
+        guard let browser = currentBrowser() else { return "NOBROWSER" }
+        let script = "location.href=\(jsonArrayLiteral([address]).dropFirst().dropLast());'OK'"
+        let pageAnswer = await runPageScript(script, in: browser).trimmingCharacters(in: .whitespacesAndNewlines)
+        if pageAnswer == "OK" { return "OK" }
+        let quotedAddress = appleScriptString(address)
+        let body: String
+        switch browser.dialect {
+        case .safari:
+            body = "if (count of windows) = 0 then\nmake new document with properties {URL:\(quotedAddress)}\nelse\nset URL of current tab of front window to \(quotedAddress)\nend if"
+        case .chromium, .arc:
+            body = "if (count of windows) = 0 then make new window\nset URL of active tab of front window to \(quotedAddress)"
+        }
+        let appleScript = "tell application \"\(browser.appName)\"\n\(body)\nend tell"
+        let result = await DottieMacActions.runProcess("/usr/bin/osascript", arguments: ["-e", appleScript], timeout: 15)
+        return result.exitCode == 0 ? "OK" : "couldn't open it: \(DottieMacActions.shortened(result.errorOutput, to: 200))"
+    }
+
+    static func scrollPage(goesDown: Bool) async -> String {
+        guard let browser = currentBrowser() else { return "NOBROWSER" }
+        let direction = goesDown ? 1 : -1
+        return await runPageScript("window.scrollBy(0,\(direction)*Math.round(window.innerHeight*0.8));'OK'", in: browser)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    static func goBackInPage() async -> String {
+        guard let browser = currentBrowser() else { return "NOBROWSER" }
+        return await runPageScript("history.back();'OK'", in: browser).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// Whether the page in front finished loading.
+    static func pageHasLoaded() async -> Bool {
+        guard let browser = currentBrowser() else { return true }
+        let readyState = await runPageScript("document.readyState", in: browser).trimmingCharacters(in: .whitespacesAndNewlines)
+        return readyState == "complete"
+    }
+
+    /// A JSON array (numbers, text, true/false) is also a JavaScript literal.
+    private static func jsonArrayLiteral(_ values: [Any]) -> String {
+        guard let data = try? JSONSerialization.data(withJSONObject: values) else { return "[]" }
+        return String(decoding: data, as: UTF8.self)
+    }
+
+    /// Numbers every visible link, button and box ([12]) and lists them
+    /// with their words, kind and value (never a password's), then the
+    /// page's text. Numbers from the last read are cleared first.
+    private static var numberedPageJavaScript: String {
+        #"""
+        (function(){\#(sharedJavaScriptHelpers)
+        var old=document.querySelectorAll('[data-dottie-part]');for(var i=0;i<old.length;i++){old[i].removeAttribute('data-dottie-part');}
+        var sel='a[href],button,input,textarea,select,[contenteditable="true"],[role=button],[role=link],[role=tab],[role=menuitem],[role=option],[role=checkbox],[role=searchbox],[role=textbox],[role=combobox],summary';
+        var els=[].slice.call(document.querySelectorAll(sel)).filter(function(e){return vis(e)&&e.type!=='hidden'&&!e.disabled;}).slice(0,\#(numberedPartLimit));
+        var lines=[];
+        els.forEach(function(e,i){var n=i+1;e.setAttribute('data-dottie-part',String(n));
+        var tag=e.tagName.toLowerCase();var isBox=tag==='input'||tag==='textarea'||tag==='select'||e.isContentEditable;
+        var kind=tag==='a'?'link':tag==='input'?('box:'+(e.type||'text')):tag==='textarea'?'box':tag==='select'?'dropdown':e.isContentEditable?'box':(e.getAttribute('role')||tag);
+        var name=isBox?lab(e):(e.innerText||e.value||e.getAttribute('aria-label')||e.title||'');
+        name=String(name).replace(/\s+/g,' ').trim().slice(0,80).replace(/"/g,"'");
+        var v='';
+        if((tag==='input'||tag==='textarea')&&e.value&&e.type!=='password'&&e.type!=='checkbox'&&e.type!=='radio'){v=' = "'+String(e.value).slice(0,40).replace(/"/g,"'")+'"';}
+        if(tag==='select'&&e.selectedOptions&&e.selectedOptions[0]){v=' = "'+e.selectedOptions[0].text.slice(0,40)+'"';}
+        if(e.type==='checkbox'||e.type==='radio'){v=e.checked?' (checked)':' (not checked)';}
+        lines.push('['+n+'] '+kind+' "'+name+'"'+v);});
+        var text=(document.body?document.body.innerText:'').replace(/\n{3,}/g,'\n\n').slice(0,\#(DottieLockedBrowserPlan.pageTextCharacterLimit));
+        return 'title: '+document.title+'\nurl: '+location.href+'\n\nparts:\n'+(lines.join('\n')||'none')+'\n\npage text:\n'+text;
+        })()
+        """#
+    }
+
+    private static let clickNumberedPartJavaScript = #"""
+    function(n){var e=document.querySelector('[data-dottie-part="'+n+'"]');
+    if(!e)return 'NOTFOUND';
+    e.scrollIntoView({block:'center'});
+    if(e.focus)e.focus();
+    e.click();
+    return 'OK';}
+    """#
+
+    private static let typeIntoNumberedPartJavaScript = #"""
+    function(n,value,enter){var e=document.querySelector('[data-dottie-part="'+n+'"]');
+    if(!e)return 'NOTFOUND';
+    if(e.type==='password')return 'PASSWORD';
+    e.scrollIntoView({block:'center'});if(e.focus)e.focus();
+    if(e.isContentEditable){e.innerText=value;}
+    else if(e.tagName==='SELECT'){var o=[].slice.call(e.options).find(function(o){return o.text.toLowerCase().indexOf(value.toLowerCase())>=0||o.value===value;});if(!o)return 'NOOPTION';e.value=o.value;}
+    else if(e.tagName==='INPUT'||e.tagName==='TEXTAREA'){var proto=e.tagName==='TEXTAREA'?HTMLTextAreaElement.prototype:HTMLInputElement.prototype;Object.getOwnPropertyDescriptor(proto,'value').set.call(e,value);}
+    else return 'NOTABOX';
+    e.dispatchEvent(new Event('input',{bubbles:true}));e.dispatchEvent(new Event('change',{bubbles:true}));
+    if(enter){var k={key:'Enter',code:'Enter',keyCode:13,which:13,bubbles:true,cancelable:true};
+    var carriesOn=e.dispatchEvent(new KeyboardEvent('keydown',k));e.dispatchEvent(new KeyboardEvent('keypress',k));e.dispatchEvent(new KeyboardEvent('keyup',k));
+    if(carriesOn&&e.form){if(e.form.requestSubmit){e.form.requestSubmit();}else{e.form.submit();}}}
+    return 'OK';}
+    """#
+}

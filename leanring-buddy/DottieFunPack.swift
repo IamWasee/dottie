@@ -93,8 +93,14 @@ final class DottieFunPack {
         DottieScreenLock.shared.onChange = { [weak companion] isLocked in
             guard let companion else { return }
             if isLocked {
-                if let pausedJob = companion.pauseScreenJobForLock() {
-                    Self.sendToPhone(companion, "Your screen locked, so I paused \"\(Self.shortJobName(pausedJob))\". I'll finish it as soon as you unlock.")
+                let pausedJob = companion.pauseScreenJobForLock()
+                // A web job carries on inside the browser while locked.
+                let carriesOnInBrowser = companion.runNextWebJobWhileLocked()
+                if let pausedJob {
+                    let carryOnLine = carriesOnInBrowser
+                        ? "I'm carrying on with what I can in your browser, and I'll finish the rest when you unlock."
+                        : "I'll finish it as soon as you unlock."
+                    Self.sendToPhone(companion, "Your screen locked, so I paused \"\(Self.shortJobName(pausedJob))\". \(carryOnLine)")
                 }
             } else {
                 companion.resumeScreenJobsAfterUnlock()
