@@ -81,6 +81,12 @@ export interface Env {
   UNLIMITED_INSTALL_IDS?: string;
   /** Oldest copy of Dottie still answered ("1.0.92"); older ones get 426 and must update (appVersion.ts). Empty turns the gate off. */
   MINIMUM_APP_VERSION?: string;
+  /** Clerk's Frontend API URL (https://clerk.…); turns on checking sign-in tokens (clerkAuth.ts). */
+  CLERK_ISSUER?: string;
+  /** "on": every request (but /health and Telegram's webhook) needs a valid Clerk session token. */
+  REQUIRE_SIGN_IN?: string;
+  /** Comma-separated `azp` values a token may carry (Dottie's own sign-in origins). */
+  CLERK_AUTHORIZED_PARTIES?: string;
 }
 
 /**
@@ -180,6 +186,7 @@ import { handlePhoneRelay } from "./phoneRelay";
 import { handleSearch } from "./search";
 import { type AnswerSpend, JEV_DOLLARS_PER_ANSWER, costCategoryKey, installSpendResponse, recordInstallSpend, splitPassthroughKey, usageRefusal } from "./usageLimits";
 import { configuredMinimumVersion, updateRequiredRefusal } from "./appVersion";
+import { signedInAccount } from "./clerkAuth";
 export { PhoneRelay } from "./phoneRelay";
 export { InstallUsage } from "./usageLimits";
 
@@ -203,6 +210,8 @@ export default {
       }
       const passthroughUpdateRefusal = updateRequiredRefusal(request, url, env.MINIMUM_APP_VERSION);
       if (passthroughUpdateRefusal) return passthroughUpdateRefusal;
+      const passthroughSignIn = await signedInAccount(request, env);
+      if (passthroughSignIn.refusal) return passthroughSignIn.refusal;
       const upstreamPath = url.pathname.slice("/gemini".length);
       if (!isAllowedPassthrough(request.method, upstreamPath)) {
         return jsonResponse({ error: "This part of the Gemini API isn't available through Dottie." }, 403);
@@ -245,6 +254,8 @@ export default {
 
     const updateRefusal = updateRequiredRefusal(request, url, env.MINIMUM_APP_VERSION);
     if (updateRefusal) return updateRefusal;
+    const signIn = await signedInAccount(request, env);
+    if (signIn.refusal) return signIn.refusal;
 
     // The Mac's long poll for phone messages (one call every 25 seconds) isn't counted.
     const isPhoneLongPoll = url.pathname === "/phone/telegram/getUpdates";
