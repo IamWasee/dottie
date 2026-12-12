@@ -319,7 +319,7 @@ struct HomeWorkingAloneSettings: View {
             Toggle("Run scripts without asking", isOn: $alwaysAllowsScripts)
                 .toggleStyle(.switch)
                 .pointerCursor()
-            hint("Off: Dottie asks before a script that runs a command, types keys, writes a file, sends or deletes (on your phone in away mode). On: she just does it. \u{201C}Always allow\u{201D} in that question turns this on.")
+            hint("Off: Dottie asks before a script that runs a command, types keys, writes a file, sends or deletes (on your phone in away mode). On: she just does it, except a script that runs a command on the command line, which always asks. \u{201C}Always allow\u{201D} in that question turns this on.")
             HStack {
                 Text(awayMode.log.isEmpty ? "Nothing logged yet" : "\(awayMode.log.count) things logged")
                     .font(.system(size: 12))

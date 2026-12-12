@@ -155,6 +155,22 @@ enum DottieMacActions {
         return riskyScriptPatterns.contains { wordsWithSingleSpaces.contains($0) }
     }
 
+    /// Script words that reach the command line (a shell, Terminal or
+    /// another script runner). The security review (Cladius, 12 Dec):
+    /// text on a web page, in an email or on screen can talk a model into
+    /// writing a script, so these always ask, even after "Always allow".
+    private static let shellCommandScriptPatterns = [
+        "do shell script", "do script", "run script", "load script", "osascript", "terminal", "iterm"
+    ]
+
+    static func runsShellCommands(_ text: String) -> Bool {
+        let wordsWithSingleSpaces = text.lowercased()
+            .replacingOccurrences(of: "¬", with: " ")
+            .split(whereSeparator: { $0.isWhitespace })
+            .joined(separator: " ")
+        return shellCommandScriptPatterns.contains { wordsWithSingleSpaces.contains($0) }
+    }
+
     /// UserDefaults key of "Run scripts without asking" in Settings →
     /// Working on its own. Also turned on by "Always allow" in the dialog.
     static let alwaysAllowsScriptsDefaultsKey = "dottieAlwaysAllowsScripts"
@@ -170,6 +186,9 @@ enum DottieMacActions {
         case runWithoutAsking
         /// A dialog on the Mac with Do it, Always allow and Don't.
         case askOnMac
+        /// A dialog on the Mac with only Do it and Don't: shell commands
+        /// ask every time, "Always allow" or not.
+        case askOnMacEveryTime
         /// Allow / Deny on the phone, because the user is away.
         case askOnPhone
     }
@@ -178,7 +197,10 @@ enum DottieMacActions {
     /// looks risky and the user hasn't said "always allow" yet. While the
     /// user is away the question goes to their phone, since nobody is at
     /// the Mac to see a dialog.
-    static func scriptPermissionRoute(isScriptRisky: Bool, alwaysAllowsScripts: Bool, questionsGoToPhone: Bool) -> ScriptPermissionRoute {
+    static func scriptPermissionRoute(isScriptRisky: Bool, alwaysAllowsScripts: Bool, questionsGoToPhone: Bool, runsShellCommands: Bool = false) -> ScriptPermissionRoute {
+        if runsShellCommands {
+            return questionsGoToPhone ? .askOnPhone : .askOnMacEveryTime
+        }
         guard isScriptRisky, !alwaysAllowsScripts else { return .runWithoutAsking }
         return questionsGoToPhone ? .askOnPhone : .askOnMac
     }
@@ -193,7 +215,8 @@ enum DottieMacActions {
         let permissionRoute = scriptPermissionRoute(
             isScriptRisky: isRisky(trimmedScript),
             alwaysAllowsScripts: alwaysAllowsScripts,
-            questionsGoToPhone: DottieAwayMode.shared.questionsGoToPhone
+            questionsGoToPhone: DottieAwayMode.shared.questionsGoToPhone,
+            runsShellCommands: runsShellCommands(trimmedScript)
         )
         let questionDetail = (purpose.isEmpty ? "" : purpose + "\n\n") + shortened(trimmedScript, to: 900)
         switch permissionRoute {
@@ -202,6 +225,13 @@ enum DottieMacActions {
         case .askOnPhone:
             let isAllowed = await DottieAwayMode.shared.confirmOnPhone("Let Dottie run this script?\n\n" + questionDetail, screenshotJPEG: nil)
             guard isAllowed else { return "the user didn't allow it from their phone, so it wasn't run. carry on with what doesn't need it." }
+        case .askOnMacEveryTime:
+            let isAllowed = DottieConfirmation.ask(
+                title: "Let Dottie run a command?",
+                detail: questionDetail + "\n\nThis script reaches the command line, so Dottie asks every time.",
+                confirmButtonTitle: "Run it"
+            )
+            guard isAllowed else { return "the user said no, so it wasn't run. say okay, you won't." }
         case .askOnMac:
             let answer = DottieConfirmation.askWithAlwaysAllow(
                 title: "Let Dottie do this?",
