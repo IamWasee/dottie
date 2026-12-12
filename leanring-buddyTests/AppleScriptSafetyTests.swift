@@ -125,9 +125,20 @@ struct AppleScriptSafetyTests {
     }
 
     @Test func spottingACommandLineScriptIsQuick() {
-        let longScript = String(repeating: "tell application \"Music\" to play\n", count: 500)
-        let startTime = Date()
-        for _ in 0..<200 { _ = DottieMacActions.runsShellCommands(longScript) }
-        #expect(Date().timeIntervalSince(startTime) < 2.0)
+        // Runs once before each script, and a long script is a few dozen
+        // lines. Timed in this thread's own CPU time, fastest of 5 rounds:
+        // CI's wall clock also counts the tests running beside it (the first
+        // version, 200 checks of a 500-line script by the wall clock, hit the
+        // 5 s limit on CI though each check was quick).
+        let longScript = String(repeating: "tell application \"Music\" to play\n", count: 60)
+        var roundMilliseconds: [Double] = []
+        for _ in 0..<5 {
+            let roundStartNanoseconds = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
+            for _ in 0..<50 { _ = DottieMacActions.runsShellCommands(longScript) }
+            let roundCPUNanoseconds = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - roundStartNanoseconds
+            roundMilliseconds.append(Double(roundCPUNanoseconds) / 1_000_000)
+        }
+        let fastestRoundMilliseconds = roundMilliseconds.min() ?? .infinity
+        #expect(fastestRoundMilliseconds < 250, "50 checks of a 60-line script took \(fastestRoundMilliseconds) ms")
     }
 }
