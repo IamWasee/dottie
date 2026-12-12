@@ -155,6 +155,8 @@ struct HomeSpaceRootView: View {
     /// Whether the user opened "More" themselves. More is also open while
     /// one of its pages shows, and closes again when they pick a page above it.
     @State private var userOpenedMore = false
+    /// Lets the selected row's highlight slide from page to page.
+    @Namespace private var sidebarSelectionNamespace
 
     private var showsMoreSections: Bool {
         HomeMorePagesPlan.moreIsOpen(
@@ -208,14 +210,23 @@ struct HomeSpaceRootView: View {
                     HomeAdminView(companionManager: companionManager)
                 }
             }
+            // A new page slides up a touch and fades in, so moving around
+            // feels like moving rather than a hard cut.
+            .id(selectedSection.shownInSidebarAs)
+            .transition(.asymmetric(
+                insertion: .opacity.combined(with: .offset(y: 8)),
+                removal: .opacity
+            ))
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(DS.Colors.background)
+            .clipped()
         }
+        .fontDesign(.rounded)
         // Follows the Mac's light or dark appearance, like a built-in app.
         .onReceive(clickyRoster.$agentIDRequestedInHome) { requestedAgentID in
             // The notch asked to show a Dot; HomeClickysView selects it.
             if requestedAgentID != nil {
-                selectedSection = .clickys
+                withAnimation(DottieMotion.page) { selectedSection = .clickys }
             }
         }
         .onReceive(DottieHomeNavigator.shared.$requestedSection) { requestedSection in
@@ -237,10 +248,12 @@ struct HomeSpaceRootView: View {
     /// Shows a page, unfolding More first when the page lives there, so its
     /// row is on screen (a walkthrough points at it).
     private func select(_ section: HomeSection) {
-        if !Self.moreSections.contains(section) {
-            userOpenedMore = false
+        withAnimation(DottieMotion.page) {
+            if !Self.moreSections.contains(section) {
+                userOpenedMore = false
+            }
+            selectedSection = section
         }
-        selectedSection = section
     }
 
     /// The revamp's sidebar (35-home-kit.js, homeWindow): Dottie and how
@@ -286,15 +299,18 @@ struct HomeSpaceRootView: View {
                 isNested: isNested,
                 countText: section == .clickys && !clickyRoster.agents.isEmpty ? "\(clickyRoster.agents.count)" : nil,
                 showsDisclosureChevron: section == .conversation,
+                selectionNamespace: sidebarSelectionNamespace,
                 action: { select(section) }
             )
             .accessibilityLabel(Text(section.rawValue))
             .accessibilityAddTraits(selectedSection.shownInSidebarAs == section ? .isSelected : [])
+            // More's pages drop in under it when it unfolds.
+            .transition(.opacity.combined(with: .offset(y: -6)))
         case .groupGap:
             Color.clear.frame(height: Self.sidebarGroupGap)
         case .moreHeader:
             HomeSidebarMoreRow(isOpen: showsMoreSections) {
-                withAnimation(.easeOut(duration: 0.2)) {
+                withAnimation(DottieMotion.page) {
                     if showsMoreSections && Self.moreSections.contains(selectedSection) {
                         // Closing More while one of its pages shows goes back to Conversation.
                         userOpenedMore = false
@@ -391,10 +407,13 @@ private struct HomeSidebarMoreRow: View {
                     .dottieTextStyle(.body)
                     .foregroundColor(DS.Colors.textSecondary)
                 Spacer(minLength: 0)
-                Image(systemName: isOpen ? "chevron.down" : "chevron.right")
+                // One chevron that turns as More folds and unfolds.
+                Image(systemName: "chevron.right")
                     .font(.system(size: 10, weight: .semibold))
                     .frame(width: 12, height: 12)
                     .foregroundColor(DS.Colors.textTertiary)
+                    .rotationEffect(.degrees(isOpen ? 90 : 0))
+                    .animation(DottieMotion.selection, value: isOpen)
             }
             .padding(.horizontal, 8)
             .frame(height: HomeSpaceRootView.sidebarRowHeight)
@@ -403,8 +422,9 @@ private struct HomeSidebarMoreRow: View {
                     .fill(isHovered ? DS.Colors.surface2 : Color.clear)
             )
             .contentShape(RoundedRectangle(cornerRadius: DSRadius.small, style: .continuous))
+            .animation(DottieMotion.hover, value: isHovered)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(DottiePressableStyle(pressedScale: 0.97))
         .onHover { hovering in isHovered = hovering }
         .pointerCursor()
         .accessibilityLabel(Text(isOpen ? "Hide more pages" : "Show more pages"))
@@ -423,7 +443,7 @@ private struct HomeSidebarUpgradeLink: View {
                 .foregroundColor(DS.Colors.accentText)
                 .underline(isHovered)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(DottiePressableStyle())
         .onHover { hovering in isHovered = hovering }
         .pointerCursor()
         .help("Usage and plan")
@@ -449,7 +469,6 @@ struct HomeSettingsView: View {
     var pageHeader: AnyView?
 
     private let isCuaDriverInstalled = ClickyComputerUse.locateCuaDriverExecutable() != nil
-    private let isCuaDriverBundled = ClickyComputerUse.isCuaDriverBundled
     // Same key ClickyComputerUse.isAlwaysAllowed reads.
     @AppStorage(ClickyComputerUse.alwaysAllowDefaultsKey) private var isComputerUseAlwaysAllowed = false
     // Same keys ClickyDictationController reads.
@@ -491,7 +510,6 @@ struct HomeSettingsView: View {
                 settingsGroup(title: "Updates") {
                     HomeUpdateSettings()
                 }
-                settingsGroup(title: "Helpers' engine") { DottieMausBotSettingsCard() }
 
                 settingsGroup(title: "Usage") {
                     HomeUsageSettings()
@@ -538,13 +556,11 @@ struct HomeSettingsView: View {
                             Button("Reset") { shortcutMonitor.resetHotkeysToDefaults() }
                         }
                     }
-                    settingsHint("Click a shortcut, then press the new one: modifier keys on their own (like right option or fn), or modifiers with a key (like cmd + shift + space). You hold it the same way to talk or dictate.")
                     settingsRow(label: "Circle things with the cursor while you talk") {
                         Toggle("", isOn: $isScreenAnnotationEnabled)
                             .labelsHidden()
                             .toggleStyle(.switch)
                     }
-                    settingsHint("While you hold the talk shortcut, move the cursor around something to circle it. Dottie sees exactly what you marked.")
                     DottieEverydayShortcutRows(shortcuts: DottieEveryday.shared.shortcuts, shortcutMonitor: shortcutMonitor)
                 }
 
@@ -566,7 +582,7 @@ struct HomeSettingsView: View {
                             .labelsHidden()
                             .toggleStyle(.switch)
                     }
-                    settingsRow(label: "Keep the blue cursor visible") {
+                    settingsRow(label: "Always show Dottie's cursor") {
                         Toggle("", isOn: Binding(
                             get: { companionManager.isClickyCursorEnabled },
                             set: { companionManager.setClickyCursorEnabled($0) }
@@ -574,14 +590,11 @@ struct HomeSettingsView: View {
                         .labelsHidden()
                         .toggleStyle(.switch)
                     }
-                    settingsHint("With the cursor off, it only appears while you're talking to Dottie.")
-                    HomeCursorShapeSettings(cursorPet: companionManager.cursorPet)
                     settingsRow(label: "Notify me when a Dot finishes or needs me") {
                         Toggle("", isOn: $areDotNotificationsEnabled)
                             .labelsHidden()
                             .toggleStyle(.switch)
                     }
-                    settingsHint("Shown while you're in another app. Click one to open that Dot; a request to use your Mac can be answered right from it.")
                 }
 
                 settingsGroup(title: "Dictation") {
@@ -594,11 +607,10 @@ struct HomeSettingsView: View {
                         Text("Words to spell your way")
                             .font(.system(size: 13))
                             .foregroundColor(DS.Colors.textPrimary)
-                        TextField("Names, product words, jargon (comma-separated)", text: $dictationCustomWords)
+                        TextField("", text: $dictationCustomWords)
                             .textFieldStyle(.roundedBorder)
                             .font(.system(size: 12))
                     }
-                    settingsHint("Hold the shortcut, talk, and let go: Dottie types the cleaned-up text wherever your cursor is. If there's nowhere to type, it goes to your clipboard.")
                     settingsRow(label: "Show my words in the notch as I speak") {
                         Toggle("", isOn: $showsDictationLiveText)
                             .labelsHidden()
@@ -621,43 +633,42 @@ struct HomeSettingsView: View {
                             .frame(maxWidth: 180)
                         }
                     }
-                    settingsHint("Auto-detect follows you across languages, even mid-sentence. Pin one language for the most accurate results.")
                     settingsRow(label: "Learn words I correct") {
                         Toggle("", isOn: $learnsDictationCorrections)
                             .labelsHidden()
                             .toggleStyle(.switch)
                     }
-                    settingsHint("When you fix a name or word right after dictating, Dottie adds your spelling to your dictionary and uses it next time.")
                     if !dictationDictionary.learnedCorrections.isEmpty {
                         learnedWordsList
                     }
                 }
 
                 settingsGroup(title: "Using your Mac") {
-                    settingsRow(label: "Computer-use driver") {
-                        Text(isCuaDriverBundled ? "Built in" : (isCuaDriverInstalled ? "Installed" : "Missing"))
-                            .foregroundColor(isCuaDriverInstalled ? DS.Colors.textSecondary : DS.Colors.warningText)
+                    if !isCuaDriverInstalled {
+                        settingsRow(label: "Computer-use driver") {
+                            Text("Missing")
+                                .foregroundColor(DS.Colors.warningText)
+                        }
                     }
-                    settingsRow(label: "Let Dots run commands, click and type without asking") {
+                    settingsRow(label: "Let Dots act without asking") {
                         Toggle("", isOn: $isComputerUseAlwaysAllowed)
                             .labelsHidden()
                             .toggleStyle(.switch)
                     }
-                    settingsHint(isCuaDriverInstalled
-                        ? "Dots can always look at your apps, search the web and work on files in their own folders. With this off, they ask before they run commands, use connected apps, click or type. Answering \"Always allow\" turns this on."
-                        : "Dots operate apps through cua-driver, which the build normally puts inside Dottie. This build doesn't have it (it couldn't be downloaded while building). Rebuild with a network connection, or install it with: /bin/bash -c \"$(curl -fsSL https://cua.ai/driver/install.sh)\"")
-                    settingsRow(label: "Tips Dottie learned from her jobs: \(learnedTipCount)") {
+                    settingsRow(label: "Learned tips: \(learnedTipCount)") {
                         Button("Forget them") {
                             DottieScreenLessons.shared.forgetAll()
                             learnedTipCount = 0
                         }
                         .disabled(learnedTipCount == 0)
                     }
-                    settingsHint("After each screen or TV job she keeps a tip for next time. Tips that keep working move to the top; ones that keep failing are dropped on their own.")
                 }
 
-                settingsGroup(title: "Connection") {
-                    connectionSettings
+                // Only a build without its own server asks for one.
+                if ClickyWorkerConfiguration.builtInWorkerBaseURL == nil || !userWorkerBaseURL.isEmpty {
+                    settingsGroup(title: "Connection") {
+                        connectionSettings
+                    }
                 }
 
                 settingsGroup(title: "History") {
@@ -692,7 +703,6 @@ struct HomeSettingsView: View {
     private static let settingsSearchKeywordsByGroupTitle: [String: String] = [
         "Permissions": "accessibility screen recording microphone mic speech notifications allow access privacy",
         "Updates": "update version download new release check latest",
-        "Helpers' engine": "mausbot helper engine plan subscription bot account",
         "Usage": "usage tokens cost gemini claude count speed",
         "Check everything": "check test diagnose self-check problems broken working",
         "Instant commands": "instant fast speed quick no ai learn learned shortcut shortcuts open app window snap music volume when i say",
@@ -762,11 +772,11 @@ struct HomeSettingsView: View {
     private func settingsRow<Accessory: View>(label: String, @ViewBuilder accessory: () -> Accessory) -> some View {
         HStack {
             Text(label)
-                .font(.system(size: 13))
+                .dottieTextStyle(.body)
                 .foregroundColor(DS.Colors.textPrimary)
             Spacer()
             accessory()
-                .font(.system(size: 12))
+                .dottieTextStyle(.body)
         }
     }
 
@@ -774,44 +784,33 @@ struct HomeSettingsView: View {
 
     @ViewBuilder
     private var connectionSettings: some View {
-        if let builtInWorkerBaseURL = ClickyWorkerConfiguration.builtInWorkerBaseURL, userWorkerBaseURL.isEmpty {
-            settingsRow(label: "Server") {
-                Text(builtInWorkerBaseURL)
-                    .foregroundColor(DS.Colors.textSecondary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-            }
-            settingsHint("Built into this copy of Dottie. It holds the AI keys, so the app never sees them.")
-        } else {
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Server address")
-                    .font(.system(size: 13))
-                    .foregroundColor(DS.Colors.textPrimary)
-                HStack(spacing: 8) {
-                    TextField("https://dottie.yourname.workers.dev", text: $userWorkerBaseURL)
-                        .textFieldStyle(.roundedBorder)
-                        .font(.system(size: 12))
-                    Button(isCheckingServer ? "Checking…" : "Check") { checkServer() }
-                        .disabled(userWorkerBaseURL.isEmpty || isCheckingServer)
-                        .pointerCursor()
-                }
-                SecureField("App secret (only if the server has one)", text: Binding(
-                    get: { userAppSharedSecret },
-                    set: { typedSecret in
-                        userAppSharedSecret = typedSecret
-                        ClickyWorkerConfiguration.userAppSharedSecret = typedSecret
-                    }
-                ))
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Server address")
+                .font(.system(size: 13))
+                .foregroundColor(DS.Colors.textPrimary)
+            HStack(spacing: 8) {
+                TextField("https://dottie.yourname.workers.dev", text: $userWorkerBaseURL)
                     .textFieldStyle(.roundedBorder)
                     .font(.system(size: 12))
+                Button(isCheckingServer ? "Checking…" : "Check") { checkServer() }
+                    .disabled(userWorkerBaseURL.isEmpty || isCheckingServer)
+                    .pointerCursor()
             }
-            if let serverCheckMessage {
-                Text(serverCheckMessage)
-                    .font(.system(size: 11))
-                    .foregroundColor(serverCheckMessage.hasPrefix("Connected") ? DS.Colors.textSecondary : DS.Colors.warningText)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            settingsHint("This copy of Dottie wasn't built with a server address. Paste the address of the Dottie server (whoever set up Dottie for you has it; INSTALL.md explains how to make one).")
+            SecureField("App secret (only if the server has one)", text: Binding(
+                get: { userAppSharedSecret },
+                set: { typedSecret in
+                    userAppSharedSecret = typedSecret
+                    ClickyWorkerConfiguration.userAppSharedSecret = typedSecret
+                }
+            ))
+                .textFieldStyle(.roundedBorder)
+                .font(.system(size: 12))
+        }
+        if let serverCheckMessage {
+            Text(serverCheckMessage)
+                .font(.system(size: 11))
+                .foregroundColor(serverCheckMessage.hasPrefix("Connected") ? DS.Colors.textSecondary : DS.Colors.warningText)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 
@@ -845,7 +844,7 @@ struct HomeSettingsView: View {
                     .foregroundColor(DS.Colors.textPrimary)
                 Spacer(minLength: 0)
                 Button("Clear all") { dictationDictionary.removeAll() }
-                    .buttonStyle(.plain)
+                    .buttonStyle(DottiePressableStyle())
                     .font(.system(size: 11, weight: .medium))
                     .foregroundColor(DS.Colors.textSecondary)
                     .pointerCursor()
@@ -871,7 +870,7 @@ struct HomeSettingsView: View {
                     .font(.system(size: 9, weight: .semibold))
                     .foregroundColor(DS.Colors.textTertiary)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(DottiePressableStyle())
             .pointerCursor()
             .help("Remove this word from your dictionary")
         }
@@ -882,13 +881,6 @@ struct HomeSettingsView: View {
                 .fill(DS.Colors.surface2)
         )
         .help("Learned when you changed \u{201C}\(learnedCorrection.original)\u{201D} to \u{201C}\(learnedCorrection.corrected)\u{201D}")
-    }
-
-    private func settingsHint(_ hintText: String) -> some View {
-        Text(hintText)
-            .font(.system(size: 11))
-            .foregroundColor(DS.Colors.textTertiary)
-            .fixedSize(horizontal: false, vertical: true)
     }
 }
 
@@ -942,7 +934,7 @@ private struct HomeKokoroVoiceChooser: View {
                 }
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(DottiePressableStyle())
             .pointerCursor()
 
             Button(action: { kokoroSpeaker.togglePreview(voice) }) {
@@ -958,7 +950,7 @@ private struct HomeKokoroVoiceChooser: View {
                 .frame(width: 24, height: 24)
                 .background(Circle().fill(DS.Colors.surface3))
             }
-            .buttonStyle(.plain)
+            .buttonStyle(DottiePressableStyle())
             .pointerCursor()
             .help("Hear \(voice.name)")
         }
@@ -972,57 +964,6 @@ private struct HomeKokoroVoiceChooser: View {
             RoundedRectangle(cornerRadius: 8, style: .continuous)
                 .stroke(isSelected ? DS.Colors.textTertiary : DS.Colors.borderSubtle, lineWidth: 0.5)
         )
-    }
-}
-
-// MARK: - Cursor shape
-
-/// Settings → Appearance: the cursor's shape and whether it roams. Saying
-/// "turn into a cat" to Dottie does the same, with any emoji.
-private struct HomeCursorShapeSettings: View {
-    @ObservedObject var cursorPet: DottieCursorPet
-
-    var body: some View {
-        HStack {
-            Text("Cursor shape")
-                .font(.system(size: 13))
-                .foregroundColor(DS.Colors.textPrimary)
-            Spacer()
-            Menu(cursorPet.costume.map { costume in costume.emoji.map { "\($0) \(costume.name)" } ?? costume.name } ?? "Arrow") {
-                Button("Arrow") { cursorPet.setCostume(nil) }
-                Divider()
-                ForEach(DottieCursorPet.library, id: \.name) { shape in
-                    Button("\(shape.emoji)  \(shape.name)") {
-                        cursorPet.setCostume(DottieCursorPet.Costume(
-                            name: shape.name,
-                            emoji: shape.emoji,
-                            symbol: nil,
-                            roams: DottieCursorPet.defaultRoaming(forName: shape.name)
-                        ))
-                    }
-                }
-            }
-            .font(.system(size: 12))
-            .frame(width: 160)
-        }
-        if cursorPet.costume != nil {
-            HStack {
-                Text("Walk around the screen on its own")
-                    .font(.system(size: 13))
-                    .foregroundColor(DS.Colors.textPrimary)
-                Spacer()
-                Toggle("", isOn: Binding(
-                    get: { cursorPet.costume?.roams == true },
-                    set: { cursorPet.setRoaming($0) }
-                ))
-                .labelsHidden()
-                .toggleStyle(.switch)
-            }
-        }
-        Text("Or just tell Dottie \u{201C}turn into a cat\u{201D}: any emoji works. A roaming shape walks along your windows, jumps between them and hangs from the search bar, and comes back to the mouse when you talk to her.")
-            .font(.system(size: 11))
-            .foregroundColor(DS.Colors.textTertiary)
-            .fixedSize(horizontal: false, vertical: true)
     }
 }
 

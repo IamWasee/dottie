@@ -24,9 +24,7 @@ struct DottieEverydayShortcutRows: View {
                     .labelsHidden()
                     .toggleStyle(.switch)
             }
-            everydayHint("Press it in any app to type a question under the notch. Enter sends, Esc closes, ↑ brings back what you asked before. Answers show as text unless this is on.")
             shortcutRow(label: "Fix selected text", action: .fixText)
-            everydayHint("Select text anywhere and press it to fix spelling and grammar in place. Or just ask Dottie: \u{201C}make this shorter\u{201D}, \u{201C}translate this to Spanish\u{201D}.")
         }
     }
 
@@ -37,7 +35,7 @@ struct DottieEverydayShortcutRows: View {
                 HStack(spacing: 8) {
                     if currentHotkey != nil {
                         Button("Turn off") { _ = shortcuts.setHotkey(nil, for: action) }
-                            .buttonStyle(.plain)
+                            .buttonStyle(DottiePressableStyle())
                             .font(.system(size: 11))
                             .foregroundColor(DS.Colors.textTertiary)
                             .pointerCursor()
@@ -88,22 +86,19 @@ struct DottieEverydaySettings: View {
                 .toggleStyle(.switch)
             }
             everydayRow(label: "Focus for") {
-                Stepper(value: $focusMinutes, in: 5...240, step: 5) {
-                    Text("\(focusMinutes) min")
-                        .foregroundColor(DS.Colors.textSecondary)
-                }
+                DottieFocusMinutesPicker(minutes: $focusMinutes)
             }
             VStack(alignment: .leading, spacing: 6) {
                 Text("Apps to block")
-                    .font(.system(size: 13))
+                    .dottieTextStyle(.body)
                     .foregroundColor(DS.Colors.textPrimary)
-                TextField("App names, comma-separated", text: $blockedApps)
+                TextField("", text: $blockedApps)
                     .textFieldStyle(.roundedBorder)
                     .font(.system(size: 12))
                 Text("Sites to block")
-                    .font(.system(size: 13))
+                    .dottieTextStyle(.body)
                     .foregroundColor(DS.Colors.textPrimary)
-                TextField("youtube.com, reddit.com…", text: $blockedSites)
+                TextField("", text: $blockedSites)
                     .textFieldStyle(.roundedBorder)
                     .font(.system(size: 12))
             }
@@ -112,7 +107,6 @@ struct DottieEverydaySettings: View {
                     .labelsHidden()
                     .toggleStyle(.switch)
             }
-            everydayHint("While focus is on, Dottie hides blocked apps and closes blocked sites, with a cheeky word in the notch. Or say \u{201C}focus for 45 minutes\u{201D}.")
 
             everydayRow(label: "Last folder cleanup") {
                 Button("Undo it") {
@@ -121,7 +115,9 @@ struct DottieEverydaySettings: View {
                 }
                 .disabled(!hasCleanupToUndo)
             }
-            everydayHint(cleanupMessage ?? "Ask Dottie to \u{201C}clean up my Downloads\u{201D}. She shows a plan first, and anything removed goes to the Trash.")
+            if let cleanupMessage {
+                everydayHint(cleanupMessage)
+            }
         }
         .onAppear {
             hasCleanupToUndo = DottieEveryday.shared.cleanup.hasUndo
@@ -134,17 +130,88 @@ struct DottieEverydaySettings: View {
 private func everydayRow<Accessory: View>(label: String, @ViewBuilder accessory: () -> Accessory) -> some View {
     HStack {
         Text(label)
-            .font(.system(size: 13))
+            .dottieTextStyle(.body)
             .foregroundColor(DS.Colors.textPrimary)
         Spacer()
         accessory()
-            .font(.system(size: 12))
+            .dottieTextStyle(.body)
     }
 }
 
 private func everydayHint(_ text: String) -> some View {
     Text(text)
-        .font(.system(size: 11))
+        .dottieTextStyle(.caption)
         .foregroundColor(DS.Colors.textTertiary)
         .fixedSize(horizontal: false, vertical: true)
+}
+
+// MARK: - Focus minutes
+
+/// The minutes focus mode lasts: the usual lengths as buttons, plus a box
+/// to type any other number. Kept apart so the rules can be tested.
+enum DottieFocusMinutesChoice {
+    static let presetMinutes = [15, 25, 45, 60, 90]
+    static let shortestMinutes = 1
+    static let longestMinutes = 480
+
+    /// A typed number kept inside what focus mode can run for.
+    static func clamped(_ typedMinutes: Int) -> Int {
+        min(max(typedMinutes, shortestMinutes), longestMinutes)
+    }
+}
+
+/// Click a length, or click the box and type one.
+struct DottieFocusMinutesPicker: View {
+    @Binding var minutes: Int
+
+    var body: some View {
+        HStack(spacing: 4) {
+            ForEach(DottieFocusMinutesChoice.presetMinutes, id: \.self) { presetMinutes in
+                DottieFocusMinutesChip(
+                    title: "\(presetMinutes)",
+                    isSelected: minutes == presetMinutes
+                ) {
+                    withAnimation(.spring(response: 0.25, dampingFraction: 0.8)) {
+                        minutes = presetMinutes
+                    }
+                }
+            }
+            TextField("", value: Binding(
+                get: { minutes },
+                set: { typedMinutes in minutes = DottieFocusMinutesChoice.clamped(typedMinutes) }
+            ), format: .number)
+                .textFieldStyle(.roundedBorder)
+                .multilineTextAlignment(.center)
+                .frame(width: 48)
+                .help("Type any number of minutes")
+            Text("min")
+                .dottieTextStyle(.body)
+                .foregroundColor(DS.Colors.textSecondary)
+        }
+    }
+}
+
+private struct DottieFocusMinutesChip: View {
+    let title: String
+    let isSelected: Bool
+    let action: () -> Void
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            Text(title)
+                .dottieTextStyle(isSelected ? .captionEmphasised : .caption)
+                .foregroundColor(isSelected ? .white : DS.Colors.textPrimary)
+                .frame(minWidth: 30)
+                .padding(.vertical, 4)
+                .background(
+                    Capsule(style: .continuous)
+                        .fill(isSelected ? DS.Colors.accent : (isHovered ? DS.Colors.surface3 : DS.Colors.surface2))
+                )
+                .contentShape(Capsule(style: .continuous))
+        }
+        .buttonStyle(DottiePressableStyle())
+        .onHover { hovering in isHovered = hovering }
+        .pointerCursor()
+    }
 }

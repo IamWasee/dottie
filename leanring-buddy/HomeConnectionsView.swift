@@ -5,8 +5,7 @@
 //  Home → Connections in the revamp's design (design step 3,
 //  91-notes-connections.js): the apps and services Dottie and the Dots can
 //  use, each with Connect or Disconnect (turning it off keeps its keys),
-//  the Claude account the Dots run on, and pairing the phone with
-//  Telegram. "Find more" opens the full catalog (Home → Tools' presets and
+//  and pairing the phone with Telegram. "Find more" opens the full catalog (Home → Tools' presets and
 //  command-line tools) on this page until the Skills marketplace takes it
 //  in design step 5.
 //
@@ -18,8 +17,6 @@ struct HomeConnectionsView: View {
     @ObservedObject var companionManager: CompanionManager
     @ObservedObject var phoneBridge: DottiePhoneBridge
     @ObservedObject private var toolsStore = DottieToolsStore.shared
-    @ObservedObject private var mausBot = DottieMausBot.shared
-    @ObservedObject private var claudeSignIn = DottieClaudeSignIn.shared
     @State private var isShowingCatalog = false
     @State private var isConnectingPhone = false
     @State private var phoneErrorText: String?
@@ -44,7 +41,6 @@ struct HomeConnectionsView: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 20) {
                         appsAndServicesGroup
-                        claudeGroup
                         phoneGroup
                     }
                     .frame(maxWidth: Self.columnWidth)
@@ -57,19 +53,13 @@ struct HomeConnectionsView: View {
         }
         .onAppear {
             toolsStore.refreshStatuses()
-            if !mausBot.hasLookedForMausBot || mausBot.claudeState == .unknown {
-                mausBot.refreshStatus(startWorkspace: false)
-            }
         }
     }
 
     // MARK: Apps and services
 
     private var appsAndServicesGroup: some View {
-        connectionGroup(
-            title: "Apps and services",
-            subtitle: "Dottie and your Dots can read and act in these. You sign in on the service\u{2019}s own page."
-        ) {
+        connectionGroup(title: "Apps and services", subtitle: nil) {
             if toolsStore.serverNames.isEmpty {
                 HStack(spacing: 12) {
                     Text("No apps connected yet.")
@@ -101,72 +91,6 @@ struct HomeConnectionsView: View {
         }
     }
 
-    // MARK: Claude for Dots
-
-    private var claudeGroup: some View {
-        connectionGroup(title: "Helper account for Dots", subtitle: nil) {
-            HomeConnectionRow(
-                title: "Helper account",
-                statusText: claudeStatusText,
-                isConnected: mausBot.preference == .claudeWithBackup && mausBot.claudeState == .ready
-            ) {
-                claudeButton
-            }
-            if let busyText = mausBot.busyText {
-                DottieDivider()
-                HStack(spacing: 8) {
-                    ProgressView().controlSize(.small)
-                    Text(busyText)
-                        .dottieTextStyle(.caption)
-                        .foregroundColor(DS.Colors.textSecondary)
-                }
-                .padding(12)
-            } else if let problemText = mausBot.problemText {
-                DottieDivider()
-                Text(problemText)
-                    .dottieTextStyle(.caption)
-                    .foregroundColor(DS.Colors.warningText)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(12)
-            }
-            if claudeSignIn.isInProgress {
-                DottieDivider()
-                DottieClaudeSignInPanel()
-                    .padding(12)
-            }
-        }
-    }
-
-    private var claudeStatusText: String {
-        if mausBot.preference == .geminiOnly { return "Off \u{00B7} Dots run on Dottie's built-in engine" }
-        switch mausBot.claudeState {
-        case .ready: return mausBot.claudeStatusLine + " \u{00B7} Dots run on this account"
-        case .unknown: return "Checking\u{2026}"
-        default: return mausBot.claudeStatusLine
-        }
-    }
-
-    @ViewBuilder
-    private var claudeButton: some View {
-        if mausBot.preference == .geminiOnly {
-            DottieKitButton(title: "Settings") {
-                companionManager.openSettingsWindow(showingGroup: "Helpers' engine")
-            }
-        } else if mausBot.needsSetUp {
-            DottieKitButton(title: "Set up", kind: .primary) { mausBot.setUp() }
-                .disabled(mausBot.isSettingUp || mausBot.isInstallingDesktopApp)
-        } else if claudeSignIn.isInProgress {
-            EmptyView()
-        } else if mausBot.claudeState == .notSignedIn {
-            DottieKitButton(title: "Connect", kind: .primary) { mausBot.openClaudeSignIn() }
-        } else if mausBot.claudeState == .ready {
-            DottieKitButton(title: "Switch account") { mausBot.switchClaudeAccount() }
-                .help("Sign out and pick another account for the Dots")
-        } else {
-            DottieKitButton(title: "Check again") { mausBot.refreshStatus(startWorkspace: true) }
-        }
-    }
-
     // MARK: Phone
 
     private var phoneGroup: some View {
@@ -174,10 +98,6 @@ struct HomeConnectionsView: View {
             Text("Phone")
                 .dottieTextStyle(.bodyEmphasised)
                 .foregroundColor(DS.Colors.textPrimary)
-            Text("Pair Telegram to ask Dottie things and answer her questions when you\u{2019}re away from the Mac.")
-                .dottieTextStyle(.caption)
-                .foregroundColor(DS.Colors.textTertiary)
-                .fixedSize(horizontal: false, vertical: true)
             phoneCard
                 .background(RoundedRectangle(cornerRadius: DSRadius.large, style: .continuous).fill(DS.Colors.surface1))
                 .overlay(RoundedRectangle(cornerRadius: DSRadius.large, style: .continuous).stroke(DS.Colors.borderSubtle, lineWidth: 1))

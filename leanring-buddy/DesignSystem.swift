@@ -115,9 +115,9 @@ enum DS {
 
         // ── Overlay Cursor ───────────────────────────────────────────
 
-        /// The blue cursor/bubble color used in OverlayWindow and the notch.
-        /// Fixed: it's Dottie's own color, the same on every wallpaper.
-        static let overlayCursorBlue = Color(hex: "#3380FF")
+        /// The plum from Dottie's gold-pink-purple cursor artwork, for its glow,
+        /// bubbles, waveform and spinner.
+        static let overlayCursorAccent = Color(hex: "#8C46A0")
 
         // ── Floating Button Gradient ─────────────────────────────────
 

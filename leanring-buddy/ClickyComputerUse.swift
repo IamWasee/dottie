@@ -57,14 +57,6 @@ enum ClickyComputerUse {
         isTurnApprovedToAct ? "yolo" : "auto_edit"
     }
 
-    /// MausBot's approval level for a Claude helper: "full" (everything
-    /// without asking) once the user chose "Always allow", otherwise "auto",
-    /// where Claude's own review lets routine actions through and anything
-    /// else waits on a card in MausBot.
-    static func mausBotApprovalLevel(isAlwaysAllowed: Bool) -> String {
-        isAlwaysAllowed ? "full" : "auto"
-    }
-
     /// The one shell command a turn may run without being allowed to act:
     /// the web search from the helpers' instructions, exactly as written
     /// there, with a query that has no quotes, backslashes, `$` or

@@ -15,7 +15,7 @@
 //
 //  Tools installed this way are remembered: Home → Tools lists them with an
 //  Uninstall button, and helpers' instructions name them so Gemini CLI and
-//  MausBot helpers know they can use them.
+//  helpers know they can use them.
 //
 
 import AppKit

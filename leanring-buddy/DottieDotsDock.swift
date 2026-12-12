@@ -140,6 +140,7 @@ final class DottieDotsDockWindowManager {
             let rootView = DottieDotsDockView(clickyRoster: clickyRoster, dockModel: dockModel) { [weak self] contentSize in
                 self?.placePanel(contentSize: contentSize)
             }
+            .fontDesign(.rounded)
             let hostingView = DottieFirstClickHostingView(rootView: rootView)
             hostingView.wantsLayer = true
             hostingView.layer?.backgroundColor = .clear
@@ -293,7 +294,7 @@ struct DottieDotsDockView: View {
                         .frame(width: DottieDotsDockPlan.tileSize, height: DottieDotsDockPlan.tileSize)
                         .background(RoundedRectangle(cornerRadius: DSRadius.large, style: .continuous).fill(DS.Colors.floatTile))
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(DottiePressableStyle())
                 .pointerCursor()
             }
         }
@@ -323,7 +324,7 @@ struct DottieDotsDockView: View {
         } label: {
             DottieDotTile(identity: clickyRoster.dotIdentity(for: agent), state: Self.tileState(for: dotSnapshot))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(DottiePressableStyle())
         .pointerCursor()
         .onHover { isHovering in
             if isHovering {
@@ -399,7 +400,6 @@ private struct DottieDotCard: View {
     @ObservedObject var clickyRoster: ClickyRoster
     @ObservedObject var dockModel: DottieDotsDockModel
     let agent: ClickyAgent
-    @ObservedObject private var mausBot = DottieMausBot.shared
     @ObservedObject private var thumbnailCache = NotchPeekThumbnailCache.shared
     @State private var madeFiles: [NotchPeekFile] = []
     @State private var scrolledContentHeight: Double = 200
@@ -508,7 +508,7 @@ private struct DottieDotCard: View {
                                     .frame(width: Self.thumbnailSize.width, alignment: .leading)
                             }
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(DottiePressableStyle())
                         .pointerCursor()
                         .onDrag { NSItemProvider(contentsOf: madeFile.url) ?? NSItemProvider() }
                         .onAppear { thumbnailCache.loadThumbnailIfNeeded(for: madeFile, pointSize: Self.thumbnailSize) }
@@ -558,10 +558,6 @@ private struct DottieDotCard: View {
                     clickyRoster.declineComputerUse(for: agent)
                 }
             }
-        } else if let approvalText = clickyRoster.pendingMausBotApproval(for: agent) {
-            waitingBlock(title: "Needs your OK in MausBot", detailText: approvalText) {
-                DottieKitButton(title: "Open MausBot", kind: .primary, surfaceKind: .floating) { mausBot.openMausBot() }
-            }
         }
     }
 
@@ -585,7 +581,6 @@ private struct DottieDotCard: View {
     }
 
     private func nowLine(_ currentActivity: HomeDotsPlan.Activity, dotState: HomeDotsPlan.DotState) -> String {
-        if let approvalText = clickyRoster.pendingMausBotApproval(for: agent) { return "Waiting for your OK: \(approvalText)" }
         if clickyRoster.pendingComputerUseRequest(for: agent) != nil { return "Waiting for you before it uses your Mac" }
         switch dotState {
         case .working:
@@ -651,7 +646,7 @@ private struct DottieDotsOverflowGrid: View {
                             .padding(.vertical, 4)
                             .background(Capsule().fill(listFilter == chipFilter ? DS.Colors.floatRaised : DS.Colors.floatTile))
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(DottiePressableStyle())
                     .pointerCursor()
                 }
             }
@@ -665,7 +660,7 @@ private struct DottieDotsOverflowGrid: View {
                             } label: {
                                 DottieDotTile(identity: clickyRoster.dotIdentity(for: agent), state: DottieDotsDockView.tileState(for: dotSnapshot))
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(DottiePressableStyle())
                             .pointerCursor()
                             .help(agent.name)
                         }

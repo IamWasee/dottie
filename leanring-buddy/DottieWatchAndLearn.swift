@@ -107,14 +107,6 @@ final class DottieWatchAndLearn: ObservableObject {
         UserDefaults.standard.object(forKey: DottieWatchPlan.sendsTypedTextDefaultsKey) as? Bool ?? true
     }
 
-    private let watcherBot = DottieClaudeBot(
-        helperName: "Dottie Watcher",
-        title: "Learns how the user does things by watching",
-        instructions: DottieWatchPlan.watcherInstructions,
-        folderName: "Watched",
-        agentID: UUID(uuidString: "4F8A2C6E-1B3D-4E5F-A7B9-C0D1E2F3A4B5") ?? UUID()
-    )
-
     private static var storeURL: URL {
         let applicationSupportURL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         let folderURL = applicationSupportURL.appendingPathComponent("Dottie/Watched", isDirectory: true)
@@ -143,7 +135,6 @@ final class DottieWatchAndLearn: ObservableObject {
         startedActionRecorder = recorder.start(kind: .smart, isTour: isTour)
         let onlyFramesReason: String? = startedActionRecorder ? nil
             : (recorderWasBusy ? "a smart replay is being recorded" : "Dottie needs Accessibility access in System Settings, Privacy & Security")
-        removeFramesLeftInTheWatcherFolder()
         isWatching = true
         keptFrames = []
         screenReadings = []
@@ -233,14 +224,6 @@ final class DottieWatchAndLearn: ObservableObject {
         return folderURL
     }
 
-    /// Older versions left the last watch's frames in the watcher's folder.
-    private func removeFramesLeftInTheWatcherFolder() {
-        let fileNames = (try? FileManager.default.contentsOfDirectory(atPath: watcherBot.workspaceURL.path)) ?? []
-        for fileName in fileNames where fileName.hasPrefix("watch-frame-") && fileName.hasSuffix(".jpg") {
-            try? FileManager.default.removeItem(at: watcherBot.workspaceURL.appendingPathComponent(fileName))
-        }
-    }
-
     /// Stops watching and works out what the user did. Returns a line to say.
     func stopAndLearn() async -> String {
         guard isWatching else { return "not watching right now." }
@@ -326,34 +309,8 @@ final class DottieWatchAndLearn: ObservableObject {
         return texts
     }
 
-    /// Claude through the user's plan first (the frames as files, deleted
-    /// right after), then the Worker's model.
     private func askForUnderstanding(frames pickedFrames: [Data], prompt: String) async -> [String: Any]? {
-        if watcherBot.isWorthTrying {
-            var frameLines: [String] = []
-            var writtenFrameURLs: [URL] = []
-            for (index, frameData) in pickedFrames.enumerated() {
-                let frameURL = watcherBot.workspaceURL.appendingPathComponent("watch-frame-\(index + 1).jpg")
-                if (try? frameData.write(to: frameURL, options: .atomic)) != nil {
-                    frameLines.append("- `\(frameURL.path)`")
-                    writtenFrameURLs.append(frameURL)
-                }
-            }
-            let message = """
-            Open these frames of the user's screen, in order, taken every few seconds while they worked:
-            \(frameLines.joined(separator: "\n"))
-
-            \(prompt)
-            """
-            let replyText = await watcherBot.send(message, newConversation: true, timeoutSeconds: 90)
-            for frameURL in writtenFrameURLs {
-                try? FileManager.default.removeItem(at: frameURL)
-            }
-            if let replyText, let reply = DottieClaudeBot.jsonObject(in: replyText) {
-                return reply
-            }
-        }
-        return await askWorker(frames: pickedFrames, prompt: prompt)
+        await askWorker(frames: pickedFrames, prompt: prompt)
     }
 
     private func askWorker(frames pickedFrames: [Data], prompt: String) async -> [String: Any]? {
@@ -381,7 +338,7 @@ final class DottieWatchAndLearn: ObservableObject {
             .filter { ($0["thought"] as? Bool) != true }
             .compactMap { $0["text"] as? String }
             .joined()
-        return DottieClaudeBot.jsonObject(in: replyText)
+        return DottieReplyJSON.object(in: replyText)
     }
 
     /// Saves the how-to (and its skill) and the tasks it showed. Returns

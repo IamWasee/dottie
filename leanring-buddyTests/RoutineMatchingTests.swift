@@ -32,7 +32,7 @@ struct RoutineMatchingTests {
         )
         let context = ClickyRoutinePrompts.currentRoutinesContext(for: [bitcoinRoutine])
         #expect(context.contains("\"Bitcoin Price Alert\""))
-        #expect(context.contains("not MausBot triggers"))
+        #expect(context.contains("not cron jobs"))
         #expect(context.contains("<ROUTINE>{\"action\":\"delete\""))
         #expect(ClickyRoutinePrompts.currentRoutinesContext(for: []) == "[Your current routines: none.]")
     }

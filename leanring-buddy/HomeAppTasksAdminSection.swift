@@ -170,7 +170,7 @@ struct HomeAppTasksAdminSection: View {
                 }
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(DottiePressableStyle())
             .pointerCursor()
 
             if isExpanded {

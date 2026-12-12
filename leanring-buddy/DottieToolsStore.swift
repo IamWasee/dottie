@@ -7,8 +7,8 @@
 //  something needs them, stay running, and stop when Dottie quits.
 //
 //  Helpers get the same servers: Gemini CLI through the settings file
-//  GeminiCLIAgentRuntime writes (geminiCLIServers), Claude Code and
-//  OpenMausBot through their own config (DottieHelperMCPSync).
+//  GeminiCLIAgentRuntime writes (geminiCLIServers), Claude Code through
+//  its own config (DottieHelperMCPSync).
 //
 
 import AppKit
@@ -701,16 +701,11 @@ final class DottieToolsStore: ObservableObject {
             }
         }
         let previousClaudeCode = file.dottie.claudeCodeSynced
-        let previousOpenMausBot = file.dottie.openMausBotSynced
-        let result = await Task.detached(priority: .utility) {
-            (
-                claudeCode: DottieHelperMCPSync.syncClaudeCode(servers: readyServers, previouslySynced: previousClaudeCode),
-                openMausBot: DottieHelperMCPSync.syncOpenMausBot(servers: readyServers, previouslySynced: previousOpenMausBot)
-            )
+        let syncedClaudeCode = await Task.detached(priority: .utility) {
+            DottieHelperMCPSync.syncClaudeCode(servers: readyServers, previouslySynced: previousClaudeCode)
         }.value
-        if result.claudeCode != file.dottie.claudeCodeSynced || result.openMausBot != file.dottie.openMausBotSynced {
-            file.dottie.claudeCodeSynced = result.claudeCode
-            file.dottie.openMausBotSynced = result.openMausBot
+        if syncedClaudeCode != file.dottie.claudeCodeSynced {
+            file.dottie.claudeCodeSynced = syncedClaudeCode
             file.save()
         }
     }
@@ -828,7 +823,7 @@ enum DottieHelperMCPSync {
         return String("dottie-\(cleaned)".prefix(32))
     }
 
-    /// The server in Claude Code's / OpenMausBot's shape, keys filled in.
+    /// The server in Claude Code's shape, keys filled in.
     private static func externalEntry(for config: DottieMCPServerConfig, includeTypeForPrograms: Bool) -> [String: Any] {
         if let command = config.command {
             let argumentsWithoutSecrets = DottieMCPStdioTransport.movingMCPRemoteHeaderValuesIntoEnvironment(
@@ -892,57 +887,6 @@ enum DottieHelperMCPSync {
             try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: claudeConfigPath)
         }
         return synced
-    }
-
-    /// Adds Dottie's servers to ~/.openmausbot/config.json when OpenMausBot
-    /// is set up. Skipped when OpenMausBot already uses Claude Code's
-    /// servers ("claudeUserMcp"), which get them from syncClaudeCode.
-    static func syncOpenMausBot(servers: [String: DottieMCPServerConfig], previouslySynced: [String: String]) -> [String: String] {
-        let configURL = FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent(".openmausbot", isDirectory: true)
-            .appendingPathComponent("config.json")
-        guard let configData = try? Data(contentsOf: configURL),
-              var configObject = try? JSONSerialization.jsonObject(with: configData) as? [String: Any] else {
-            return previouslySynced
-        }
-        let usesClaudeCodeServers = ((configObject["features"] as? [String: Any])?["claudeUserMcp"] as? Bool) == true
-        var mcpServers = configObject["mcpServers"] as? [String: Any] ?? [:]
-        let originalServers = mcpServers
-
-        var desiredEntries: [String: [String: Any]] = [:]
-        if !usesClaudeCodeServers {
-            for (serverName, config) in servers {
-                desiredEntries[externalName(for: serverName)] = externalEntry(for: config, includeTypeForPrograms: false)
-            }
-        }
-
-        var synced: [String: String] = [:]
-        for externalName in previouslySynced.keys where desiredEntries[externalName] == nil {
-            mcpServers[externalName] = nil
-        }
-        for (externalName, entry) in desiredEntries {
-            // A server of the user's own under this name stays.
-            if mcpServers[externalName] != nil && previouslySynced[externalName] == nil { continue }
-            mcpServers[externalName] = entry
-            synced[externalName] = fingerprint(of: entry)
-        }
-
-        guard let originalData = try? JSONSerialization.data(withJSONObject: originalServers, options: [.sortedKeys]),
-              let newData = try? JSONSerialization.data(withJSONObject: mcpServers, options: [.sortedKeys]),
-              originalData != newData else {
-            return synced
-        }
-        configObject["mcpServers"] = mcpServers
-        guard let outputData = try? JSONSerialization.data(withJSONObject: configObject, options: [.prettyPrinted, .sortedKeys]) else {
-            return previouslySynced
-        }
-        do {
-            try outputData.write(to: configURL, options: .atomic)
-            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: configURL.path)
-            return synced
-        } catch {
-            return previouslySynced
-        }
     }
 
     private static func runBlocking(_ executablePath: String, _ arguments: [String], _ environment: [String: String]) -> Int32 {

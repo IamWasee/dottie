@@ -17,7 +17,8 @@ import SwiftUI
 
 // MARK: - Text styles
 
-/// The plugin's text styles, all the system font (Figma used Inter as a stand-in for SF Pro).
+/// The plugin's sizes, in Dottie's own rounded type (SF Pro Rounded) so
+/// her text never looks like a stock Mac app's.
 enum DottieTextStyle {
     case caption
     case captionEmphasised
@@ -29,13 +30,13 @@ enum DottieTextStyle {
 
     var font: Font {
         switch self {
-        case .caption: return .system(size: 11)
-        case .captionEmphasised: return .system(size: 11, weight: .semibold)
-        case .body: return .system(size: 13)
-        case .bodyEmphasised: return .system(size: 13, weight: .semibold)
-        case .headline: return .system(size: 17, weight: .semibold)
-        case .title3: return .system(size: 20, weight: .semibold)
-        case .title1: return .system(size: 28, weight: .bold)
+        case .caption: return .system(size: 11, design: .rounded)
+        case .captionEmphasised: return .system(size: 11, weight: .semibold, design: .rounded)
+        case .body: return .system(size: 13, design: .rounded)
+        case .bodyEmphasised: return .system(size: 13, weight: .semibold, design: .rounded)
+        case .headline: return .system(size: 17, weight: .semibold, design: .rounded)
+        case .title3: return .system(size: 20, weight: .semibold, design: .rounded)
+        case .title1: return .system(size: 28, weight: .bold, design: .rounded)
         }
     }
 }
@@ -51,6 +52,96 @@ extension View {
 enum DottieSurfaceKind {
     case home
     case floating
+}
+
+// MARK: - Motion
+
+/// How Dottie's controls move, in one place so every click and page change
+/// feels the same: a quick squeeze while pressed that springs back, and a
+/// soft slide when a page or a selection changes.
+enum DottieMotion {
+    static let press = Animation.spring(response: 0.22, dampingFraction: 0.6)
+    static let hover = Animation.easeOut(duration: 0.12)
+    static let selection = Animation.spring(response: 0.3, dampingFraction: 0.82)
+    static let page = Animation.spring(response: 0.34, dampingFraction: 0.88)
+    /// Rows and cards coming onto a page.
+    static let appear = Animation.spring(response: 0.42, dampingFraction: 0.86)
+    /// A card rising a little under the pointer.
+    static let lift = Animation.spring(response: 0.28, dampingFraction: 0.78)
+    /// How small a control gets while it's held down.
+    static let pressedScale: CGFloat = 0.96
+    /// The gap between one row coming in and the next, and how many rows
+    /// wait their turn; rows after that come in together, so a long list
+    /// never keeps the user waiting.
+    static let appearStepSeconds = 0.035
+    static let appearStaggeredRowCount = 8
+    /// How far a row or card rises as it comes in.
+    static let appearRiseDistance: CGFloat = 10
+}
+
+/// Fades a row or card in and lifts it into place the first time it shows,
+/// one after another down a list (`order`). Nothing moves when the Mac's
+/// Reduce motion is on.
+private struct DottieAppearModifier: ViewModifier {
+    let order: Int
+    @State private var hasAppeared = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func body(content: Content) -> some View {
+        let isShownInPlace = hasAppeared || reduceMotion
+        content
+            .opacity(isShownInPlace ? 1 : 0)
+            .offset(y: isShownInPlace ? 0 : DottieMotion.appearRiseDistance)
+            .onAppear {
+                guard !hasAppeared else { return }
+                let waitsItsTurn = order < DottieMotion.appearStaggeredRowCount
+                let delaySeconds = waitsItsTurn ? Double(max(order, 0)) * DottieMotion.appearStepSeconds : 0
+                withAnimation(DottieMotion.appear.delay(delaySeconds)) {
+                    hasAppeared = true
+                }
+            }
+    }
+}
+
+/// Raises a card a little under the pointer: a touch bigger with a soft
+/// shadow, so it reads as something to click.
+private struct DottieHoverLiftModifier: ViewModifier {
+    @State private var isHovered = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func body(content: Content) -> some View {
+        let isLifted = isHovered && !reduceMotion
+        content
+            .scaleEffect(isLifted ? 1.015 : 1)
+            .shadow(color: Color.black.opacity(isLifted ? 0.12 : 0), radius: isLifted ? 12 : 0, y: isLifted ? 5 : 0)
+            .onHover { hovering in isHovered = hovering }
+            .animation(DottieMotion.lift, value: isLifted)
+    }
+}
+
+extension View {
+    /// Comes in with a fade and a small rise; `order` is the row's place in
+    /// its list so rows arrive one after another.
+    func dottieAppear(order: Int = 0) -> some View {
+        modifier(DottieAppearModifier(order: order))
+    }
+
+    /// Lifts a clickable card under the pointer.
+    func dottieHoverLift() -> some View {
+        modifier(DottieHoverLiftModifier())
+    }
+}
+
+/// A plain button that squeezes a little while pressed and springs back,
+/// for rows, chips and tiles that draw their own look.
+struct DottiePressableStyle: ButtonStyle {
+    var pressedScale: CGFloat = DottieMotion.pressedScale
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? pressedScale : 1)
+            .animation(DottieMotion.press, value: configuration.isPressed)
+    }
 }
 
 // MARK: - Buttons
@@ -95,8 +186,10 @@ private struct DottieKitButtonBody: View {
             )
             .opacity(kind == .primary && configuration.isPressed ? 0.85 : 1)
             .contentShape(RoundedRectangle(cornerRadius: DSRadius.small, style: .continuous))
+            .scaleEffect(configuration.isPressed ? DottieMotion.pressedScale : 1)
+            .animation(DottieMotion.press, value: configuration.isPressed)
             .onHover { hovering in isHovered = hovering }
-            .animation(.easeOut(duration: DS.Animation.fast), value: isHovered)
+            .animation(DottieMotion.hover, value: isHovered)
             .pointerCursor()
     }
 
@@ -188,6 +281,9 @@ private struct DottieIconButtonStyle: ButtonStyle {
                 RoundedRectangle(cornerRadius: DSRadius.small, style: .continuous)
                     .fill(backgroundColor(isPressed: configuration.isPressed))
             )
+            .scaleEffect(configuration.isPressed ? 0.92 : 1)
+            .animation(DottieMotion.press, value: configuration.isPressed)
+            .animation(DottieMotion.hover, value: isHovered)
     }
 
     private func backgroundColor(isPressed: Bool) -> Color {
@@ -229,8 +325,10 @@ struct DottieChip: View {
                 Capsule().stroke(isSelected ? Color.clear : DS.Colors.borderSubtle, lineWidth: 1)
             )
             .contentShape(Capsule())
+            .animation(DottieMotion.hover, value: isHovered)
+            .animation(DottieMotion.selection, value: isSelected)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(DottiePressableStyle())
         .onHover { hovering in isHovered = hovering }
         .pointerCursor()
     }
@@ -294,10 +392,10 @@ struct DottieToggle: View {
                     .frame(width: 13, height: 13)
                     .padding(.horizontal, 1)
             }
-            .animation(.easeOut(duration: DS.Animation.fast), value: isOn)
+            .animation(DottieMotion.selection, value: isOn)
             .contentShape(Capsule())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(DottiePressableStyle())
         .accessibilityLabel(accessibilityTitle)
         .accessibilityValue(isOn ? "On" : "Off")
         .pointerCursor()
@@ -308,30 +406,37 @@ struct DottieToggle: View {
 struct DottieSegmentedControl: View {
     let segmentTitles: [String]
     @Binding var selectedSegmentIndex: Int
+    @Namespace private var selectedSegmentNamespace
 
     var body: some View {
         HStack(spacing: 2) {
             ForEach(Array(segmentTitles.enumerated()), id: \.offset) { segmentIndex, segmentTitle in
                 let isSelected = segmentIndex == selectedSegmentIndex
                 Button {
-                    selectedSegmentIndex = segmentIndex
+                    withAnimation(DottieMotion.selection) {
+                        selectedSegmentIndex = segmentIndex
+                    }
                 } label: {
                     Text(segmentTitle)
                         .dottieTextStyle(isSelected ? .bodyEmphasised : .body)
                         .foregroundColor(isSelected ? DS.Colors.textPrimary : DS.Colors.textSecondary)
                         .padding(.horizontal, 12)
                         .frame(height: 24)
-                        .background(
-                            RoundedRectangle(cornerRadius: 5, style: .continuous)
-                                .fill(isSelected ? DS.Colors.background : Color.clear)
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 5, style: .continuous)
-                                .stroke(isSelected ? DS.Colors.borderSubtle : Color.clear, lineWidth: 1)
-                        )
+                        .background {
+                            // One pill that slides from the old choice to the new one.
+                            if isSelected {
+                                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                    .fill(DS.Colors.background)
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                            .stroke(DS.Colors.borderSubtle, lineWidth: 1)
+                                    )
+                                    .matchedGeometryEffect(id: "selectedSegment", in: selectedSegmentNamespace)
+                            }
+                        }
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(DottiePressableStyle())
                 .pointerCursor()
             }
         }
@@ -352,6 +457,9 @@ struct DottieSidebarItem: View {
     var isNested = false
     var countText: String?
     var showsDisclosureChevron = false
+    /// Shared by every row of one sidebar, so the selected highlight slides
+    /// from the old row to the new one instead of jumping.
+    var selectionNamespace: Namespace.ID?
     let action: () -> Void
     @State private var isHovered = false
 
@@ -371,6 +479,9 @@ struct DottieSidebarItem: View {
                     Text(countText)
                         .dottieTextStyle(.captionEmphasised)
                         .foregroundColor(DS.Colors.textSecondary)
+                        // The number rolls to its new value.
+                        .contentTransition(.numericText())
+                        .animation(DottieMotion.selection, value: countText)
                         .padding(.horizontal, 6)
                         .padding(.vertical, 1)
                         .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(DS.Colors.surface3))
@@ -385,15 +496,38 @@ struct DottieSidebarItem: View {
             .padding(.leading, isNested ? 30 : 8)
             .padding(.trailing, 8)
             .frame(height: isNested ? 28 : 30)
-            .background(
-                RoundedRectangle(cornerRadius: DSRadius.small, style: .continuous)
-                    .fill(isSelected ? DS.Colors.accentSubtle : (isHovered ? DS.Colors.surface2 : Color.clear))
-            )
+            .background {
+                ZStack {
+                    RoundedRectangle(cornerRadius: DSRadius.small, style: .continuous)
+                        .fill(isHovered && !isSelected ? DS.Colors.surface2 : Color.clear)
+                    if isSelected {
+                        DottieSlidingSelectionPill(selectionNamespace: selectionNamespace)
+                    }
+                }
+            }
             .contentShape(RoundedRectangle(cornerRadius: DSRadius.small, style: .continuous))
+            .animation(DottieMotion.hover, value: isHovered)
+            .animation(DottieMotion.selection, value: isSelected)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(DottiePressableStyle(pressedScale: 0.97))
         .onHover { hovering in isHovered = hovering }
         .pointerCursor()
+    }
+}
+
+/// The selected row's tinted highlight. Given the sidebar's namespace it
+/// slides between rows as the selection moves.
+struct DottieSlidingSelectionPill: View {
+    let selectionNamespace: Namespace.ID?
+
+    var body: some View {
+        let pill = RoundedRectangle(cornerRadius: DSRadius.small, style: .continuous)
+            .fill(DS.Colors.accentSubtle)
+        if let selectionNamespace {
+            pill.matchedGeometryEffect(id: "selectedSidebarRow", in: selectionNamespace)
+        } else {
+            pill
+        }
     }
 }
 

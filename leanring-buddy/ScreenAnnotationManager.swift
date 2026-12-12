@@ -355,7 +355,7 @@ private struct ScreenAnnotationCanvasView: View {
             if isClosed { path.closeSubpath() }
         }
         return path
-            .stroke(DS.Colors.overlayCursorBlue, style: StrokeStyle(lineWidth: 4, lineCap: .round, lineJoin: .round))
-            .shadow(color: DS.Colors.overlayCursorBlue.opacity(0.6), radius: 6)
+            .stroke(DS.Colors.overlayCursorAccent, style: StrokeStyle(lineWidth: 4, lineCap: .round, lineJoin: .round))
+            .shadow(color: DS.Colors.overlayCursorAccent.opacity(0.6), radius: 6)
     }
 }

@@ -20,7 +20,6 @@ struct HomeDotActivityTab: View {
     @ObservedObject var clickyRoster: ClickyRoster
     let agent: ClickyAgent
     let onOpenChat: () -> Void
-    @ObservedObject private var mausBot = DottieMausBot.shared
 
     private var activity: HomeDotsPlan.Activity {
         HomeDotsPlan.activity(from: clickyRoster.transcriptsByAgentID[agent.id] ?? [], isRunning: clickyRoster.isRunning(agent))
@@ -90,7 +89,7 @@ struct HomeDotActivityTab: View {
                                     .frame(height: 36)
                                     .contentShape(Rectangle())
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(DottiePressableStyle())
                                 .pointerCursor()
                                 .help("See it in Chat")
                             }
@@ -105,9 +104,6 @@ struct HomeDotActivityTab: View {
     }
 
     private func nowLine(_ currentActivity: HomeDotsPlan.Activity) -> String {
-        if let approvalText = clickyRoster.pendingMausBotApproval(for: agent) {
-            return "Waiting for your OK: \(approvalText)"
-        }
         if clickyRoster.pendingComputerUseRequest(for: agent) != nil {
             return "Waiting for you before it uses your Mac."
         }
@@ -139,10 +135,6 @@ struct HomeDotActivityTab: View {
                 DottieKitButton(title: "Always allow") { clickyRoster.approveComputerUse(for: agent, alwaysAllow: true) }
                     .help("Let Dots click and type on your Mac without asking. You can turn this off in Settings.")
                 DottieKitButton(title: "Not now", kind: .plain) { clickyRoster.declineComputerUse(for: agent) }
-            }
-        } else if let approvalText = clickyRoster.pendingMausBotApproval(for: agent) {
-            HomeDotWaitingCard(title: "Needs your OK in MausBot", detailText: approvalText) {
-                DottieKitButton(title: "Open MausBot", kind: .primary) { mausBot.openMausBot() }
             }
         }
     }
@@ -179,7 +171,6 @@ private struct HomeDotWaitingCard<Buttons: View>: View {
 struct HomeDotChatTab: View {
     @ObservedObject var clickyRoster: ClickyRoster
     let agent: ClickyAgent
-    @ObservedObject private var mausBot = DottieMausBot.shared
     @State private var draftMessage = ""
 
     private var transcript: [ClickyAgentTranscriptItem] {
@@ -252,7 +243,7 @@ struct HomeDotChatTab: View {
                     .frame(width: 28, height: 28)
                     .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(DottiePressableStyle())
             .pointerCursor(isEnabled: !draftMessage.isEmpty)
             .disabled(draftMessage.isEmpty)
             .help("Send")
@@ -299,7 +290,7 @@ private struct HomeDotChatItemView: View {
                 DottieDotLogo(identity: identity, size: 24)
                 VStack(alignment: .leading, spacing: 6) {
                     if transcriptItem.kind == .needsApproval || transcriptItem.kind == .computerUseRequest {
-                        Text(transcriptItem.kind == .needsApproval ? "Needs your OK in MausBot" : "Wants to use your Mac")
+                        Text(transcriptItem.kind == .needsApproval ? "Needed your OK" : "Wants to use your Mac")
                             .dottieTextStyle(.captionEmphasised)
                             .foregroundColor(DS.Colors.warningText)
                     }
@@ -403,7 +394,7 @@ struct HomeDotFilesTab: View {
                             }
                             .contentShape(Rectangle())
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(DottiePressableStyle())
                         .pointerCursor()
                         .help("Open \(madeFile.url.lastPathComponent)")
                         .onDrag { NSItemProvider(contentsOf: madeFile.url) ?? NSItemProvider() }
@@ -529,9 +520,6 @@ struct HomeDotSettingsTab: View {
     @State private var isConfirmingDelete = false
     @AppStorage(ClickyComputerUse.alwaysAllowDefaultsKey) private var isComputerUseAlwaysAllowed = false
 
-    /// Automatic follows Settings and Dottie's own routing; the others pin it.
-    private static let engineChoices: [(value: String?, title: String)] = [(nil, "Automatic"), ("claude", "Your plan"), ("glm", "Built in")]
-
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
@@ -558,16 +546,6 @@ struct HomeDotSettingsTab: View {
                                 .padding(16)
                             }
                     }
-                }
-                settingRow("Runs on") {
-                    let currentChoice = ["groq", "gemini"].contains(agent.engineChoice ?? "") ? "glm" : agent.engineChoice
-                    DottieSegmentedControl(
-                        segmentTitles: Self.engineChoices.map(\.title),
-                        selectedSegmentIndex: Binding(
-                            get: { Self.engineChoices.firstIndex { $0.value == currentChoice } ?? 0 },
-                            set: { clickyRoster.setEngineChoice(Self.engineChoices[$0].value, forAgentID: agent.id) }
-                        )
-                    )
                 }
                 settingRow("Using your Mac") {
                     VStack(alignment: .leading, spacing: 4) {
@@ -625,7 +603,7 @@ struct HomeDotSettingsTab: View {
         .confirmationDialog("Delete \(agent.name)?", isPresented: $isConfirmingDelete) {
             Button("Move to Trash", role: .destructive) { clickyRoster.deleteAgent(agent) }
         } message: {
-            Text("Its folder and everything it made go to the Trash. Its bot in MausBot stays until you remove it there.")
+            Text("Its folder and everything it made go to the Trash.")
         }
     }
 

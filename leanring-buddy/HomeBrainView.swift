@@ -73,7 +73,6 @@ struct HomeBrainView: View {
 
     private var whatSheKnowsTab: some View {
         HomeMorePageColumn {
-            HomeMoreIntro(text: "Everything here stays on this Mac. Dottie reads it in every conversation, and you can change or remove any of it.")
             let factCards = HomeMorePagesPlan.factCards(fromProfile: brain.profileText)
             if factCards.isEmpty {
                 DottieEmptyState(
@@ -229,7 +228,7 @@ struct HomeBrainView: View {
                     HomeMoreRow(title: "Add a folder\u{2026}", leading: { HomeMoreIconTile(systemImageName: "plus", size: 28) })
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(DottiePressableStyle())
                 .pointerCursor()
             }
 

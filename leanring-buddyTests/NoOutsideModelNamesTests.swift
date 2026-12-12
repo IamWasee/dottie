@@ -50,7 +50,7 @@ struct NoOutsideModelNamesTests {
         #expect(DottieUsage.Area.geminiHelpers.rawValue == "Helpers on GLM")
         #expect(DottieUsage.Area.claudeHelpers.rawValue == "Helpers on Claude")
         #expect(DottieUsage.Area.geminiHelpers.displayName == "Helpers (built in)")
-        #expect(DottieUsage.Area.claudeHelpers.displayName == "Helpers (your plan)")
+        #expect(DottieUsage.Area.claudeHelpers.displayName == "Helpers (old)")
         #expect(DottieUsage.Area.voice.displayName == DottieUsage.Area.voice.rawValue)
     }
 
