@@ -94,6 +94,8 @@ enum ConversationActionTagPlan {
             return ConversationActionTag(title: "Added to Calendar", systemImageName: "calendar.badge.plus")
         case "copy_to_clipboard":
             return ConversationActionTag(title: "Copied", systemImageName: "doc.on.clipboard")
+        case "copy_page_to_sheet":
+            return ConversationActionTag(title: "Made a sheet", systemImageName: "tablecells")
         case "explain_on_screen", "draw_on_screen":
             return ConversationActionTag(title: "Drew it out", systemImageName: "scribble")
         case "write_notes":

@@ -100,8 +100,9 @@ struct TalkerTests {
     @Test func talkerPromptStaysShort() {
         // Room for "never guess what you did or why" (a job's made-up reasons, 1.0.82).
         #expect(DottieTalkerProtocol.talkerSystemPrompt(personalityLine: "").count < 1000)
-        // Room for the Mac-tool-first rule (round 2 of 1.0.80); it's cached.
-        #expect(DottieTalkerProtocol.requestSystemPrompt(personalityLine: "", profile: "").count < 1800)
+        // Room for the Mac-tool-first rule (round 2 of 1.0.80), the page-to-sheet
+        // rule and the context window's line (14 Dec); it's cached.
+        #expect(DottieTalkerProtocol.requestSystemPrompt(personalityLine: "", profile: "").count < 2300)
     }
 
     @Test func requestPromptAddsTheProfileOnlyWhenThereIsOne() {

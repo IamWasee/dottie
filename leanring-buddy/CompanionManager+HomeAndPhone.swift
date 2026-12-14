@@ -182,7 +182,7 @@ extension CompanionManager {
                 try? await Task.sleep(nanoseconds: 500_000_000)
             }
             guard let self else { return }
-            self.sendTranscriptToGeminiWithScreenshot(transcript: instructionText, inputKind: .typed)
+            self.sendTranscriptToGeminiWithScreenshot(transcript: instructionText, inputKind: .typed, recordedUserText: recordedUserText)
         }
     }
 

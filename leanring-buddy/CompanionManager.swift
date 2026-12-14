@@ -90,6 +90,9 @@ final class CompanionManager: ObservableObject {
 
     /// The conversation shown on Home, persisted across launches.
     let conversationStore = ConversationStore()
+    /// What Dottie holds of the conversation for every answer: recent
+    /// exchanges word for word and a running summary of older ones.
+    lazy var contextWindow = DottieContextWindow(conversationStore: conversationStore)
     /// Background agents ("Clickys") that run on Gemini CLI.
     let clickyRoster = ClickyRoster()
     /// Memory, the Brain agent's settings and the screen journal.
@@ -1066,6 +1069,7 @@ final class CompanionManager: ObservableObject {
 
     func forgetWholeConversation() {
         conversationStore.clearAll()
+        contextWindow.clearEverything()
         reloadRememberedConversation()
     }
 
@@ -1095,6 +1099,7 @@ final class CompanionManager: ObservableObject {
         conversationHistory = conversationStore.entries
             .suffix(Self.rememberedExchangeCount)
             .map { (userTranscript: $0.userText, assistantResponse: $0.clickyText) }
+        DottieContextWindow.shared = contextWindow
 
         connectLiveToolCallbacks()
     }
@@ -1941,10 +1946,40 @@ final class CompanionManager: ObservableObject {
             return
         }
         DottieScreenJobQuestions.shared.noteAskedAloud()
-        speakWhenFree(
-            recordedUserText: "(job asks: \(question))",
-            instructionText: "the on-screen job you're doing needs one thing from the user before it can carry on. ask them this in one short line, in your own voice: \"\(question)\". then stop talking. when they answer, call answer_screen_job with their answer, word for word. don't start a new job."
-        )
+        sayScreenJobQuestion(question)
+    }
+
+    /// Says a job's question as it is, with no model call, once Dottie
+    /// isn't in the middle of another turn. It used to go out as a turn of
+    /// her own whose instruction ("ask them this…") was handed to the
+    /// waiting job as the user's answer, so the user was never asked and
+    /// saw the instruction as their own message (Wasee, 14 Dec).
+    private func sayScreenJobQuestion(_ question: String) {
+        Task { [weak self] in
+            for _ in 0..<60 {
+                guard let self else { return }
+                let isBusy = self.isLiveTurnInFlight || self.voiceState != .idle
+                    || self.buddyDictationManager.isDictationInProgress || self.notchPresenter.surface == .textInput
+                if !isBusy { break }
+                try? await Task.sleep(nanoseconds: 500_000_000)
+            }
+            guard let self, DottieScreenJobQuestions.shared.isWaitingForAnswer else { return }
+            self.transientHideTask?.cancel()
+            self.transientHideTask = nil
+            self.showOverlayTransientlyIfNeeded()
+            self.conversationHistory.append((userTranscript: "(the on-screen job asks you something)", assistantResponse: question))
+            if self.conversationHistory.count > Self.rememberedExchangeCount {
+                self.conversationHistory.removeFirst(self.conversationHistory.count - Self.rememberedExchangeCount)
+            }
+            self.conversationStore.append(userText: "", clickyText: question, inputKind: .typed,
+                                          actionTags: [ConversationActionTagPlan.screenJobTag])
+            self.notchPresenter.updateLiveCaption(question)
+            self.notchPresenter.showFinishedResponse(question)
+            DottieLog.notice("🧭 Asked the user the screen job's question without a model call")
+            try? await self.speakClassicAnswer(question)
+            self.scheduleTransientHideIfNeeded()
+            await self.returnToIdleWhenSpeechEnds()
+        }
     }
 
     private var currentScreenTaskText: String? {
@@ -2249,7 +2284,8 @@ final class CompanionManager: ObservableObject {
         var jobSucceeded = false
         if case .finished = outcome { jobSucceeded = true }
         lastScreenJob = DottieLastScreenJob(taskText: taskText, resultText: resultText, succeeded: jobSucceeded,
-                                            moveSummaries: browserMoveSummaries ?? screenTaskRunner.lastJobMoveSummaries, endedAt: Date())
+                                            moveSummaries: browserMoveSummaries ?? screenTaskRunner.lastJobMoveSummaries, endedAt: Date(),
+                                            howItWent: DottieLastScreenJob.howItWent(jevStats: browserMoveSummaries == nil ? screenTaskRunner.lastJobJevStats : nil))
         if DottieAwayMode.shared.isAway {
             let jobTitle = "On screen: " + String(taskText.components(separatedBy: Self.awayRetryMarker)[0].prefix(120)).trimmingCharacters(in: .whitespacesAndNewlines)
             let succeeded = jobSucceeded

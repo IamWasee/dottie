@@ -41,7 +41,9 @@ enum DottieVoiceToolCatalog {
         "explain_on_screen", "draw_on_screen", "clear_drawings", "write_notes", "read_closely",
         // Opening apps, windows, music and volume done on the Mac by the
         // instant lane and Needle, mid-answer, with no screenshot.
-        "quick_mac_action"
+        "quick_mac_action",
+        // A web page's list or table into a new sheet, read from the browser.
+        "copy_page_to_sheet"
     ]
 
     /// One line for the voice prompt naming what the hidden tools cover, so

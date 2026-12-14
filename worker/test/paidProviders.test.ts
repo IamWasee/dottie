@@ -70,6 +70,37 @@ describe("toAnthropicRequest", () => {
     expect(toAnthropicRequest({ messages: [{ role: "user", content: "hi" }] }).system).toBeUndefined();
   });
 
+  it("marks the conversation before the newest turn for the cache when asked, and only then", () => {
+    const messages = [
+      { role: "user", content: "(earlier in this conversation, summarized)\nThe user is Wasee." },
+      { role: "assistant", content: "Got it." },
+      { role: "user", content: "what's my name?" },
+    ];
+    const cached = toAnthropicRequest({ messages }, { cacheConversation: true });
+    const cachedMessages = cached.messages as Array<{ content: Array<Record<string, unknown>> }>;
+    expect(cachedMessages[1].content[0].cache_control).toEqual({ type: "ephemeral" });
+    expect(cachedMessages[0].content[0].cache_control).toBeUndefined();
+    expect(cachedMessages[2].content[0].cache_control).toBeUndefined();
+    const plain = toAnthropicRequest({ messages });
+    expect(JSON.stringify(plain.messages)).not.toContain("cache_control");
+    // A lone turn has no conversation before it to cache.
+    const lone = toAnthropicRequest({ messages: [{ role: "user", content: "hi" }] }, { cacheConversation: true });
+    expect(JSON.stringify(lone.messages)).not.toContain("cache_control");
+  });
+
+  it("marks the tool call before a tool result, so a request's later rounds read the conversation from the cache", () => {
+    const request = toAnthropicRequest({
+      messages: [
+        { role: "user", content: "open notes" },
+        { role: "assistant", content: null, tool_calls: [{ id: "call_1", function: { name: "quick_mac_action", arguments: "{}" } }] },
+        { role: "tool", tool_call_id: "call_1", content: "{\"ok\":true}" },
+      ],
+    }, { cacheConversation: true });
+    const requestMessages = request.messages as Array<{ content: Array<Record<string, unknown>> }>;
+    expect(requestMessages[1].content[0].type).toBe("tool_use");
+    expect(requestMessages[1].content[0].cache_control).toEqual({ type: "ephemeral" });
+  });
+
   it("reads a system message given as parts", () => {
     const request = toAnthropicRequest({ messages: [{ role: "system", content: [{ type: "text", text: "rules" }] }, { role: "user", content: "x" }] });
     expect((request.system as any[])[0].text).toBe("rules");
@@ -544,6 +575,17 @@ describe("talking and requests", () => {
     const response = await call("/chat", body, { ANTHROPIC_API_KEY: "a", ZAI_API_KEY: "z", GROQ_API_KEY: "g" });
     expect((await sseJSON(response)).candidates[0].content.parts[0].text).toBe("On it.");
     expect(calls.map((recorded) => new URL(recorded.url).host)).toEqual(["api.anthropic.com"]);
+  });
+
+  it("caches a request's conversation only when the app asks for it", async () => {
+    const calls = fakeFetch([["api.anthropic.com", claudeAnswer([{ type: "text", text: "You're Wasee." }])]]);
+    const contents = [userText("I'm Wasee"), { role: "model", parts: [{ text: "Hi Wasee!" }] }, userText("what's my name?")];
+    await call("/chat", { provider: "request", cacheConversation: true, contents }, { ANTHROPIC_API_KEY: "a" });
+    await call("/chat", { provider: "request", contents }, { ANTHROPIC_API_KEY: "a" });
+    const [cachedCall, plainCall] = calls.map((recorded) => recorded.json as { messages: Array<{ content: Array<Record<string, unknown>> }> });
+    expect(cachedCall.messages[1].content[0].cache_control).toEqual({ type: "ephemeral" });
+    expect(JSON.stringify(plainCall.messages)).not.toContain("cache_control");
+    expect(JSON.stringify(cachedCall)).not.toContain("cacheConversation");
   });
 
   it("answers 503 for a request when Claude can't, and follows REQUEST_PROVIDER_ORDER", async () => {

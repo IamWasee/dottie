@@ -32,9 +32,8 @@ struct DottieBrainAnswer {
 /// Building the talker's and the request brain's bodies and reading their
 /// answers. Pure, so it's unit tested.
 enum DottieTalkerProtocol {
-    /// Groq hears this many recent exchanges; Claude a few more.
+    /// Without a context window, the talker hears this many recent exchanges.
     static let talkerExchangeCount = 3
-    static let requestExchangeCount = 4
     /// Each remembered line is cut to this many characters.
     static let rememberedLineCharacterLimit = 300
     static let talkerAnswerTokenLimit = 160
@@ -243,10 +242,11 @@ enum DottieTalkerProtocol {
         var prompt = """
         \(personalityLine)
         you are dottie, on the user's mac, doing what they asked. your final reply is spoken aloud: answer only what they asked, in one short, casual, lowercase sentence (two only if they asked for more). no extra details, no describing things they didn't ask about, no offers or follow-up questions, no lists, markdown or symbols.
-        anything on the mac itself goes to a mac tool first, never a screen job: opening an app, folder or file, quitting, windows, music, volume or a named shortcut is quick_mac_action ("open my downloads folder", "open notes"); if it says it couldn't, use run_applescript (finder, apps' own scripting). a web page is open_url or browser, a key press press_keys, a connected app use_app_tool.
+        anything on the mac itself goes to a mac tool first, never a screen job: opening an app, folder or file, quitting, windows, music, volume or a named shortcut is quick_mac_action ("open my downloads folder", "open notes"); if it says it couldn't, use run_applescript (finder, apps' own scripting). a web page is open_url or browser, a key press press_keys, a connected app use_app_tool. copying a list or table from a web page into a spreadsheet (numbers, excel, a sheet, csv) is copy_page_to_sheet, never a screen job, even when they say "on my screen"; then they can ask you to change the sheet.
         use your tools to do things (screen jobs, helpers, the web, reminders, memory). for focus mode, watches, folder cleanup, the calendar, contacts, games or anything not in your list, call find_tool first. click one thing on the screenshot with click_on_screen (0-1000 of that image); anything longer on their screen (move, drag, type, fill in), start right away with do_task_on_screen; never tell them to do it themselves or say you can't from here. find_tool finds more tools by what the user wants and use_tool runs one; check find_tool before saying you can't do something. don't repeat a tool call that worked.
         if a screenshot is attached and pointing at one thing on it helps, end your reply with [POINT:x,y:label] in that image's pixels (add :screenN for another screen); otherwise end with [POINT:none].
         to explain or mark something on their screen, draw over it with explain_on_screen (surface screen, anchors); for its own graph or diagram, or to help them understand an idea, draw on a board. worked math and notes go in write_notes.
+        the turns before this one are your conversation with them, older parts as a summary first; [did: …] says what you did. answer about earlier from them, and if it isn't there, say you don't remember instead of guessing.
         """
         if !profile.isEmpty {
             prompt += "\nwhat you know about the user:\n" + profile
@@ -271,7 +271,8 @@ enum DottieTalkerProtocol {
         transcript: String,
         exchanges: [(userTranscript: String, assistantResponse: String)],
         personalityLine: String,
-        lastScreenJobLine: String = ""
+        lastScreenJobLine: String = "",
+        historyContents: [[String: Any]]? = nil
     ) -> [String: Any] {
         let systemText = lastScreenJobLine.isEmpty
             ? talkerSystemPrompt(personalityLine: personalityLine)
@@ -279,7 +280,8 @@ enum DottieTalkerProtocol {
         let body: [String: Any] = [
             "provider": "talk",
             "systemInstruction": ["parts": [["text": systemText]]],
-            "contents": historyContents(exchanges, count: talkerExchangeCount)
+            // The context window's share when given, else the last few exchanges.
+            "contents": (historyContents ?? Self.historyContents(exchanges, count: talkerExchangeCount))
                 + [["role": "user", "parts": [["text": transcript]]]],
             "tools": [["functionDeclarations": talkerToolDeclarations]],
             "generationConfig": ["maxOutputTokens": talkerAnswerTokenLimit, "temperature": 0.6]
@@ -362,7 +364,10 @@ enum DottieTalkerProtocol {
             "systemInstruction": ["parts": [["text": systemPrompt]]],
             "contents": conversation,
             "tools": [["functionDeclarations": toolDeclarations]],
-            "generationConfig": ["maxOutputTokens": requestAnswerTokenLimit]
+            "generationConfig": ["maxOutputTokens": requestAnswerTokenLimit],
+            // The conversation so far is the same from ask to ask, so the
+            // Worker has Claude cache it too: the next ask reads it at a tenth.
+            "cacheConversation": true
         ]
     }
 
@@ -434,7 +439,10 @@ enum DottieTalkerProtocol {
         // a screen job, and in round 2 of 1.0.80 "open my folder" and "open
         // Notes" became screen jobs that looked at screenshots for minutes.
         "run_applescript", "open_url", "browser", "press_keys",
-        "apps_and_tools", "use_app_tool"
+        "apps_and_tools", "use_app_tool",
+        // Copying a web page's list or table into a sheet, without a
+        // screen job (Wasee, 14 Dec).
+        "copy_page_to_sheet"
     ]
 
     /// Mac tools the request brain must try before a screen job for an
@@ -483,12 +491,13 @@ enum DottieTalker {
     /// request, so Claude still answers.
     static func decide(
         transcript: String,
-        exchanges: [(userTranscript: String, assistantResponse: String)],
+        historyContents: [[String: Any]],
         personalityLine: String,
         lastScreenJobLine: String = ""
     ) async -> DottieTalkDecision {
-        let requestBody = DottieTalkerProtocol.talkerRequestBody(transcript: transcript, exchanges: exchanges,
-                                                                 personalityLine: personalityLine, lastScreenJobLine: lastScreenJobLine)
+        let requestBody = DottieTalkerProtocol.talkerRequestBody(transcript: transcript, exchanges: [],
+                                                                 personalityLine: personalityLine, lastScreenJobLine: lastScreenJobLine,
+                                                                 historyContents: historyContents)
         // Every model call from here until the next turn counts toward this ask.
         let askNumber = DottieAskCounter.startNewAsk()
         DottieLog.notice("💬 Ask \(public: askNumber) started")
@@ -517,13 +526,14 @@ enum DottieTalker {
     /// few rounds, and returns what to say (with any [POINT:] tag).
     static func answerRequest(
         transcript: String,
-        exchanges: [(userTranscript: String, assistantResponse: String)],
+        historyContents: [[String: Any]],
         labeledImages: [(data: Data, label: String)],
         systemPrompt: String,
         toolDeclarations: [[String: Any]],
         runTool: (String, [String: Any]) async -> [String: Any]
     ) async throws -> String {
-        var conversation = DottieTalkerProtocol.historyContents(exchanges, count: DottieTalkerProtocol.requestExchangeCount)
+        // The context window: recent exchanges word for word, older ones summarized.
+        var conversation = historyContents
         conversation.append(DottieTalkerProtocol.requestUserTurn(transcript: transcript, labeledImages: labeledImages))
         for toolRound in 0...DottieTalkerProtocol.maximumToolRounds {
             try Task.checkCancellation()

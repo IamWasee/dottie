@@ -838,3 +838,137 @@ extension DottieBrowser {
     return 'OK';}
     """#
 }
+
+// MARK: - A whole page from whichever tab has it
+
+/// For copy_page_to_sheet and screen jobs that name a page: the tab that
+/// already has the page, in any browser Dottie can script, read whole (its
+/// tables row by row) or brought to the front. On Wasee's Mac (14 Dec) the
+/// directory was open in Brave, the job said Chrome, and Safari opened on
+/// a blank page instead.
+extension DottieBrowser {
+    enum WholePageRead: Equatable {
+        case page(title: String, address: String, text: String, wasCut: Bool, browserName: String)
+        /// No open tab matches, and none is in front to read.
+        case notOpen
+        case unavailable(reason: String)
+    }
+
+    /// Reads the tab matching `pageWords` (an address or words from its
+    /// title) in any open browser, or the front tab of the user's browser
+    /// when the words are empty.
+    static func readWholePage(matching pageWords: String) async -> WholePageRead {
+        let trimmedPageWords = pageWords.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let located = await locateTab(matching: trimmedPageWords) else {
+            return .notOpen
+        }
+        let pageScript = wholePageJavaScript(characterLimit: DottiePageToSheetPlan.pageCharacterLimit)
+        let output = await runPageScript(pageScript, in: located.browser, windowIndex: located.windowIndex, tabIndex: located.tabIndex)
+        guard let outputData = output.trimmingCharacters(in: .whitespacesAndNewlines).data(using: .utf8),
+              let pageObject = (try? JSONSerialization.jsonObject(with: outputData)) as? [String: Any],
+              let pageText = pageObject["text"] as? String else {
+            return .unavailable(reason: String(output.prefix(300)))
+        }
+        return .page(
+            title: (pageObject["title"] as? String) ?? "the page",
+            address: (pageObject["url"] as? String) ?? "",
+            text: pageText,
+            wasCut: (pageObject["cut"] as? Bool) ?? false,
+            browserName: located.browser.appName
+        )
+    }
+
+    /// Brings the tab already showing `address` to the front, in any
+    /// browser Dottie can script. False when no open tab has it.
+    static func bringOpenTabForward(address: String) async -> Bool {
+        let wantedAddress = DottiePageToSheetPlan.comparableAddress(address)
+        guard !wantedAddress.isEmpty else { return false }
+        for openBrowser in openBrowsers() {
+            guard let browser = openBrowser.scriptable, let tabs = await readTabs(in: browser) else { continue }
+            // A bare site ("youtube.com") only matches its home page, so a
+            // job never takes over a video or page the user has open there.
+            let matchesUnderThePage = wantedAddress.contains("/")
+            guard let tab = tabs.first(where: { DottiePageToSheetPlan.comparableAddress($0.url) == wantedAddress })
+                ?? tabs.first(where: { matchesUnderThePage && DottiePageToSheetPlan.comparableAddress($0.url).hasPrefix(wantedAddress) }) else { continue }
+            _ = await select(tab, in: browser)
+            DottieLog.notice("🌐 Used the tab that already had the page, in \(browser.appName)")
+            return true
+        }
+        return false
+    }
+
+    private struct LocatedTab {
+        let browser: Browser
+        let windowIndex: Int?
+        let tabIndex: Int?
+    }
+
+    private static func locateTab(matching pageWords: String) async -> LocatedTab? {
+        if !pageWords.isEmpty {
+            for openBrowser in openBrowsers() {
+                guard let browser = openBrowser.scriptable, let tabs = await readTabs(in: browser) else { continue }
+                if let matchIndex = DottiePageToSheetPlan.bestTabIndex(matching: pageWords, tabs: tabs.map { (title: $0.title, address: $0.url) }) {
+                    return LocatedTab(browser: browser, windowIndex: tabs[matchIndex].windowIndex, tabIndex: tabs[matchIndex].tabIndex)
+                }
+            }
+        }
+        guard let browser = currentBrowser() else { return nil }
+        return LocatedTab(browser: browser, windowIndex: nil, tabIndex: nil)
+    }
+
+    /// Runs a script in one tab (by window and tab number), or in the
+    /// front tab when they're nil.
+    private static func runPageScript(_ javaScript: String, in browser: Browser, windowIndex: Int?, tabIndex: Int?) async -> String {
+        guard let windowIndex, let tabIndex else { return await runPageScript(javaScript, in: browser) }
+        let quotedJavaScript = appleScriptString(javaScript)
+        let script: String
+        switch browser.dialect {
+        case .safari:
+            script = "tell application \"Safari\" to do JavaScript \(quotedJavaScript) in tab \(tabIndex) of window \(windowIndex)"
+        case .chromium:
+            script = "tell application \"\(browser.appName)\" to execute tab \(tabIndex) of window \(windowIndex) javascript \(quotedJavaScript)"
+        case .arc:
+            script = "tell application \"Arc\" to tell window \(windowIndex) to tell tab \(tabIndex) to execute javascript \(quotedJavaScript)"
+        }
+        let result = await DottieMacActions.runProcess("/usr/bin/osascript", arguments: ["-e", script], timeout: 30)
+        guard result.exitCode == 0 else {
+            let errorText = result.errorOutput
+            if errorText.localizedCaseInsensitiveContains("javascript") {
+                return "\(browser.appName) doesn't let Dottie read pages yet. call browser with action enable_page_access (it asks the user first), or tell the user: \(enableInstructions(for: browser))"
+            }
+            if errorText.contains("-1743") || errorText.localizedCaseInsensitiveContains("not authorized") {
+                return automationBlockedMessage(browser)
+            }
+            return "couldn't reach the page: \(DottieMacActions.shortened(errorText, to: 200))"
+        }
+        return result.output
+    }
+
+    /// The page's tables row by row ("cell | cell | cell", a cell's lines
+    /// joined with " / "), or its text when it has no real table, as JSON.
+    static func wholePageJavaScript(characterLimit: Int) -> String {
+        #"""
+        (function(){
+        function clean(t){return String(t||'').replace(/\s+/g,' ').trim();}
+        var out=[];var rowCount=0;
+        [].slice.call(document.querySelectorAll('table')).forEach(function(table){
+          var rows=[].slice.call(table.rows||[]);
+          if(rows.length<3)return;
+          out.push('TABLE');
+          rows.forEach(function(row){
+            var cells=[].slice.call(row.cells).map(function(cell){
+              var parts=String(cell.innerText||cell.textContent||'').split('\n').map(clean).filter(function(p){return p.length>0;});
+              [].slice.call(cell.querySelectorAll('a[href^="http"]')).forEach(function(a){var h=a.getAttribute('href');if(parts.join(' ').indexOf(h)<0&&clean(a.innerText).indexOf('.')<0){parts.push(h);}});
+              return parts.join(' / ');
+            });
+            if(cells.join('').length>0){out.push(cells.join(' | '));rowCount++;}
+          });
+        });
+        var text=rowCount>=3?out.join('\n'):(document.body?document.body.innerText:'');
+        text=text.replace(/\n{3,}/g,'\n\n');
+        var limit=\#(characterLimit);
+        return JSON.stringify({title:document.title,url:location.href,text:text.slice(0,limit),cut:text.length>limit});
+        })()
+        """#
+    }
+}

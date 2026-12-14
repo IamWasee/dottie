@@ -212,9 +212,17 @@ final class DottieScreenJobGuesser {
             return nil
         case "open_url":
             guard let address = rawStep["url"] as? String, let url = URL(string: address), url.scheme != nil else { return "not a link" }
+            let isWebAddress = ["http", "https"].contains(url.scheme?.lowercased() ?? "")
+            // The page already open in a tab (in any browser) is used as it is.
+            if isWebAddress, await DottieBrowser.bringOpenTabForward(address: address) {
+                try? await Task.sleep(nanoseconds: 500_000_000)
+                return nil
+            }
             let opened: Bool
             if let appName = rawStep["app"] as? String, !appName.isEmpty {
                 opened = await DottieScreenTaskRunner.open(url, inApplicationNamed: appName)
+            } else if isWebAddress {
+                opened = await DottieBrowser.openInUsersBrowser(url)
             } else {
                 opened = NSWorkspace.shared.open(url)
             }

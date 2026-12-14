@@ -29,6 +29,34 @@ struct DottieLastScreenJob: Equatable {
     /// Every move and tool call the step model made, in order.
     let moveSummaries: [String]
     let endedAt: Date
+    /// What the quick move picker did and where it got stuck (howItWent),
+    /// so "why did it stop?" has a real answer. "" when it didn't run.
+    var howItWent: String = ""
+
+    /// Jev's moves, the moments it got stuck by reason, its questions and
+    /// why it handed the job over. Wasee (14 Dec) asked "why not" after a
+    /// stopped job and heard "its record doesn't say": the record only had
+    /// the step model's moves, and Jev had made all of them.
+    static func howItWent(jevStats: DottieJevRunStats?) -> String {
+        guard let jevStats, jevStats.moves > 0 || jevStats.handOverReason != nil || !jevStats.stuckReasons.isEmpty else { return "" }
+        var lines = ["the quick move picker made \(jevStats.moves) move\(jevStats.moves == 1 ? "" : "s")"]
+        if jevStats.replayedSteps > 0 {
+            lines.append("\(jevStats.replayedSteps) of them repeated from an earlier round")
+        }
+        let stuckLines = jevStats.stuckReasons
+            .sorted { $0.value != $1.value ? $0.value > $1.value : $0.key.rawValue < $1.key.rawValue }
+            .map { "\($0.key.title) (\($0.value)x)" }
+        if !stuckLines.isEmpty {
+            lines.append("it got stuck because: " + stuckLines.joined(separator: ", "))
+        }
+        if jevStats.userQuestions > 0 {
+            lines.append("it asked the user \(jevStats.userQuestions) question\(jevStats.userQuestions == 1 ? "" : "s") and got \(jevStats.userAnswers) answer\(jevStats.userAnswers == 1 ? "" : "s")")
+        }
+        if let handOverReason = jevStats.handOverReason {
+            lines.append("it handed the job to the step model because: \(handOverReason.title)")
+        }
+        return lines.joined(separator: "; ")
+    }
 
     func isRecent(now: Date) -> Bool {
         now.timeIntervalSince(endedAt) <= Self.rememberedForSeconds && now >= endedAt
@@ -51,7 +79,7 @@ struct DottieLastScreenJob: Equatable {
         return """
         the last on-screen job (this is all that's known about it):
         asked: "\(shortTask)"
-        ended \(succeeded ? "as done" : "not done"): \(shortResult)
+        ended \(succeeded ? "as done" : "not done"): \(shortResult)\(howItWent.isEmpty ? "" : "\nhow it went: " + howItWent)
         moves in order: \(movesText)
         answer questions about that job only from this record. if it doesn't say why something happened, say you don't know why; never make up a reason. if they want the rest done, start do_task_on_screen with only the part that isn't done.
         """

@@ -145,21 +145,32 @@ extension CompanionManager {
     /// the spinner/processing state until TTS audio begins playing.
     /// The response may include a [POINT:x,y:label] tag which triggers
     /// the buddy to fly to that element on screen.
+    /// `recordedUserText` marks a turn Dottie starts herself (speakWhenFree):
+    /// `transcript` is then her own instruction, never the user's words, so
+    /// it isn't handed to a screen job as an answer or a hint, and Home and
+    /// the history keep the short label ("(brain: …)") instead of it.
     func sendTranscriptToGeminiWithScreenshot(
         transcript: String,
         inputKind: ConversationEntry.InputKind = .voice,
-        checksInstantLane: Bool = true
+        checksInstantLane: Bool = true,
+        recordedUserText: String? = nil
     ) {
-        // The answer to a screen job's question goes straight to it, on the Mac.
-        if passAnswerToWaitingScreenJobIfGiven(transcript, inputKind: inputKind) {
-            return
+        let isDottiesOwnTurn = recordedUserText != nil
+        // Wasee, 14 Dec: a job's question went out as Dottie's own turn, and
+        // that instruction was handed to the waiting job as the user's answer.
+        if !isDottiesOwnTurn {
+            // The answer to a screen job's question goes straight to it, on the Mac.
+            if passAnswerToWaitingScreenJobIfGiven(transcript, inputKind: inputKind) {
+                return
+            }
+            // Guidance for the screen job that's running goes to it, not to a new turn.
+            if passHintToRunningScreenJobIfGiven(transcript, inputKind: inputKind) {
+                return
+            }
         }
-        // Guidance for the screen job that's running goes to it, not to a new turn.
-        if passHintToRunningScreenJobIfGiven(transcript, inputKind: inputKind) {
-            return
-        }
+        let userTextToRecord = recordedUserText ?? transcript
         // Typed turns were already checked in sendTypedMessage.
-        if inputKind == .voice && DottieAdminMode.shared.handleSecretPhraseIfSaid(transcript, companionManager: self) {
+        if inputKind == .voice && !isDottiesOwnTurn && DottieAdminMode.shared.handleSecretPhraseIfSaid(transcript, companionManager: self) {
             voiceState = .idle
             return
         }
@@ -186,7 +197,7 @@ extension CompanionManager {
                 let now = Date()
                 let talkDecision: DottieTalkDecision = turnAnnotation != nil
                     ? .request(needsScreen: true)
-                    : await DottieTalker.decide(transcript: transcript, exchanges: conversationHistory, personalityLine: personalityLine,
+                    : await DottieTalker.decide(transcript: transcript, historyContents: contextWindow.contentsForTalker(), personalityLine: personalityLine,
                                               lastScreenJobLine: lastScreenJob?.talkerLine(now: now) ?? "")
 
                 guard !Task.isCancelled else { return }
@@ -215,7 +226,7 @@ extension CompanionManager {
                     let liveToolRunner = voiceTools
                     fullResponseText = try await DottieTalker.answerRequest(
                         transcript: promptForModel,
-                        exchanges: conversationHistory,
+                        historyContents: contextWindow.contentsForRequest(),
                         labeledImages: labeledImages,
                         systemPrompt: DottieTalkerProtocol.requestSystemPrompt(personalityLine: personalityLine, profile: brain.profileForPrompt,
                                                                                lastScreenJobSection: lastScreenJob?.requestPromptSection(now: now) ?? ""),
@@ -250,7 +261,7 @@ extension CompanionManager {
                 // Save the exchange with the point tag stripped so it doesn't
                 // confuse future context.
                 conversationHistory.append((
-                    userTranscript: transcript,
+                    userTranscript: userTextToRecord,
                     assistantResponse: spokenText
                 ))
                 if conversationHistory.count > Self.rememberedExchangeCount {
@@ -260,9 +271,9 @@ extension CompanionManager {
                 DottieLog.notice("🧠 Conversation history: \(conversationHistory.count) exchanges")
 
                 ClickyAnalytics.trackAIResponseReceived(response: spokenText)
-                brain.record(.chat, "user: \(transcript)\ndottie: \(spokenText)")
+                brain.record(.chat, "user: \(userTextToRecord)\ndottie: \(spokenText)")
                 conversationStore.append(
-                    userText: transcript,
+                    userText: userTextToRecord,
                     clickyText: spokenText,
                     inputKind: currentClassicTurnInputKind,
                     actionTags: ConversationActionTagPlan.tags(for: toolCallRecords)
@@ -278,7 +289,10 @@ extension CompanionManager {
             } catch {
                 ClickyAnalytics.trackResponseError(error: error.localizedDescription)
                 DottieLog.warning("⚠️ Companion response error: \(error)")
-                doOnMacOrSpeakConnectionError(requestText: transcript, inputKind: currentClassicTurnInputKind)
+                // Dottie's own instruction is never done as a Mac action.
+                if !isDottiesOwnTurn {
+                    doOnMacOrSpeakConnectionError(requestText: transcript, inputKind: currentClassicTurnInputKind)
+                }
             }
 
             if !Task.isCancelled {

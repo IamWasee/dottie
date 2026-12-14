@@ -110,6 +110,9 @@ final class DottieScreenTaskRunner {
     /// Every move and tool call of the job running now or that just ended,
     /// for what Dottie says about it afterwards (DottieLastScreenJob).
     private(set) var lastJobMoveSummaries: [String] = []
+    /// What Jev did in the last job (moves, where it got stuck, why it
+    /// handed over), for the job's record; nil when Jev didn't run.
+    private(set) var lastJobJevStats: DottieJevRunStats?
     /// True while a replay plays (no Gemini calls, quicker cursor).
     private(set) var isReplaying = false
     /// A replay the user asked for by name, for the job with this wording.
@@ -268,6 +271,7 @@ final class DottieScreenTaskRunner {
         var earlyFinishRejectionCount = 0
         var unfinishedFinishRejectionCount = 0
         lastJobMoveSummaries = []
+        lastJobJevStats = nil
         let lessonSelection = DottieScreenLessons.shared.select(forTask: taskText, frontmostAppName: NSWorkspace.shared.frontmostApplication?.localizedName)
         var lessonsText = lessonSelection.promptText
         // A form job gets the user's saved details up front, so it fills
@@ -389,6 +393,7 @@ final class DottieScreenTaskRunner {
             let jevOutcome = await DottieJevDriver.run(taskText: taskText, knownHowTo: lessonsText, startKnowledge: startKnowledge,
                                                        usesAppMemory: usesAppMemory, actions: jevActions)
             jobReport.addJevRun(DottieJevDriver.lastRunStats)
+            lastJobJevStats = DottieJevDriver.lastRunStats
             jevRecording = DottieJevDriver.lastRecording
             jevPathProblem = DottieJevDriver.lastPathProblem
             taskKeptThisJob = DottieJevDriver.lastRunKeptItsTask
@@ -1259,6 +1264,11 @@ final class DottieScreenTaskRunner {
             return "error: not a web address"
         }
         onProgress?(stepNumber, "opening \(url.host ?? address)")
+        // The page already open in a tab (in any browser) is used as it is.
+        if await DottieBrowser.bringOpenTabForward(address: address) {
+            try? await Task.sleep(nanoseconds: 500_000_000)
+            return "\(address) was already open in a tab, so switched to that tab; it's in front now"
+        }
         let didOpen: Bool
         if let browserName {
             didOpen = await Self.open(url, inApplicationNamed: browserName)
@@ -1519,7 +1529,15 @@ final class DottieScreenTaskRunner {
     }
 
     static func open(_ url: URL, inApplicationNamed appName: String) async -> Bool {
-        guard let applicationURL = applicationURL(named: appName) else { return NSWorkspace.shared.open(url) }
+        guard let applicationURL = applicationURL(named: appName) else {
+            // A browser that isn't installed ("in Chrome" on a Mac with
+            // Brave) opens the page in the browser the user uses, not the
+            // system default (Wasee, 14 Dec: Safari opened on a blank page).
+            if ["http", "https"].contains(url.scheme?.lowercased() ?? "") {
+                return await DottieBrowser.openInUsersBrowser(url)
+            }
+            return NSWorkspace.shared.open(url)
+        }
         let configuration = NSWorkspace.OpenConfiguration()
         configuration.activates = true
         return (try? await NSWorkspace.shared.open([url], withApplicationAt: applicationURL, configuration: configuration)) != nil

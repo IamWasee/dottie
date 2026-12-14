@@ -176,7 +176,8 @@ struct HomeSpaceRootView: View {
                     HomeConversationView(
                         companionManager: companionManager,
                         conversationStore: conversationStore,
-                        shortcutMonitor: companionManager.globalPushToTalkShortcutMonitor
+                        shortcutMonitor: companionManager.globalPushToTalkShortcutMonitor,
+                        contextWindow: companionManager.contextWindow
                     )
                 case .appsSheKnows:
                     HomeAppsSheKnowsView(companionManager: companionManager)
