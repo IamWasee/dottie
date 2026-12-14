@@ -415,7 +415,9 @@ export async function answerWithProvider(
     chatRequest.max_tokens = DEFAULT_ANSWER_TOKENS;
   }
   const speaksAnthropic = provider.format === "anthropic";
-  const requestForProvider = speaksAnthropic ? toAnthropicRequest(chatRequest) : chatRequest;
+  const requestForProvider = speaksAnthropic
+    ? toAnthropicRequest(chatRequest, { cacheConversation: geminiBody.cacheConversation === true })
+    : chatRequest;
   const headers: Record<string, string> = speaksAnthropic
     ? { "x-api-key": provider.apiKey, "anthropic-version": ANTHROPIC_VERSION, "content-type": "application/json", accept: "application/json" }
     : { authorization: `Bearer ${provider.apiKey}`, "content-type": "application/json", accept: "application/json" };

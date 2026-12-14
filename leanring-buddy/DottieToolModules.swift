@@ -26,5 +26,6 @@ enum DottieToolModules {
         DottieNotesTools.self, DottieReadCloselyTools.self, DottieClipboardTools.self,
         DottieQuickMacActionTools.self,
         DottiePageToSheet.self,
+        DottieContextWindowTools.self,
     ]
 }

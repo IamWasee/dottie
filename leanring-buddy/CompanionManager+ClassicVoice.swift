@@ -197,7 +197,7 @@ extension CompanionManager {
                 let now = Date()
                 let talkDecision: DottieTalkDecision = turnAnnotation != nil
                     ? .request(needsScreen: true)
-                    : await DottieTalker.decide(transcript: transcript, exchanges: conversationHistory, personalityLine: personalityLine,
+                    : await DottieTalker.decide(transcript: transcript, historyContents: contextWindow.contentsForTalker(), personalityLine: personalityLine,
                                               lastScreenJobLine: lastScreenJob?.talkerLine(now: now) ?? "")
 
                 guard !Task.isCancelled else { return }
@@ -226,7 +226,7 @@ extension CompanionManager {
                     let liveToolRunner = voiceTools
                     fullResponseText = try await DottieTalker.answerRequest(
                         transcript: promptForModel,
-                        exchanges: conversationHistory,
+                        historyContents: contextWindow.contentsForRequest(),
                         labeledImages: labeledImages,
                         systemPrompt: DottieTalkerProtocol.requestSystemPrompt(personalityLine: personalityLine, profile: brain.profileForPrompt,
                                                                                lastScreenJobSection: lastScreenJob?.requestPromptSection(now: now) ?? ""),

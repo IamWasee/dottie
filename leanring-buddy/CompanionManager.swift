@@ -90,6 +90,9 @@ final class CompanionManager: ObservableObject {
 
     /// The conversation shown on Home, persisted across launches.
     let conversationStore = ConversationStore()
+    /// What Dottie holds of the conversation for every answer: recent
+    /// exchanges word for word and a running summary of older ones.
+    lazy var contextWindow = DottieContextWindow(conversationStore: conversationStore)
     /// Background agents ("Clickys") that run on Gemini CLI.
     let clickyRoster = ClickyRoster()
     /// Memory, the Brain agent's settings and the screen journal.
@@ -1066,6 +1069,7 @@ final class CompanionManager: ObservableObject {
 
     func forgetWholeConversation() {
         conversationStore.clearAll()
+        contextWindow.clearEverything()
         reloadRememberedConversation()
     }
 
@@ -1095,6 +1099,7 @@ final class CompanionManager: ObservableObject {
         conversationHistory = conversationStore.entries
             .suffix(Self.rememberedExchangeCount)
             .map { (userTranscript: $0.userText, assistantResponse: $0.clickyText) }
+        DottieContextWindow.shared = contextWindow
 
         connectLiveToolCallbacks()
     }
