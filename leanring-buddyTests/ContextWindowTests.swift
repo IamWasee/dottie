@@ -67,7 +67,8 @@ struct ContextWindowMeasuringTests {
 
     @Test func anExchangeCountsBothLinesAndTheirMarkup() {
         let shortExchange = exchange(1, user: "hi", dottie: "hey")
-        #expect(Plan.tokens(of: shortExchange) == 1 + 1 + 2 * Plan.tokensPerMessage)
+        let expectedTokens: Int = 2 + 2 * Plan.tokensPerMessage
+        #expect(Plan.tokens(of: shortExchange) == expectedTokens)
         #expect(Plan.summaryTokens("") == 0)
         #expect(Plan.summaryTokens("The user is Wasee.") > Plan.estimatedTokens("The user is Wasee."))
     }
@@ -137,7 +138,8 @@ struct ContextWindowFillingTests {
         let window = Plan.window(liveExchanges: exchanges, summary: "", budgetTokens: Plan.requestTokenBudget)
         #expect(window.exchanges == exchanges)
         #expect(window.leftOutCount == 0)
-        #expect(window.usedTokens == exchanges.reduce(0) { $0 + Plan.tokens(of: $1) })
+        let allExchangeTokens: Int = exchanges.reduce(0) { $0 + Plan.tokens(of: $1) }
+        #expect(window.usedTokens == allExchangeTokens)
         #expect(window.fillFraction < 0.1)
     }
 
@@ -168,7 +170,9 @@ struct ContextWindowFillingTests {
 
     @Test func anEmptyWindowIsEmpty() {
         let window = Plan.window(liveExchanges: [], summary: "", budgetTokens: Plan.requestTokenBudget)
-        #expect(window.exchanges.isEmpty && window.usedTokens == 0 && window.fillFraction == 0)
+        #expect(window.exchanges.isEmpty)
+        #expect(window.usedTokens == 0)
+        #expect(window.fillFraction == 0)
         #expect(Plan.contents(of: window).isEmpty)
         #expect(Plan.window(liveExchanges: [], summary: "", budgetTokens: 0).fillFraction == 0)
     }
@@ -220,8 +224,10 @@ struct ContextWindowContentsTests {
 
     @Test func aTimeMarkNeedsAQuietOfHalfAnHour() {
         #expect(Plan.needsTimeMark(exchangeDate: startDate, previousExchangeDate: nil))
-        #expect(!Plan.needsTimeMark(exchangeDate: startDate.addingTimeInterval(29 * 60), previousExchangeDate: startDate))
-        #expect(Plan.needsTimeMark(exchangeDate: startDate.addingTimeInterval(30 * 60), previousExchangeDate: startDate))
+        let twentyNineMinutesLater = startDate.addingTimeInterval(1_740)
+        let thirtyMinutesLater = startDate.addingTimeInterval(1_800)
+        #expect(!Plan.needsTimeMark(exchangeDate: twentyNineMinutesLater, previousExchangeDate: startDate))
+        #expect(Plan.needsTimeMark(exchangeDate: thirtyMinutesLater, previousExchangeDate: startDate))
     }
 }
 
@@ -254,7 +260,8 @@ struct ContextWindowCompactingTests {
         #expect(Array(exchanges.prefix(folded.count)) == folded)
         let kept = exchanges.suffix(exchanges.count - folded.count)
         let keptTokens = kept.reduce(0) { $0 + Plan.tokens(of: $1) }
-        #expect(keptTokens <= Int(Double(Plan.requestTokenBudget) * Plan.keepAfterCompactingFraction))
+        let keepTokens = Int(Double(Plan.requestTokenBudget) * Plan.keepAfterCompactingFraction)
+        #expect(keptTokens <= keepTokens)
         #expect(kept.count >= Plan.newestExchangesNeverFolded)
     }
 
@@ -308,11 +315,14 @@ struct ContextWindowCompactingTests {
     @Test func startingFreshDropsTheSummaryAndEverythingSaid() {
         let newestEntry = entry(7)
         let state = Plan.stateAfterStartingFresh(newestEntry: newestEntry, now: startDate.addingTimeInterval(99_999))
-        #expect(state.summary.isEmpty && state.summarizedExchangeCount == 0 && state.summarizedThrough == nil)
+        #expect(state.summary.isEmpty)
+        #expect(state.summarizedExchangeCount == 0)
+        #expect(state.summarizedThrough == nil)
         #expect(state.startedFreshAfterEntryID == newestEntry.id)
         #expect(state.startedFreshAt == newestEntry.createdAt)
         let emptyState = Plan.stateAfterStartingFresh(newestEntry: nil, now: startDate)
-        #expect(emptyState.startedFreshAt == startDate && emptyState.startedFreshAfterEntryID == nil)
+        #expect(emptyState.startedFreshAt == startDate)
+        #expect(emptyState.startedFreshAfterEntryID == nil)
     }
 }
 
@@ -380,7 +390,9 @@ struct ContextWindowPlaceTests {
         let body = DottieTalkerProtocol.talkerRequestBody(transcript: "what's my name?", exchanges: [], personalityLine: "",
                                                           historyContents: Plan.contents(of: window))
         let contents = try #require(body["contents"] as? [[String: Any]])
-        #expect(contents.count == 2 + 8 * 2 + 1)
+        // The summary's two turns, eight exchanges of two turns, and the new ask.
+        let expectedContentCount = 19
+        #expect(contents.count == expectedContentCount)
         #expect(texts(contents).first?.contains("The user is Wasee.") == true)
         #expect(texts(contents).last == "what's my name?")
     }
