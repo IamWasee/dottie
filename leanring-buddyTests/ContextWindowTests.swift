@@ -272,10 +272,12 @@ struct ContextWindowCompactingTests {
         #expect(Plan.exchangesToFold(liveExchanges: [], everything: false).isEmpty)
     }
 
-    @Test func theNewestAreKeptEvenWhenThemselvesOverTheShare() {
-        let exchanges = (1...5).map { exchange($0, user: words(tokens: 3_000)) }
+    @Test func exchangesAsLongAsTheyGetAreFoldedUntilTheRestFit() {
+        // Each line is cut to 2,000 characters, so each of these is about
+        // 1,000 tokens: three fit the 3,200 tokens kept, two are folded.
+        let exchanges = (1...5).map { exchange($0, user: words(tokens: 3_000), dottie: words(tokens: 3_000)) }
         let folded = Plan.exchangesToFold(liveExchanges: exchanges)
-        #expect(folded == Array(exchanges.prefix(3)))
+        #expect(folded == Array(exchanges.prefix(2)))
     }
 
     @Test func theCompactionPromptHasTheOldSummaryAndTheExchanges() {
