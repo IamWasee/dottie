@@ -164,7 +164,7 @@ struct NotchRootView: View {
     private var trailingWing: some View {
         switch notchPresenter.surface {
         case .listening:
-            NotchWaveformView(audioPowerLevel: notchPresenter.audioPowerLevel, barCount: 6)
+            NotchWaveformView(audioLevelMeter: notchPresenter.audioLevelMeter, barCount: 6)
         case .thinking:
             NotchThinkingDots()
         default:
@@ -312,7 +312,7 @@ struct NotchRootView: View {
                     .truncationMode(.head)
             }
             Spacer(minLength: 0)
-            NotchWaveformView(audioPowerLevel: notchPresenter.audioPowerLevel)
+            NotchWaveformView(audioLevelMeter: notchPresenter.audioLevelMeter)
         }
         .padding(.top, 8)
     }
@@ -649,8 +649,11 @@ struct NotchEyeView: View {
 // MARK: - Waveform
 
 private struct NotchWaveformView: View {
-    let audioPowerLevel: CGFloat
+    /// Watched here alone, so only the bars redraw as the level moves.
+    @ObservedObject var audioLevelMeter: DottieAudioLevelMeter
     var barCount = 7
+
+    private var audioPowerLevel: CGFloat { audioLevelMeter.level }
 
     var body: some View {
         HStack(spacing: 3) {

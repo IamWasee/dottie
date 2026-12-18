@@ -94,6 +94,20 @@ struct LagFixTests {
         subscription.cancel()
     }
 
+    @Test func theMicLevelNoLongerRedrawsTheWholeNotch() {
+        let notchPresenter = NotchPresenter()
+        var islandChangeCount = 0
+        var meterChangeCount = 0
+        let islandSubscription = notchPresenter.objectWillChange.sink { islandChangeCount += 1 }
+        let meterSubscription = notchPresenter.audioLevelMeter.objectWillChange.sink { meterChangeCount += 1 }
+        for step in 1...40 { notchPresenter.audioPowerLevel = CGFloat(step) / 40 }
+        #expect(islandChangeCount == 0)
+        #expect(meterChangeCount == 40)
+        #expect(notchPresenter.audioPowerLevel == 1)
+        islandSubscription.cancel()
+        meterSubscription.cancel()
+    }
+
     // MARK: App memory reuses its last read of the front site
 
     @Test func sameAppAndTitleSoonAfterReusesTheRead() {
