@@ -22,6 +22,9 @@ struct HomeConversationView: View {
     /// line and dimming in the thread.
     @ObservedObject var contextWindow: DottieContextWindow
     @State private var typedMessage = ""
+    /// How many of the newest messages the thread draws; "Show earlier
+    /// messages" raises it.
+    @State private var shownEntryCount = ConversationPageLayout.newestEntriesShownAtFirst
     /// Pictures waiting to go with the next message.
     @State private var attachedImages: [AttachedImage] = []
     @State private var isDropTargeted = false
@@ -130,8 +133,8 @@ struct HomeConversationView: View {
 
     // MARK: Messages
 
-    private var shownEntries: [ConversationEntry] {
-        ConversationPageLayout.entries(conversationStore.entries, matching: searchText)
+    private var entriesToDraw: (entries: [ConversationEntry], hiddenEarlierCount: Int) {
+        ConversationPageLayout.entriesToDraw(conversationStore.entries, matching: searchText, shownCount: shownEntryCount)
     }
 
     /// The messages Dottie holds word for word right now.
@@ -147,9 +150,17 @@ struct HomeConversationView: View {
         ScrollViewReader { scrollProxy in
             let rememberedIDs = rememberedEntryIDs
             let firstRememberedID = firstRememberedEntryID
+            let drawnEntries = entriesToDraw
+            let shownEntries = drawnEntries.entries
             ScrollView {
                 VStack(spacing: 0) {
                     VStack(alignment: .leading, spacing: 22) {
+                        if drawnEntries.hiddenEarlierCount > 0 {
+                            DottieKitButton(title: "Show earlier messages", systemImageName: "arrow.up", kind: .plain) {
+                                shownEntryCount += ConversationPageLayout.earlierEntriesShownPerClick
+                            }
+                            .frame(maxWidth: .infinity)
+                        }
                         if shownEntries.isEmpty {
                             Text("No messages match \u{201C}\(searchText)\u{201D}")
                                 .dottieTextStyle(.body)
@@ -174,6 +185,9 @@ struct HomeConversationView: View {
                                         withAnimation { companionManager.forgetConversationEntry(entry.id) }
                                     }
                                 )
+                                // Redrawn only when the message itself changed, not on every
+                                // change elsewhere on the page.
+                                .equatable()
                                 // Messages Dottie holds only as a summary, or not at all, are dimmed.
                                 .opacity(rememberedIDs.contains(entry.id) ? 1 : 0.5)
                                 .animation(DottieMotion.page, value: rememberedIDs.contains(entry.id))
@@ -464,7 +478,7 @@ struct HomeConversationView: View {
 
 /// One saved exchange: the user's bubble (with any pictures) on the right
 /// and Dottie's answer beside her eyes, with its tags and code rows.
-private struct HomeConversationEntryView: View {
+private struct HomeConversationEntryView: View, Equatable {
     /// Lines CompanionManager records in parentheses when Dottie starts a
     /// turn herself (speakWhenFree, startLiveTextTurn).
     static func isDottieOwnTrigger(_ userText: String) -> Bool {
@@ -474,6 +488,12 @@ private struct HomeConversationEntryView: View {
     let entry: ConversationEntry
     let imageFolderURL: URL
     let onDelete: () -> Void
+
+    /// The delete action always forgets this same entry, so two views of the
+    /// same message are the same view.
+    static func == (left: HomeConversationEntryView, right: HomeConversationEntryView) -> Bool {
+        left.entry == right.entry && left.imageFolderURL == right.imageFolderURL
+    }
 
     private var timeText: String {
         entry.createdAt.formatted(date: .omitted, time: .shortened)
