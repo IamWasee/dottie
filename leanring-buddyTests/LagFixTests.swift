@@ -65,11 +65,17 @@ struct LagFixTests {
     }
 
     @Test func searchingShowsEveryMatchEvenOldOnes() {
-        let savedEntries = Self.entries(count: 200)
-        let drawn = ConversationPageLayout.entriesToDraw(savedEntries, matching: "ask 1", shownCount: 40)
-        // "ask 1", "ask 10"…"ask 19", "ask 100"…"ask 199": 111 matches, all drawn.
-        #expect(drawn.entries.count == 111)
-        #expect(drawn.entries.first?.userText == "ask 1")
+        var savedEntries = Self.entries(count: 200)
+        // Three old messages talk about zebras; the newest 40 don't.
+        for zebraIndex in [3, 50, 120] {
+            let oldEntry = savedEntries[zebraIndex]
+            savedEntries[zebraIndex] = ConversationEntry(id: oldEntry.id, createdAt: oldEntry.createdAt, inputKind: .typed,
+                                                         userText: "tell me about zebras", clickyText: "stripes")
+        }
+        let drawn = ConversationPageLayout.entriesToDraw(savedEntries, matching: "zebras", shownCount: 40)
+        let drawnIDs = drawn.entries.map(\.id)
+        let zebraIDs = [savedEntries[3].id, savedEntries[50].id, savedEntries[120].id]
+        #expect(drawnIDs == zebraIDs)
         #expect(drawn.hiddenEarlierCount == 0)
     }
 
