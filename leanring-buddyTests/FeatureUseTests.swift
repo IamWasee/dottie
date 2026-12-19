@@ -37,7 +37,7 @@ struct FeatureUseTests {
         #expect(DottieFeatureUse.refusalMessage(kind: .meetingMinutes, used: 61, limit: 60, planName: "Free")
                 == "That's all 1 hour of this month's meeting notes on the Free plan. Upgrade for more, or it starts over next month.")
         #expect(DottieFeatureUse.refusalMessage(kind: .meetingMinutes, used: 90, limit: 90, planName: "Free")?.contains("90 minutes") == true)
-        #expect(DottieFeatureUse.refusalMessage(kind: .pictures, used: 10, limit: 10, planName: "Free")== "Your picture library holds 10 pictures on the Free plan. Upgrade for more room.")
+        #expect(DottieFeatureUse.refusalMessage(kind: .pictures, used: 10, limit: 10, planName: "Free") == "Your picture library holds 10 pictures on the Free plan. Upgrade for more room.")
     }
 
     @Test func aLimitOfNothingMeansABiggerPlan() {
