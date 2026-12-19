@@ -12,8 +12,17 @@ import Testing
 @testable import Dottie
 
 @MainActor
+@Suite(.serialized)
 struct RiskyCountdownTests {
     private typealias Plan = DottieRiskyCountdownPlan
+
+    /// Waits up to two seconds for a countdown to start, so a test can never hang.
+    private func waitUntilCounting(_ countdown: DottieRiskyCountdown) async {
+        for _ in 0..<200 where !countdown.isCounting {
+            try? await Task.sleep(nanoseconds: 10_000_000)
+        }
+        #expect(countdown.isCounting)
+    }
 
     @Test func keysAreWrittenOneWay() {
         #expect(Plan.normalizedKeys("Command + Shift + W") == "cmd+shift+w")
@@ -87,21 +96,21 @@ struct RiskyCountdownTests {
     @Test func doItNowEndsTheCountdownAndGoesAhead() async {
         let countdown = DottieRiskyCountdown.shared
         guard countdown.isSettingOn, !DottieAwayMode.shared.isAway else { return }
-        async let allowed = countdown.allowRiskyKeys("cmd+q")
-        while !countdown.isCounting { await Task.yield() }
+        let countdownTask = Task { await countdown.allowRiskyKeys("cmd+q") }
+        await waitUntilCounting(countdown)
         #expect(countdown.countdownLine?.contains("cmd+q") == true)
         countdown.doItNow()
-        #expect(await allowed)
+        #expect(await countdownTask.value)
         #expect(countdown.countdownLine == nil)
     }
 
     @Test func cancelEndsTheCountdownAndStopsTheMove() async {
         let countdown = DottieRiskyCountdown.shared
         guard countdown.isSettingOn, !DottieAwayMode.shared.isAway else { return }
-        async let allowed = countdown.allowRiskyKeys("cmd+w")
-        while !countdown.isCounting { await Task.yield() }
+        let countdownTask = Task { await countdown.allowRiskyKeys("cmd+w") }
+        await waitUntilCounting(countdown)
         countdown.cancel()
-        #expect(await allowed == false)
+        #expect(await countdownTask.value == false)
         #expect(!countdown.isCounting)
     }
 
