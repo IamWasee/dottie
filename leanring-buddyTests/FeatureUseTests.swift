@@ -82,4 +82,22 @@ struct FeatureUseTests {
             }
         }
     }
+
+    @Test func theBudgetBarIsAPercentage() {
+        #expect(DottieFeatureUse.budgetPercent(used: 0, limit: 13) == 0)
+        #expect(DottieFeatureUse.budgetPercent(used: 6.5, limit: 13) == 50)
+        #expect(DottieFeatureUse.budgetPercent(used: 0.999, limit: 1) == 99)
+        #expect(DottieFeatureUse.budgetPercent(used: 2, limit: 1) == 100)
+        #expect(DottieFeatureUse.budgetPercent(used: 0, limit: 0) == 100)
+        #expect(DottieFeatureUse.budgetPercent(used: 5, limit: nil) == nil)
+    }
+
+    @Test func aSpentBudgetSaysSoWithoutDollars() {
+        #expect(DottieFeatureUse.budgetRefusalMessage(used: 0.99, limit: 1, planName: "Free") == nil)
+        #expect(DottieFeatureUse.budgetRefusalMessage(used: 30, limit: nil, planName: "Max") == nil)
+        let message = DottieFeatureUse.budgetRefusalMessage(used: 1, limit: 1, planName: "Free")
+        #expect(message == "You've used all of this month's Dottie on the Free plan. Upgrade for more, or it starts over next month.")
+        #expect(message?.contains("$") == false)
+        #expect(DottieFeatureUse.budgetName == "budget")
+    }
 }

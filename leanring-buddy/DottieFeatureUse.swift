@@ -2,14 +2,15 @@
 //  DottieFeatureUse.swift
 //  leanring-buddy
 //
-//  What each plan counts (Wasee, 19 Dec): voice asks, screen jobs, guides,
-//  coding builds, meeting minutes and pictures. A voice ask or a job counts
-//  once, on the Worker request that starts it (marked with `x-dottie-use`),
-//  not on every model call inside it; meeting minutes are reported with the
-//  meeting's notes; pictures are the picture library's size, kept here on
-//  the Mac. The Worker holds the limits (worker/src/accounts.ts) and refuses
-//  a start once the month's are used; the Mac says no first from the
-//  account's last summary, so a refused start never half-runs.
+//  What each plan counts (Wasee, 19 Dec). People see one bar, the month's
+//  budget as a percentage ($1 / $13 / $65 behind it, never shown), drained
+//  by work at full cost and by talking at a quarter; plus meeting minutes
+//  and pictures as counts. Voice asks, screen jobs, guides and coding builds
+//  are still counted once each, on the Worker request that starts it
+//  (marked with `x-dottie-use`). The Worker holds the limits
+//  (worker/src/accounts.ts) and refuses once the budget is spent; the Mac
+//  says no before a start from the account's last summary, so a refused
+//  start never half-runs.
 //  Foundation only, so it can be unit tested.
 //
 
@@ -83,6 +84,24 @@ nonisolated enum DottieFeatureUse {
     /// A meeting's length in whole minutes, counted up so a short one counts as one.
     static func meetingMinutes(from startDate: Date, to endDate: Date) -> Int {
         max(1, Int((endDate.timeIntervalSince(startDate) / 60).rounded(.up)))
+    }
+
+    // MARK: - The budget bar
+
+    /// The name of the one bar people see, in `/account`'s used and limits.
+    static let budgetName = "budget"
+
+    /// How full the bar is, 0 to 100, or nil when the plan has no budget.
+    static func budgetPercent(used: Double, limit: Double?) -> Int? {
+        guard let limit else { return nil }
+        guard limit > 0 else { return 100 }
+        return min(100, max(0, Int((used / limit * 100).rounded(.down))))
+    }
+
+    /// What the user is told when the month's budget is spent, or nil.
+    static func budgetRefusalMessage(used: Double, limit: Double?, planName: String) -> String? {
+        guard let limit, used >= limit else { return nil }
+        return "You've used all of this month's Dottie on the \(planName) plan. Upgrade for more, or it starts over next month."
     }
 
     // MARK: - Marks waiting for their first request

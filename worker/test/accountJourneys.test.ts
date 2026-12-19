@@ -219,8 +219,8 @@ describe("counting voice asks, screen jobs and meeting minutes", () => {
   const ask = (person: ReturnType<typeof newPerson>, use?: string) =>
     person.call("/chat", { body: { provider: "request", contents: [{ role: "user", parts: [{ text: "go" }] }] }, headers: use ? { "x-dottie-use": use } : {} });
 
-  it("counts a screen job once when it starts, not every step, and stops Free at its 25th", async () => {
-    const env = journeyEnv();
+  it("counts a screen job once when it starts, not every step, and stops a plan at its limit", async () => {
+    const env = journeyEnv({ PLAN_MONTHLY_LIMITS: "free:voice_asks=100,screen_jobs=25,meeting_minutes=60,guides=5,coding_builds=3,pictures=10,helpers=0" });
     const person = newPerson(env);
     stripeAndClerk();
     for (let job = 0; job < 25; job += 1) {
@@ -256,6 +256,53 @@ describe("counting voice asks, screen jobs and meeting minutes", () => {
     expect(await askAs(maxPerson.userID, "screen_jobs")).toBe(200);
     expect(await askAs(maxPerson.userID, "screen_jobs")).toBe(200);
     expect(await askAs(maxPerson.userID, "screen_jobs")).toBe(429);
+  });
+
+  it("drains one monthly budget from talking and screen work, talking at a quarter of its cost", async () => {
+    const env = journeyEnv({ PLAN_MONTHLY_LIMITS: "free:budget=0.15" });
+    const person = newPerson(env);
+    stripeAndClerk();
+    // Each answer costs 10 cents (a million input tokens).
+    const askAs = (category: string) => person.call("/chat", { body: { provider: "request", contents: [] }, headers: { "x-dottie-cost-category": category } });
+    expect((await askAs("voice")).status).toBe(200);
+    expect((await askAs("voice")).status).toBe(200);
+    expect((await askAs("screen_job_steps")).status).toBe(200);
+    const limited = await askAs("voice");
+    expect(limited.status).toBe(429);
+    expect(await limited.json()).toMatchObject({ planLimitReached: true, area: "budget", error: expect.stringContaining("Dottie use") });
+    expect((await askAs("guides")).status).toBe(429);
+    const account = await (await person.call("/account")).json<{ used: Record<string, number>; limits: Record<string, number | null> }>();
+    expect(account.used).toMatchObject({ dollars: 0.3, talk_dollars: 0.2, work_dollars: 0.1, budget: 0.15 });
+    expect(account.limits.budget).toBe(0.15);
+  });
+
+  it("lets the talking weight be set, and full cost when it's 1", async () => {
+    const env = journeyEnv({ PLAN_MONTHLY_LIMITS: "free:budget=0.15", TALK_BUDGET_WEIGHT: "1" });
+    const person = newPerson(env);
+    stripeAndClerk();
+    const voice = () => person.call("/chat", { body: { provider: "request", contents: [] }, headers: { "x-dottie-cost-category": "voice" } });
+    expect((await voice()).status).toBe(200);
+    expect((await voice()).status).toBe(200);
+    expect((await voice()).status).toBe(429);
+  });
+
+  it("can hold talking to its own share while work carries on", async () => {
+    const env = journeyEnv({ PLAN_MONTHLY_LIMITS: "free:talk_dollars=0.05" });
+    const person = newPerson(env);
+    stripeAndClerk();
+    const askAs = (category: string) => person.call("/chat", { body: { provider: "request", contents: [] }, headers: { "x-dottie-cost-category": category } });
+    expect((await askAs("voice")).status).toBe(200);
+    const talking = await askAs("voice");
+    expect(talking.status).toBe(429);
+    expect(await talking.json()).toMatchObject({ area: "talk_dollars", error: expect.stringContaining("talking") });
+    expect((await askAs("screen_job_steps")).status).toBe(200);
+  });
+
+  it("gives the deployed plans one budget of $1, $13 and $65", async () => {
+    stripeAndClerk();
+    const account = await (await newPerson(journeyEnv()).call("/account")).json<{ limits: Record<string, number | null> }>();
+    expect(account.limits).toMatchObject({ budget: 1, meeting_minutes: 60, pictures: 10, helpers: 0, dollars: null, voice_asks: null, screen_jobs: null, talk_dollars: null, work_dollars: null });
+    expect(deployed.TALK_BUDGET_WEIGHT).toBe("0.25");
   });
 
   it("adds a meeting's minutes after it ends, even past the hour, and the account shows them", async () => {

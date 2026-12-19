@@ -21,6 +21,8 @@ import {
   unlimitedAccountEmails,
   DEFAULT_PLAN_LIMITS,
   featureUse,
+  spendBar,
+  talkBudgetWeight,
 } from "../src/accounts";
 import { billingDonePage, billingPortalResponse, checkoutResponse, handleStripeWebhook, isGenuineStripeEvent, paymentsReady, planForPrice, planForSubscription, stripeForm, stripePrices } from "../src/stripeBilling";
 import { signedInAccount } from "../src/clerkAuth";
@@ -318,11 +320,30 @@ describe("the AccountStore class", () => {
 
 describe("Wasee's plan limits", () => {
   it("are the defaults and the deployed setting", () => {
-    expect(DEFAULT_PLAN_LIMITS.free).toEqual({ helpers: 0, voice_asks: 100, screen_jobs: 25, meeting_minutes: 60, guides: 5, coding_builds: 3, pictures: 10 });
-    expect(DEFAULT_PLAN_LIMITS.pro.voice_asks).toBeUndefined();
-    expect(DEFAULT_PLAN_LIMITS.pro.screen_jobs).toBe(100);
-    expect(DEFAULT_PLAN_LIMITS.max.screen_jobs).toBe(300);
+    expect(DEFAULT_PLAN_LIMITS.free).toEqual({ helpers: 0, meeting_minutes: 60, pictures: 10, budget: 1 });
+    expect(DEFAULT_PLAN_LIMITS.pro).toEqual({ pictures: 100, budget: 13 });
+    expect(DEFAULT_PLAN_LIMITS.max).toEqual({ pictures: 100, budget: 65 });
     expect(planMonthlyLimits(deployedLimits)).toEqual(DEFAULT_PLAN_LIMITS);
+  });
+
+  it("puts screen jobs, guides, coding builds and helpers on the work side, the rest on talking", () => {
+    for (const key of ["screen_job_steps/screen", "screen_job_plan/plan", "jev", "jev_advisor/advisor", "guides/default", "drawing_and_teaching/default", "helpers", "watch_and_learn/request"]) {
+      expect(spendBar(key)).toBe("work_dollars");
+    }
+    for (const key of ["voice/talk", "voice/request", "meetings/groq", "memory/default", "unlabeled/default", ""]) {
+      expect(spendBar(key)).toBe("talk_dollars");
+    }
+  });
+
+  it("reads the talking weight, keeping a quarter for nonsense", () => {
+    expect(talkBudgetWeight(undefined)).toBe(0.25);
+    expect(talkBudgetWeight("")).toBe(0.25);
+    expect(talkBudgetWeight("0.5")).toBe(0.5);
+    expect(talkBudgetWeight("0")).toBe(0);
+    expect(talkBudgetWeight("1")).toBe(1);
+    expect(talkBudgetWeight("2")).toBe(0.25);
+    expect(talkBudgetWeight("-1")).toBe(0.25);
+    expect(talkBudgetWeight("lots")).toBe(0.25);
   });
 
   it("reads the use a request reports", () => {

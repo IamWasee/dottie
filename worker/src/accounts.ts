@@ -23,7 +23,7 @@
  * fails never blocks anyone.
  */
 import { isSameSecret, jsonResponse } from "./http";
-import { usageArea, type UsageArea } from "./usageLimits";
+import { costCategoryKey, usageArea, type UsageArea } from "./usageLimits";
 
 export type PlanName = "free" | "pro" | "max";
 export const PLAN_NAMES: PlanName[] = ["free", "pro", "max"];
@@ -41,22 +41,60 @@ export const FEATURE_USE_NAMES: FeatureUseName[] = ["voice_asks", "screen_jobs",
 /** Uses whose amount is added after the fact (the Mac stops a meeting at the limit), so they never refuse the request that reports them. */
 const AMOUNT_USES: FeatureUseName[] = ["meeting_minutes"];
 
-/** What a plan may use in a month: a number per area or feature, plus dollars of model spend. No entry means no limit. */
-export type MonthlyLimitName = UsageArea | FeatureUseName | "dollars";
-export type PlanLimits = Partial<Record<MonthlyLimitName, number>>;
+/**
+ * The two bars people see (Wasee, 19 Dec): talking, and one for work (screen
+ * jobs, guides, coding builds, helpers), each a share of the plan's monthly
+ * spending shown as a percentage, never as dollars or names.
+ */
+export type SpendBar = "talk_dollars" | "work_dollars";
+export const SPEND_BARS: SpendBar[] = ["talk_dollars", "work_dollars"];
 
-const LIMIT_NAMES: MonthlyLimitName[] = ["voice", "chat", "speech", "dictation", "helpers", "search", ...FEATURE_USE_NAMES, "dollars"];
+/** The cost categories (the app's x-dottie-cost-category, or the Worker's own "jev" and "helpers") on the work bar; everything else is talking. */
+const WORK_CATEGORIES = new Set([
+  "screen_job_steps", "screen_job_plan", "jev", "jev_advisor", "tv_jobs", "guides", "drawing_and_teaching",
+  "watch_and_learn", "smart_replays", "page_to_sheet", "app_tasks", "helpers",
+]);
+
+/** The bar a request's spend goes on, from its cost category key ("screen_job_steps/screen"). */
+export function spendBar(categoryKey: string): SpendBar {
+  return WORK_CATEGORIES.has(categoryKey.split("/")[0]) ? "work_dollars" : "talk_dollars";
+}
 
 /**
- * Wasee's limits (19 Dec). Free: 100 voice asks, 25 screen jobs, an hour of
- * meeting notes, 5 guides, 3 coding builds, 10 pictures, no helpers. Pro:
- * unlimited voice asks, 100 screen jobs. Max: 300 screen jobs. Pictures on
- * Pro and Max are 100 (the 9 Nov plan); what Wasee didn't name has no limit.
+ * What a plan may use in a month: a number per area or feature, dollars per
+ * side, dollars in all, and the budget (the one bar people see). No entry
+ * means no limit.
+ */
+export type MonthlyLimitName = UsageArea | FeatureUseName | SpendBar | "dollars" | "budget";
+export type PlanLimits = Partial<Record<MonthlyLimitName, number>>;
+
+const LIMIT_NAMES: MonthlyLimitName[] = ["voice", "chat", "speech", "dictation", "helpers", "search", ...FEATURE_USE_NAMES, ...SPEND_BARS, "dollars", "budget"];
+
+/**
+ * How much of talking's real cost drains the budget (Wasee, 19 Dec: "talking
+ * drains less", so talking feels unlimited on Pro and Max). Work drains its
+ * full cost. TALK_BUDGET_WEIGHT changes it.
+ */
+export const DEFAULT_TALK_BUDGET_WEIGHT = 0.25;
+
+/** The talking weight from the setting: a number from 0 to 1, else the default. */
+export function talkBudgetWeight(setting: string | undefined): number {
+  const weight = Number(setting);
+  return setting !== undefined && setting.trim() !== "" && Number.isFinite(weight) && weight >= 0 && weight <= 1 ? weight : DEFAULT_TALK_BUDGET_WEIGHT;
+}
+
+/**
+ * Wasee's limits (19 Dec): one monthly budget that talking and work both
+ * drain (talking at a quarter of its cost), $1 on Free, $13 on Pro and $65
+ * on Max, shown to people as one percentage bar; Free also gets an hour of
+ * meeting notes, 10 pictures and no helpers. Pictures on Pro and Max are
+ * 100 (the 9 Nov plan). Real dollars and each side's share are still
+ * recorded (dollars, talk_dollars, work_dollars).
  */
 export const DEFAULT_PLAN_LIMITS: Record<PlanName, PlanLimits> = {
-  free: { helpers: 0, voice_asks: 100, screen_jobs: 25, meeting_minutes: 60, guides: 5, coding_builds: 3, pictures: 10 },
-  pro: { screen_jobs: 100, pictures: 100 },
-  max: { screen_jobs: 300, pictures: 100 },
+  free: { helpers: 0, meeting_minutes: 60, pictures: 10, budget: 1 },
+  pro: { pictures: 100, budget: 13 },
+  max: { pictures: 100, budget: 65 },
 };
 
 /** The header the app puts on the request that starts a voice ask, screen job, guide or coding build ("screen_jobs"), or reports meeting minutes ("meeting_minutes=42"). */
@@ -87,7 +125,10 @@ const AREA_WORDS: Record<MonthlyLimitName, string> = {
   coding_builds: "coding builds",
   meeting_minutes: "meeting notes",
   pictures: "pictures",
+  talk_dollars: "talking",
+  work_dollars: "screen work",
   dollars: "AI use",
+  budget: "Dottie use",
 };
 
 const PLAN_WORDS: Record<PlanName, string> = { free: "Free", pro: "Pro", max: "Max" };
@@ -105,6 +146,8 @@ export interface AccountSettings {
   CLERK_SECRET_KEY?: string;
   /** The Pre-ship check's key (x-dottie-service-key). */
   DOTTIE_SERVICE_KEY?: string;
+  /** How much of talking's cost drains the budget, 0 to 1 (0.25 by default). */
+  TALK_BUDGET_WEIGHT?: string;
   /** Comma-separated emails whose accounts are never limited (the owner's). A secret, so the email stays out of the public code. */
   UNLIMITED_ACCOUNT_EMAILS?: string;
 }
@@ -281,6 +324,7 @@ function isUnlimitedInstall(request: Request, settings: AccountSettings): boolea
 export async function planRefusal(request: Request, url: URL, userID: string, settings: AccountSettings, now = new Date()): Promise<Response | undefined> {
   const area = usageArea(request.method, url.pathname);
   const use = featureUse(request.headers.get(FEATURE_USE_HEADER));
+  const bar = spendBar(costCategoryKey(request, url, undefined));
   const store = accountStore(settings, `user:${userID}`);
   if ((!area && !use) || !store || isUnlimitedInstall(request, settings)) return undefined;
 
@@ -291,7 +335,7 @@ export async function planRefusal(request: Request, url: URL, userID: string, se
     const count = async (skipEmail: boolean) =>
       (await store.fetch("https://account/count", {
         method: "POST",
-        body: JSON.stringify({ area, use, month: monthKey(now), limits, planOverride: planOverrides(settings.ACCOUNT_PLAN_OVERRIDES).get(userID), unlimitedEmails, skipEmail }),
+        body: JSON.stringify({ area, use, bar, month: monthKey(now), limits, planOverride: planOverrides(settings.ACCOUNT_PLAN_OVERRIDES).get(userID), unlimitedEmails, skipEmail }),
       })).json<typeof verdict>();
     verdict = await count(false);
     // The first ask of an account, while never-limited emails are set: learn its email once, then count.
@@ -314,11 +358,12 @@ export async function planRefusal(request: Request, url: URL, userID: string, se
 }
 
 /** Adds an answer's estimated dollars to the user's month (after the answer went back). */
-export async function recordAccountSpend(userID: string, dollars: number, settings: AccountSettings, now = new Date()): Promise<void> {
+export async function recordAccountSpend(userID: string, dollars: number, settings: AccountSettings, now = new Date(), categoryKey = ""): Promise<void> {
   const store = accountStore(settings, `user:${userID}`);
   if (!store || !(dollars > 0)) return;
+  const bar = spendBar(categoryKey);
   try {
-    await store.fetch("https://account/spend", { method: "POST", body: JSON.stringify({ month: monthKey(now), dollars }) });
+    await store.fetch("https://account/spend", { method: "POST", body: JSON.stringify({ month: monthKey(now), dollars, bar, budgetDollars: bar === "talk_dollars" ? dollars * talkBudgetWeight(settings.TALK_BUDGET_WEIGHT) : dollars }) });
   } catch (error) {
     console.warn(`[accounts] couldn't record an account's spend: ${error}`);
   }
@@ -447,8 +492,16 @@ export class AccountStore {
     if (storePath === "/spend") {
       const dollars = Number(body.dollars);
       if (Number.isFinite(dollars) && dollars > 0) {
-        const spentSoFar = (await storage.get<number>("used:dollars")) ?? 0;
-        await storage.put("used:dollars", Math.round((spentSoFar + dollars) * 1_000_000) / 1_000_000);
+        const budgetDollars = Number(body.budgetDollars);
+        const additions: Array<[string, number]> = [
+          ["used:dollars", dollars],
+          ...((SPEND_BARS as unknown[]).includes(body.bar) ? [[`used:${body.bar}`, dollars] as [string, number]] : []),
+          ["used:budget", Number.isFinite(budgetDollars) && budgetDollars >= 0 ? budgetDollars : dollars],
+        ];
+        for (const [key, amount] of additions) {
+          const spentSoFar = (await storage.get<number>(key)) ?? 0;
+          await storage.put(key, Math.round((spentSoFar + amount) * 1_000_000) / 1_000_000);
+        }
       }
       return jsonResponse({ recorded: true });
     }
@@ -476,6 +529,17 @@ export class AccountStore {
       const dollarLimit = planLimits.dollars;
       if (typeof dollarLimit === "number" && ((await storage.get<number>("used:dollars")) ?? 0) >= dollarLimit) {
         return jsonResponse({ allowed: false, plan, limitName: "dollars", limit: dollarLimit });
+      }
+      // The one bar people see: the month's budget.
+      const budgetLimit = planLimits.budget;
+      if (typeof budgetLimit === "number" && ((await storage.get<number>("used:budget")) ?? 0) >= budgetLimit) {
+        return jsonResponse({ allowed: false, plan, limitName: "budget", limit: budgetLimit });
+      }
+      // The side this request's spend goes on (talking or work) once its share of the month is spent.
+      const bar = (SPEND_BARS as unknown[]).includes(body.bar) ? (body.bar as SpendBar) : undefined;
+      const barLimit = bar ? planLimits[bar] : undefined;
+      if (bar && typeof barLimit === "number" && ((await storage.get<number>(`used:${bar}`)) ?? 0) >= barLimit) {
+        return jsonResponse({ allowed: false, plan, limitName: bar, limit: barLimit });
       }
       if (area) await storage.put(`used:${area}`, areaUsed + 1);
       if (use) await storage.put(`used:${use.name}`, useUsed + use.amount);

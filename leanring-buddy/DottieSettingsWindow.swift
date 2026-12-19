@@ -523,6 +523,25 @@ private struct DottieSettingsPlanCard: View {
                     .disabled(dottieAccount.isOpeningBilling)
                 }
             }
+            // The month's use (Wasee, 19 Dec): one bar as a percentage, never
+            // dollars, plus meeting minutes and pictures as counts.
+            if dottieAccount.isSignedIn, let budgetPercent = dottieAccount.budgetPercent {
+                DottieDivider()
+                DottieSettingsFormRow(label: "This month", detail: "\(budgetPercent)% used") {
+                    ProgressView(value: Double(budgetPercent), total: 100)
+                        .progressViewStyle(.linear)
+                        .frame(width: 160)
+                        .tint(budgetPercent >= 90 ? .orange : .accentColor)
+                }
+            }
+            if dottieAccount.isSignedIn, let meetingMinutesLimit = dottieAccount.meetingMinutesUseAndLimit.limit {
+                DottieDivider()
+                DottieSettingsFormRow(label: "Meeting notes", detail: "\(Int(min(dottieAccount.meetingMinutesUseAndLimit.used, meetingMinutesLimit))) of \(Int(meetingMinutesLimit)) min") { EmptyView() }
+            }
+            if dottieAccount.isSignedIn, let pictureLimit = dottieAccount.pictureLimit {
+                DottieDivider()
+                DottieSettingsFormRow(label: "Pictures", detail: "Up to \(Int(pictureLimit))") { EmptyView() }
+            }
             let upgradeChoices = DottieAccountPlan.upgradeChoices(from: dottieAccount.plan)
             if dottieAccount.isSignedIn, !upgradeChoices.isEmpty, dottieAccount.accountSummary?.canManageBilling != true {
                 DottieDivider()
@@ -539,6 +558,7 @@ private struct DottieSettingsPlanCard: View {
                 }
             }
         }
+        .task { await dottieAccount.refreshAccountSummary() }
     }
 
     private var planDetail: String? {

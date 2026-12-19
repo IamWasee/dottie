@@ -96,6 +96,7 @@ export interface Env {
   /** "free:helpers=0;pro:chat=20000,dollars=15;max:": limits per plan and month. */
   PLAN_MONTHLY_LIMITS?: string;
   /** Secret: comma-separated emails whose accounts are never limited (the owner's). */
+  TALK_BUDGET_WEIGHT?: string;
   UNLIMITED_ACCOUNT_EMAILS?: string;
   /** "user_abc=max": plans set by hand, over what Stripe says. */
   ACCOUNT_PLAN_OVERRIDES?: string;
@@ -404,7 +405,7 @@ async function withSpendRecorded(
   const userID = env.ACCOUNT_STORE ? accountUserID(session) : undefined;
   if ((!env.INSTALL_USAGE && !userID) || !answer.ok) return answer;
   const recording = recordInstallSpend(answer.clone(), request, url, env, category, fixedSpend).then(async (spend) => {
-    if (userID && spend) await recordAccountSpend(userID, spend.dollars, env);
+    if (userID && spend) await recordAccountSpend(userID, spend.dollars, env, new Date(), category);
   });
   if (ctx) ctx.waitUntil(recording);
   else await recording;

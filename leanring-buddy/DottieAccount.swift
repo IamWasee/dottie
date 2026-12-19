@@ -231,6 +231,10 @@ final class DottieAccount: ObservableObject {
     /// words to tell the user when the month's are used up (nothing runs),
     /// or nil after marking the start so the Worker counts it once.
     func startFeatureUse(_ kind: DottieFeatureUse.Kind) -> String? {
+        if let budgetRefusal = DottieFeatureUse.budgetRefusalMessage(used: budgetUsed, limit: budgetLimit, planName: plan.displayName) {
+            DottieLog.notice("The plan's budget is used up this month")
+            return budgetRefusal
+        }
         let (used, limit) = useAndLimit(of: kind)
         if let refusal = DottieFeatureUse.refusalMessage(kind: kind, used: used, limit: limit, planName: plan.displayName) {
             DottieLog.notice("The plan's \(public: kind.rawValue) are used up this month")
@@ -240,6 +244,18 @@ final class DottieAccount: ObservableObject {
         accountSummary?.used[kind.rawValue] = used + 1
         return nil
     }
+
+    private var budgetUsed: Double { accountSummary?.used[DottieFeatureUse.budgetName] ?? 0 }
+    private var budgetLimit: Double? { accountSummary?.limits[DottieFeatureUse.budgetName] }
+
+    /// How full the month's bar is, 0 to 100 (nil: no budget, as on the owner's account).
+    var budgetPercent: Int? { DottieFeatureUse.budgetPercent(used: budgetUsed, limit: budgetLimit) }
+
+    /// Meeting minutes used and the plan's minutes (nil: no limit).
+    var meetingMinutesUseAndLimit: (used: Double, limit: Double?) { useAndLimit(of: .meetingMinutes) }
+
+    /// The plan's picture limit (nil: no limit).
+    var pictureLimit: Double? { useAndLimit(of: .pictures).limit }
 
     /// Minutes of meeting notes left this month (nil: no limit).
     var meetingMinutesLeft: Double? {
