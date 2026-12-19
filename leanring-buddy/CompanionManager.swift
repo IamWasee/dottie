@@ -35,7 +35,9 @@ final class CompanionManager: ObservableObject {
     /// talk shortcut.
     @Published private(set) var isTalkingFromMicButton = false
     @Published var lastTranscript: String?
-    @Published private(set) var currentAudioPowerLevel: CGFloat = 0
+    /// The mic's loudness while talking, for the cursor's waveform. Not
+    /// published here: it changes ~40 times a second (DottieAudioLevelMeter).
+    let audioLevelMeter = DottieAudioLevelMeter()
     @Published private(set) var hasAccessibilityPermission = false
     @Published private(set) var hasScreenRecordingPermission = false
     @Published private(set) var hasMicrophonePermission = false
@@ -666,7 +668,7 @@ final class CompanionManager: ObservableObject {
         audioPowerCancellable = buddyDictationManager.$currentAudioPowerLevel
             .receive(on: DispatchQueue.main)
             .sink { [weak self] powerLevel in
-                self?.currentAudioPowerLevel = powerLevel
+                self?.audioLevelMeter.update(to: powerLevel)
                 self?.notchPresenter.audioPowerLevel = powerLevel
             }
     }

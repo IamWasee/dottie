@@ -393,19 +393,26 @@ struct BlueCursorView: View {
                     .allowsHitTesting(false)
             }
 
-            // Waveform — replaces the triangle while listening
-            BlueCursorWaveformView(audioPowerLevel: companionManager.currentAudioPowerLevel)
-                .opacity(buddyIsVisibleOnThisScreen && companionManager.voiceState == .listening ? cursorOpacity : 0)
-                .position(cursorPosition)
-                .animation(.spring(response: 0.2, dampingFraction: 0.6, blendDuration: 0), value: cursorPosition)
-                .animation(.easeIn(duration: 0.15), value: companionManager.voiceState)
+            // Waveform — replaces the triangle while listening. Both it and
+            // the spinner are only there while they show: hidden at zero
+            // opacity, the waveform's timeline and the spinner's endless turn
+            // kept redrawing the overlay on every display all the time.
+            if companionManager.voiceState == .listening {
+                BlueCursorWaveformView(audioLevelMeter: companionManager.audioLevelMeter)
+                    .opacity(buddyIsVisibleOnThisScreen ? cursorOpacity : 0)
+                    .position(cursorPosition)
+                    .animation(.spring(response: 0.2, dampingFraction: 0.6, blendDuration: 0), value: cursorPosition)
+                    .transition(.opacity.animation(.easeIn(duration: 0.15)))
+            }
 
             // Spinner — shown while the AI is processing (transcription + Claude + waiting for TTS)
-            BlueCursorSpinnerView()
-                .opacity(buddyIsVisibleOnThisScreen && companionManager.voiceState == .processing ? cursorOpacity : 0)
-                .position(cursorPosition)
-                .animation(.spring(response: 0.2, dampingFraction: 0.6, blendDuration: 0), value: cursorPosition)
-                .animation(.easeIn(duration: 0.15), value: companionManager.voiceState)
+            if companionManager.voiceState == .processing {
+                BlueCursorSpinnerView()
+                    .opacity(buddyIsVisibleOnThisScreen ? cursorOpacity : 0)
+                    .position(cursorPosition)
+                    .animation(.spring(response: 0.2, dampingFraction: 0.6, blendDuration: 0), value: cursorPosition)
+                    .transition(.opacity.animation(.easeIn(duration: 0.15)))
+            }
 
         }
         .frame(width: screenFrame.width, height: screenFrame.height)
@@ -984,7 +991,10 @@ private struct DottieCursorCostumeArt: View {
 }
 
 private struct BlueCursorWaveformView: View {
-    let audioPowerLevel: CGFloat
+    /// Watched here alone, so only the waveform redraws as the level moves.
+    @ObservedObject var audioLevelMeter: DottieAudioLevelMeter
+
+    private var audioPowerLevel: CGFloat { audioLevelMeter.level }
 
     private let barCount = 5
     private let listeningBarProfile: [CGFloat] = [0.4, 0.7, 1.0, 0.7, 0.4]
