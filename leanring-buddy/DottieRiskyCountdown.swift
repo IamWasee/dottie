@@ -14,6 +14,7 @@ import Combine
 import Foundation
 
 /// The pure parts, so they can be tested.
+@MainActor
 enum DottieRiskyCountdownPlan {
     /// UserDefaults key for Settings' "Count down before sending, deleting or paying" (on by default).
     static let settingKey = "dottieCountdownBeforeRiskyMoves"
