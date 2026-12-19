@@ -8,6 +8,8 @@
 	<string>https://your-worker-name.your-subdomain.workers.dev</string>
 	<key>ClickyAppSharedSecret</key>
 	<string></string>
+	<key>ClerkPublishableKey</key>
+	<string>pk_test_Y2FzdWFsLWdydWItMzQxLmNsZXJrLmFjY291bnRzLmRldiQ</string>
 	<key>DottieUpdateRepository</key>
 	<string>IamWasee/dottie</string>
 	<key>OnboardingVideoURL</key>

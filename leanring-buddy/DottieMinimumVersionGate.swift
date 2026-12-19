@@ -64,8 +64,10 @@ final class DottieMinimumVersionGate: ObservableObject {
     }
 
     /// Called with every Worker answer the busiest paths get (the talker,
-    /// /chat asks, screen steps, Jev). Only a 426 does anything.
+    /// /chat asks, screen steps, Jev). Only a 426 (and sign-in's 401) does anything.
     nonisolated static func noteWorkerAnswer(statusCode: Int, body: Data?) {
+        // The same answers also say when the Worker wants the user signed in.
+        DottieAccount.noteWorkerAnswer(statusCode: statusCode, body: body)
         guard statusCode == DottieMinimumVersionPlan.updateRequiredStatusCode else { return }
         let minimumVersionFromRefusal = body.flatMap(DottieMinimumVersionPlan.minimumVersion(fromRefusalBody:))
         Task { @MainActor in

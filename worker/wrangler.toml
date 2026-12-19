@@ -64,7 +64,12 @@ GROQ_MAX_REQUEST_TOKENS = "7000"
 # Oldest copy of Dottie still answered. Older copies (and every copy from
 # before this gate, which sends no version) get 426 and show "Update Dottie".
 # Raise it after a release that must reach everyone; empty turns it off.
-MINIMUM_APP_VERSION = "1.0.92"
+MINIMUM_APP_VERSION = "1.0.96"
+# Dottie's Clerk app (its Frontend API address, not a secret). Session tokens
+# the Mac sends are checked against its keys. Sign-in stays optional until
+# REQUIRE_SIGN_IN is "on": then every request needs a signed-in user.
+CLERK_ISSUER = "https://casual-grub-341.clerk.accounts.dev"
+REQUIRE_SIGN_IN = "off"
 INSTALL_DAILY_LIMITS = "voice=300,chat=3000,speech=1000,dictation=1000,helpers=3000,search=1000,newInstalls=200"
 # NVIDIA NIM backups (only with NVIDIA_API_KEY), best first.
 NIM_MODELS = "z-ai/glm-5.3-flash,deepseek-ai/deepseek-v4.1-flash"

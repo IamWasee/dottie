@@ -307,16 +307,17 @@ private struct DottieSettingsSearchField: View {
     }
 }
 
-/// The account row at the top of the groups: avatar, name and plan.
-/// Accounts aren't built yet, so it shows the Mac's own user name.
+/// The account row at the top of the groups: avatar, name and plan, or
+/// the Mac's own user name while nobody is signed in (DottieAccount).
 private struct DottieSettingsAccountRow: View {
     let isSelected: Bool
     let selectionNamespace: Namespace.ID
     let action: () -> Void
+    @ObservedObject private var dottieAccount = DottieAccount.shared
     @State private var isHovered = false
 
     var body: some View {
-        let userName = DottieSettingsAccountRow.userName
+        let userName = dottieAccount.displayName
         return Button(action: action) {
             HStack(spacing: 10) {
                 DottieSettingsAvatar(userName: userName, size: 32)
@@ -325,7 +326,7 @@ private struct DottieSettingsAccountRow: View {
                         .dottieTextStyle(.bodyEmphasised)
                         .foregroundColor(DS.Colors.textPrimary)
                         .lineLimit(1)
-                    Text("Free plan")
+                    Text(DottieAccountPlan.accountLine(isSignedIn: dottieAccount.isSignedIn))
                         .dottieTextStyle(.caption)
                         .foregroundColor(DS.Colors.textTertiary)
                 }
@@ -352,9 +353,6 @@ private struct DottieSettingsAccountRow: View {
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
-    static var userName: String {
-        NSFullUserName().isEmpty ? "You" : NSFullUserName()
-    }
 }
 
 /// A round avatar with the first letter of the name, on the accent tint.
@@ -524,33 +522,55 @@ private struct DottieSettingsPlanCard: View {
     }
 }
 
-/// Account's top: the avatar, name and plan. Sign-in comes with accounts,
-/// so for now it's the Mac's own user.
+/// Account's top: the avatar, name and plan, the email signed in with,
+/// and Sign in or Sign out (DottieAccount, Clerk).
 private struct DottieSettingsAccountHeader: View {
+    @ObservedObject private var dottieAccount = DottieAccount.shared
+
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
             HStack(spacing: 14) {
-                DottieSettingsAvatar(userName: DottieSettingsAccountRow.userName, size: 56)
+                DottieSettingsAvatar(userName: dottieAccount.displayName, size: 56)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(DottieSettingsAccountRow.userName)
+                    Text(dottieAccount.displayName)
                         .dottieTextStyle(.title3)
                         .foregroundColor(DS.Colors.textPrimary)
-                    Text("This Mac · Free plan")
+                    Text(dottieAccount.isSignedIn ? "Free plan" : "This Mac · Not signed in")
                         .dottieTextStyle(.body)
                         .foregroundColor(DS.Colors.textSecondary)
                 }
             }
             DottieSettingsFormGroup {
-                DottieSettingsFormRow(label: "Name") {
-                    Text(DottieSettingsAccountRow.userName)
-                        .dottieTextStyle(.body)
-                        .foregroundColor(DS.Colors.textSecondary)
+                if dottieAccount.isSignedIn {
+                    DottieSettingsFormRow(label: "Email") {
+                        Text(dottieAccount.emailAddress ?? "None")
+                            .dottieTextStyle(.body)
+                            .foregroundColor(DS.Colors.textSecondary)
+                    }
+                    DottieDivider()
                 }
-                DottieDivider()
-                DottieSettingsFormRow(label: "Plan", detail: "Usage is in Usage and plan.") {
+                DottieSettingsFormRow(label: "Plan") {
                     Text("Free")
                         .dottieTextStyle(.body)
                         .foregroundColor(DS.Colors.textSecondary)
+                }
+                if dottieAccount.canSignIn {
+                    DottieDivider()
+                    DottieSettingsFormRow(
+                        label: dottieAccount.isSignedIn ? "Signed in" : "Sign in",
+                        detail: dottieAccount.lastProblemMessage
+                    ) {
+                        if dottieAccount.isSignedIn {
+                            DottieKitButton(title: "Sign out", kind: .secondary) {
+                                dottieAccount.signOut()
+                            }
+                        } else {
+                            DottieKitButton(title: dottieAccount.isSigningIn ? "Signing in…" : "Sign in", kind: .primary) {
+                                dottieAccount.signIn()
+                            }
+                            .disabled(dottieAccount.isSigningIn)
+                        }
+                    }
                 }
             }
         }
