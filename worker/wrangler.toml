@@ -14,6 +14,14 @@ compatibility_date = "2024-09-23"
 #   TELEGRAM_BOT_TOKEN - optional; Dottie's own Telegram bot (made once with
 #                        @BotFather). People then pair their phone in one tap
 #                        from Home → Phone instead of making a bot themselves.
+#   CLERK_SECRET_KEY   - Clerk's secret key; signs the Dots' helper keys.
+#   DOTTIE_SERVICE_KEY - the release's Pre-ship check; set by the Release workflow.
+#   UNLIMITED_ACCOUNT_EMAILS - comma-separated emails whose accounts are never
+#                        limited (Max, no limits). A secret so they stay out of the code.
+#   PADDLE_API_KEY     - Paddle's API key (pdl_sdbx_apikey_… for the sandbox,
+#                        pdl_live_apikey_… for real payments): checkouts and the portal.
+#   PADDLE_WEBHOOK_SECRET - the secret key of the notification destination
+#                        pointed at https://<worker>/paddle/webhook.
 
 # Phone pairing (phoneRelay.ts): each Mac's mailbox and the pairing codes.
 # SQLite-backed Durable Objects work on the free Workers plan.
@@ -34,6 +42,16 @@ class_name = "InstallUsage"
 [[migrations]]
 tag = "v2-install-usage"
 new_sqlite_classes = ["InstallUsage"]
+
+# Accounts (accounts.ts): each signed-in user's plan, Paddle customer and
+# this month's use.
+[[durable_objects.bindings]]
+name = "ACCOUNT_STORE"
+class_name = "AccountStore"
+
+[[migrations]]
+tag = "v3-account-store"
+new_sqlite_classes = ["AccountStore"]
 
 # Most requests one address may make a minute (the app's own bursts, like a
 # screen job's steps, stay well under it). Counted at Cloudflare's edge with
@@ -61,6 +79,36 @@ GROQ_MAX_REQUEST_TOKENS = "7000"
 # "chat" questions and screen-job steps, "helpers" a helper's model calls.
 # Add UNLIMITED_INSTALL_IDS (comma-separated; each Mac's id is under
 # Settings → Updates in the app) for Macs that should never be limited.
+# Oldest copy of Dottie still answered. Older copies (and every copy from
+# before this gate, which sends no version) get 426 and show "Update Dottie".
+# Raise it after a release that must reach everyone; empty turns it off.
+MINIMUM_APP_VERSION = "1.0.97"
+# Dottie's Clerk app (its Frontend API address, not a secret). Session tokens
+# the Mac sends are checked against its keys. With REQUIRE_SIGN_IN "on" every
+# request needs a signed-in user (the Dots send a helper key instead).
+CLERK_ISSUER = "https://casual-grub-341.clerk.accounts.dev"
+REQUIRE_SIGN_IN = "on"
+# What each plan may use in a month ("plan:name=number,…;…"; Wasee, 19 Dec):
+# budget is the one bar people see as a percentage, $1 / $13 / $65 a month,
+# drained by work at full cost and by talking at TALK_BUDGET_WEIGHT of it;
+# meeting_minutes; pictures (the library's size, kept on the Mac); helpers
+# (0 = not on the plan). Also dollars (real spend), talk_dollars and
+# work_dollars (each side's real share), voice_asks, screen_jobs, guides,
+# coding_builds, chat and search. A name left out has no limit.
+PLAN_MONTHLY_LIMITS = "free:helpers=0,meeting_minutes=60,pictures=10,budget=1;pro:pictures=100,budget=13;max:pictures=100,budget=65"
+# Talking drains the budget at this share of its real cost (0 to 1).
+TALK_BUDGET_WEIGHT = "0.25"
+# Plans set by hand over what Paddle says ("user_abc=max,…"; Clerk user ids).
+ACCOUNT_PLAN_OVERRIDES = ""
+# Paddle (paddleBilling.ts). Payments stay off until these and the two secrets are set.
+# Price ids for each plan ("pro_monthly=pri_…,pro_yearly=pri_…,max_monthly=pri_…,
+# max_yearly=pri_…"), not secret; sandbox prices go with a sandbox API key.
+PADDLE_PRICES = ""
+# Paddle.js's client-side token (test_… or live_…), not secret.
+PADDLE_CLIENT_TOKEN = ""
+# Optional: a page on Dottie's website that opens the checkout (it gets ?_ptxn=txn_…).
+# Empty: the Worker's own /billing/pay page opens it.
+PADDLE_CHECKOUT_PAGE = ""
 INSTALL_DAILY_LIMITS = "voice=300,chat=3000,speech=1000,dictation=1000,helpers=3000,search=1000,newInstalls=200"
 # NVIDIA NIM backups (only with NVIDIA_API_KEY), best first.
 NIM_MODELS = "z-ai/glm-5.3-flash,deepseek-ai/deepseek-v4.1-flash"

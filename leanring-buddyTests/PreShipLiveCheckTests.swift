@@ -83,6 +83,9 @@ struct PreShipLiveCheckTests {
             return
         }
         let sharedSecret = environment["DOTTIE_PRESHIP_SECRET"] ?? ""
+        // Sign-in is required, so the check signs in with the Worker's
+        // service key (the release workflow derives it and sets it on the Worker).
+        let serviceKey = environment["DOTTIE_PRESHIP_SERVICE_KEY"] ?? ""
         let voicePrompt = DottieTalkerProtocol.requestSystemPrompt(personalityLine: DottiePersonality.cheekyFriend.promptSection, profile: "")
         let declarations = DottieTalkerProtocol.requestToolDeclarations(
             from: DottieVoiceTools.everyFunctionDeclaration,
@@ -91,7 +94,7 @@ struct PreShipLiveCheckTests {
 
         var outcomes: [Outcome] = []
         for ask in Self.everydayAsks {
-            outcomes.append(await check(ask, chatURL: chatURL, sharedSecret: sharedSecret,
+            outcomes.append(await check(ask, chatURL: chatURL, sharedSecret: sharedSecret, serviceKey: serviceKey,
                                         voicePrompt: voicePrompt, declarations: declarations))
         }
         writeReport(outcomes, to: environment["DOTTIE_PRESHIP_REPORT"])
@@ -111,7 +114,7 @@ struct PreShipLiveCheckTests {
         #expect(missedCount * 3 <= outcomes.count, "\(missedCount) of \(outcomes.count) asks got no fitting tool")
     }
 
-    private func check(_ ask: EverydayAsk, chatURL: URL, sharedSecret: String,
+    private func check(_ ask: EverydayAsk, chatURL: URL, sharedSecret: String, serviceKey: String,
                        voicePrompt: String, declarations: [[String: Any]]) async -> Outcome {
         let body = DottieTalkerProtocol.requestBody(
             systemPrompt: voicePrompt,
@@ -123,6 +126,11 @@ struct PreShipLiveCheckTests {
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue(sharedSecret, forHTTPHeaderField: "x-clicky-secret")
         request.setValue("preship-check", forHTTPHeaderField: "x-dottie-install")
+        if !serviceKey.isEmpty {
+            request.setValue(serviceKey, forHTTPHeaderField: "x-dottie-service-key")
+        }
+        // The minimum version gate answers a copy built from source ("development").
+        request.setValue(DottieMinimumVersionPlan.developmentVersion, forHTTPHeaderField: DottieMinimumVersionPlan.appVersionHeaderName)
         request.httpBody = try? JSONSerialization.data(withJSONObject: body)
 
         var lastFailure = "no answer"

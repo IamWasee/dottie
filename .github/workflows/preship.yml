@@ -55,10 +55,19 @@ jobs:
           TEST_RUNNER_DOTTIE_PRESHIP_WORKER_URL: ${{ inputs.worker_url || vars.DOTTIE_WORKER_URL }}
           TEST_RUNNER_DOTTIE_PRESHIP_SECRET: ${{ secrets.DOTTIE_APP_SECRET }}
           TEST_RUNNER_DOTTIE_PRESHIP_REPORT: ${{ runner.temp }}/preship-report.md
+          # Sign-in is required, so the check signs in with the Worker's
+          # service key, made from the deploy token the same way the Release
+          # workflow makes it when it sets the key on the Worker.
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
           if [ -z "$TEST_RUNNER_DOTTIE_PRESHIP_WORKER_URL" ]; then
             echo "::error::No Worker address: set the DOTTIE_WORKER_URL repository variable."
             exit 1
+          fi
+          if [ -n "$CLOUDFLARE_API_TOKEN" ]; then
+            TEST_RUNNER_DOTTIE_PRESHIP_SERVICE_KEY="$(printf '%s:dottie-service-key' "$CLOUDFLARE_API_TOKEN" | shasum -a 256 | cut -d' ' -f1)"
+            echo "::add-mask::$TEST_RUNNER_DOTTIE_PRESHIP_SERVICE_KEY"
+            export TEST_RUNNER_DOTTIE_PRESHIP_SERVICE_KEY
           fi
           set -o pipefail
           # One copy only: parallel clones each asked the model, wrote the

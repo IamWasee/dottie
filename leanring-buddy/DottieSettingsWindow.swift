@@ -307,16 +307,17 @@ private struct DottieSettingsSearchField: View {
     }
 }
 
-/// The account row at the top of the groups: avatar, name and plan.
-/// Accounts aren't built yet, so it shows the Mac's own user name.
+/// The account row at the top of the groups: avatar, name and plan, or
+/// the Mac's own user name while nobody is signed in (DottieAccount).
 private struct DottieSettingsAccountRow: View {
     let isSelected: Bool
     let selectionNamespace: Namespace.ID
     let action: () -> Void
+    @ObservedObject private var dottieAccount = DottieAccount.shared
     @State private var isHovered = false
 
     var body: some View {
-        let userName = DottieSettingsAccountRow.userName
+        let userName = dottieAccount.displayName
         return Button(action: action) {
             HStack(spacing: 10) {
                 DottieSettingsAvatar(userName: userName, size: 32)
@@ -325,7 +326,7 @@ private struct DottieSettingsAccountRow: View {
                         .dottieTextStyle(.bodyEmphasised)
                         .foregroundColor(DS.Colors.textPrimary)
                         .lineLimit(1)
-                    Text("Free plan")
+                    Text(DottieAccountPlan.accountLine(isSignedIn: dottieAccount.isSignedIn, plan: dottieAccount.plan))
                         .dottieTextStyle(.caption)
                         .foregroundColor(DS.Colors.textTertiary)
                 }
@@ -352,9 +353,6 @@ private struct DottieSettingsAccountRow: View {
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
-    static var userName: String {
-        NSFullUserName().isEmpty ? "You" : NSFullUserName()
-    }
 }
 
 /// A round avatar with the first letter of the name, on the accent tint.
@@ -504,53 +502,124 @@ private struct DottieSettingsLinkRow: View {
     }
 }
 
-/// Usage and plan's top card: the plan and the way to upgrade. Plans and
-/// payment arrive with Dottie accounts (the accounts plan), so Upgrade
-/// is shown but can't be pressed yet.
+/// Usage and plan's top card: the plan, Get Pro / Get Max (Paddle's
+/// checkout in the browser, monthly or yearly) and Manage plan (Paddle's
+/// customer portal) for someone who pays (DottieAccount, worker/src/paddleBilling.ts).
 private struct DottieSettingsPlanCard: View {
+    @ObservedObject private var dottieAccount = DottieAccount.shared
+    @State private var billingPeriodIndex = 0
+
     var body: some View {
         DottieSettingsFormGroup {
             DottieSettingsFormRow(
-                label: "Free plan",
-                detail: "Pro and Max plans open when Dottie accounts arrive.",
+                label: DottieAccountPlan.accountLine(isSignedIn: dottieAccount.isSignedIn, plan: dottieAccount.plan),
+                detail: planDetail,
                 labelStyle: .headline
             ) {
-                DottieKitButton(title: "Upgrade", kind: .primary, action: {})
-                    .disabled(true)
-                    .opacity(0.5)
-                    .help("Plans open when Dottie accounts arrive")
+                if dottieAccount.accountSummary?.canManageBilling == true {
+                    DottieKitButton(title: "Manage plan", kind: .secondary) {
+                        dottieAccount.openBillingPortal()
+                    }
+                    .disabled(dottieAccount.isOpeningBilling)
+                }
+            }
+            // The month's use (Wasee, 19 Dec): one bar as a percentage, never
+            // dollars, plus meeting minutes and pictures as counts.
+            if dottieAccount.isSignedIn, let budgetPercent = dottieAccount.budgetPercent {
+                DottieDivider()
+                DottieSettingsFormRow(label: "This month", detail: "\(budgetPercent)% used") {
+                    ProgressView(value: Double(budgetPercent), total: 100)
+                        .progressViewStyle(.linear)
+                        .frame(width: 160)
+                        .tint(budgetPercent >= 90 ? .orange : .accentColor)
+                }
+            }
+            if dottieAccount.isSignedIn, let meetingMinutesLimit = dottieAccount.meetingMinutesUseAndLimit.limit {
+                DottieDivider()
+                DottieSettingsFormRow(label: "Meeting notes", detail: "\(Int(min(dottieAccount.meetingMinutesUseAndLimit.used, meetingMinutesLimit))) of \(Int(meetingMinutesLimit)) min") { EmptyView() }
+            }
+            if dottieAccount.isSignedIn, let pictureLimit = dottieAccount.pictureLimit {
+                DottieDivider()
+                DottieSettingsFormRow(label: "Pictures", detail: "Up to \(Int(pictureLimit))") { EmptyView() }
+            }
+            let upgradeChoices = DottieAccountPlan.upgradeChoices(from: dottieAccount.plan)
+            if dottieAccount.isSignedIn, !upgradeChoices.isEmpty, dottieAccount.accountSummary?.canManageBilling != true {
+                DottieDivider()
+                DottieSettingsFormRow(label: "Upgrade") {
+                    HStack(spacing: 8) {
+                        DottieSegmentedControl(segmentTitles: ["Monthly", "Yearly"], selectedSegmentIndex: $billingPeriodIndex)
+                        ForEach(upgradeChoices, id: \.self) { upgradePlan in
+                            DottieKitButton(title: "Get " + upgradePlan.displayName, kind: upgradePlan == upgradeChoices.first ? .primary : .secondary) {
+                                dottieAccount.openCheckout(for: upgradePlan, isYearly: billingPeriodIndex == 1)
+                            }
+                            .disabled(dottieAccount.isOpeningBilling || dottieAccount.accountSummary?.paymentsReady != true)
+                        }
+                    }
+                }
             }
         }
+        .task { await dottieAccount.refreshAccountSummary() }
+    }
+
+    private var planDetail: String? {
+        if let lastProblemMessage = dottieAccount.lastProblemMessage { return lastProblemMessage }
+        if let planRefusalMessage = dottieAccount.planRefusalMessage { return planRefusalMessage }
+        if let periodEndDate = dottieAccount.accountSummary?.periodEndDate {
+            return "Renews " + periodEndDate.formatted(date: .abbreviated, time: .omitted)
+        }
+        return nil
     }
 }
 
-/// Account's top: the avatar, name and plan. Sign-in comes with accounts,
-/// so for now it's the Mac's own user.
+/// Account's top: the avatar, name and plan, the email signed in with,
+/// and Sign in or Sign out (DottieAccount, Clerk).
 private struct DottieSettingsAccountHeader: View {
+    @ObservedObject private var dottieAccount = DottieAccount.shared
+
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
             HStack(spacing: 14) {
-                DottieSettingsAvatar(userName: DottieSettingsAccountRow.userName, size: 56)
+                DottieSettingsAvatar(userName: dottieAccount.displayName, size: 56)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(DottieSettingsAccountRow.userName)
+                    Text(dottieAccount.displayName)
                         .dottieTextStyle(.title3)
                         .foregroundColor(DS.Colors.textPrimary)
-                    Text("This Mac · Free plan")
+                    Text(dottieAccount.isSignedIn ? DottieAccountPlan.accountLine(isSignedIn: true, plan: dottieAccount.plan) : "This Mac · Not signed in")
                         .dottieTextStyle(.body)
                         .foregroundColor(DS.Colors.textSecondary)
                 }
             }
             DottieSettingsFormGroup {
-                DottieSettingsFormRow(label: "Name") {
-                    Text(DottieSettingsAccountRow.userName)
+                if dottieAccount.isSignedIn {
+                    DottieSettingsFormRow(label: "Email") {
+                        Text(dottieAccount.emailAddress ?? "None")
+                            .dottieTextStyle(.body)
+                            .foregroundColor(DS.Colors.textSecondary)
+                    }
+                    DottieDivider()
+                }
+                DottieSettingsFormRow(label: "Plan") {
+                    Text(dottieAccount.plan.displayName)
                         .dottieTextStyle(.body)
                         .foregroundColor(DS.Colors.textSecondary)
                 }
-                DottieDivider()
-                DottieSettingsFormRow(label: "Plan", detail: "Usage is in Usage and plan.") {
-                    Text("Free")
-                        .dottieTextStyle(.body)
-                        .foregroundColor(DS.Colors.textSecondary)
+                if dottieAccount.canSignIn {
+                    DottieDivider()
+                    DottieSettingsFormRow(
+                        label: dottieAccount.isSignedIn ? "Signed in" : "Sign in",
+                        detail: dottieAccount.lastProblemMessage
+                    ) {
+                        if dottieAccount.isSignedIn {
+                            DottieKitButton(title: "Sign out", kind: .secondary) {
+                                dottieAccount.signOut()
+                            }
+                        } else {
+                            DottieKitButton(title: dottieAccount.isSigningIn ? "Signing in…" : "Sign in", kind: .primary) {
+                                dottieAccount.signIn()
+                            }
+                            .disabled(dottieAccount.isSigningIn)
+                        }
+                    }
                 }
             }
         }

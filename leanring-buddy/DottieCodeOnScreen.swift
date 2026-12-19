@@ -50,6 +50,10 @@ final class DottieCodeOnScreen {
         guard let editorURL = Self.installedEditorURL() else {
             return "coding on screen needs VS Code, Cursor or Windsurf, and none is installed. say so briefly."
         }
+        // The plan's coding builds for the month (Wasee, 19 Dec).
+        if let codingBuildRefusal = DottieAccount.shared.startFeatureUse(.codingBuilds) {
+            return "can't build this one: \(codingBuildRefusal) tell them that in a few words."
+        }
         if let wordsPerMinute {
             DottieAutoTyper.shared.settings.wordsPerMinute = min(max(wordsPerMinute, 20), 160)
         }

@@ -265,6 +265,11 @@ final class DottieScreenTaskRunner {
         guard DottieScreenActionPerformer.canPostEvents else {
             return .failed(reason: "I need Accessibility permission to click and type for you: System Settings → Privacy & Security → Accessibility.")
         }
+        // The plan's screen jobs for the month (Wasee, 19 Dec): counted once
+        // here, on the job's first Worker request, not on each step.
+        if let screenJobRefusal = DottieAccount.shared.startFeatureUse(.screenJobs) {
+            return .failed(reason: screenJobRefusal)
+        }
 
         var contents: [[String: Any]] = []
         var pendingFunctionResponseParts: [[String: Any]] = []

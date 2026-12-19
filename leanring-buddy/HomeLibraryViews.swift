@@ -304,6 +304,11 @@ struct HomePicturesView: View {
                             .disabled(newPictureName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                         DottieKitButton(title: "Cancel", kind: .secondary) { clearNewPicture() }
                     }
+                    if let pictureLimitMessage = imageMemory.pictureLimitMessage {
+                        Text(pictureLimitMessage)
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                    }
                 }
             }
         }
@@ -417,7 +422,8 @@ struct HomePicturesView: View {
 
     private func saveNewPicture() {
         guard let newPictureData else { return }
-        _ = imageMemory.add(imageData: newPictureData, name: newPictureName, description: newPictureDescription, savedByDottie: false)
+        // A picture that doesn't fit the plan stays in the card with the reason.
+        guard imageMemory.add(imageData: newPictureData, name: newPictureName, description: newPictureDescription, savedByDottie: false) != nil else { return }
         clearNewPicture()
     }
 

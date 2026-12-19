@@ -81,6 +81,10 @@ final class CompanionAppDelegate: NSObject, NSApplicationDelegate {
         registerAsLoginItemIfNeeded()
         // Updates come from GitHub releases (Settings → Updates).
         DottieUpdater.shared.startPeriodicChecks()
+        // The Worker's oldest answered version: too old shows Update Dottie.
+        DottieMinimumVersionGate.shared.start()
+        // Signing in to Dottie (Clerk): picks up a session kept from before.
+        DottieAccount.shared.start()
 
         // Opened by the user (Dock, Launchpad, Finder, Spotlight): show Home,
         // like any app. Started at login: stay in the menu bar and notch so

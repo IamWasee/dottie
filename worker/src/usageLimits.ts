@@ -16,6 +16,7 @@
  * fails never blocks anyone.
  */
 
+import { passthroughKeyWithoutVersion } from "./appVersion";
 import { jsonResponse } from "./http";
 
 /** The slice of the Worker's settings the limits read. */
@@ -54,6 +55,7 @@ const AREA_WORDS: Record<UsageArea, string> = {
 
 const INSTALL_ID_PATTERN = /^[A-Za-z0-9-]{16,64}$/;
 const KEY_WITH_INSTALL_ID_PATTERN = /^(.*):([A-Za-z0-9-]{16,64})$/;
+const KEY_HELPER_KEY_SUFFIX_PATTERN = /:hk=([A-Za-z0-9._-]{1,400})$/;
 
 /** The area a request counts toward, or undefined for requests that cost nothing (health, config, the phone). */
 export function usageArea(method: string, pathname: string): UsageArea | undefined {
@@ -80,9 +82,16 @@ export function dailyLimits(limitsSetting: string | undefined): Record<LimitName
  * install id the app put after it ("secret:install-id"). A key without an
  * install id comes back whole.
  */
-export function splitPassthroughKey(sentKey: string): { secret: string; installID?: string } {
-  const match = sentKey.match(KEY_WITH_INSTALL_ID_PATTERN);
-  return match ? { secret: match[1], installID: match[2] } : { secret: sentKey };
+export function splitPassthroughKey(sentKey: string): { secret: string; installID?: string; helperKey?: string } {
+  // A key may end with the app's version (":v1.0.92", appVersion.ts), and
+  // before it the signed-in user's helper key (":hk=dhk1.…", accounts.ts).
+  const keyWithoutVersion = passthroughKeyWithoutVersion(sentKey);
+  const helperKeyMatch = keyWithoutVersion.match(KEY_HELPER_KEY_SUFFIX_PATTERN);
+  const helperKey = helperKeyMatch?.[1];
+  const keyWithoutHelperKey = helperKeyMatch ? keyWithoutVersion.slice(0, helperKeyMatch.index) : keyWithoutVersion;
+  const match = keyWithoutHelperKey.match(KEY_WITH_INSTALL_ID_PATTERN);
+  const parts = match ? { secret: match[1], installID: match[2] } : { secret: keyWithoutHelperKey };
+  return helperKey ? { ...parts, helperKey } : parts;
 }
 
 /** Who a request is counted against: its install id when it sends a believable one, else its address. */
@@ -320,11 +329,12 @@ export async function recordInstallSpend(
   category = "unlabeled",
   fixedSpend?: AnswerSpend,
   now = new Date()
-): Promise<void> {
-  if (!settings.INSTALL_USAGE || !answer.ok) return;
+): Promise<AnswerSpend | undefined> {
+  if (!answer.ok) return undefined;
+  let spend: AnswerSpend | undefined;
   try {
-    const spend = fixedSpend ?? spendInAnswer(await answer.text());
-    if (!spend) return;
+    spend = fixedSpend ?? spendInAnswer(await answer.text());
+    if (!spend || !settings.INSTALL_USAGE) return spend;
     console.log(`[cost] ${JSON.stringify({ category, ...spend })}`);
     const body = JSON.stringify({ day: now.toISOString().slice(0, 10), category, ...spend });
     const namespace = settings.INSTALL_USAGE;
@@ -334,6 +344,7 @@ export async function recordInstallSpend(
   } catch (error) {
     console.warn(`[usage] couldn't record what an answer cost: ${error}`);
   }
+  return spend;
 }
 
 /**

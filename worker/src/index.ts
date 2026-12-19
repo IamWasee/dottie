@@ -17,7 +17,7 @@
  *                      GOOGLE_GEMINI_BASE_URL and sends the shared secret as
  *                      its "API key"; its model calls get the same models.
  *   /phone/*, /telegram/webhook → Dottie's phone bot (phoneRelay.ts).
- *   GET  /health     → up, and has a model key.
+ *   GET  /health     → up, has a model key, and the oldest app version answered.
  *
  * Optional: set the APP_SHARED_SECRET secret and the same value as
  * ClickyAppSharedSecret in the app's Info.plist. Requests without the
@@ -79,6 +79,33 @@ export interface Env {
   INSTALL_DAILY_LIMITS?: string;
   /** Comma-separated install ids that are never limited. */
   UNLIMITED_INSTALL_IDS?: string;
+  /** Oldest copy of Dottie still answered ("1.0.92"); older ones get 426 and must update (appVersion.ts). Empty turns the gate off. */
+  MINIMUM_APP_VERSION?: string;
+  /** Clerk's Frontend API URL (https://clerk.…); turns on checking sign-in tokens (clerkAuth.ts). */
+  CLERK_ISSUER?: string;
+  /** "on": every request (but /health and Telegram's webhook) needs a valid Clerk session token. */
+  REQUIRE_SIGN_IN?: string;
+  /** Comma-separated `azp` values a token may carry (Dottie's own sign-in origins). */
+  CLERK_AUTHORIZED_PARTIES?: string;
+  /** Clerk's secret key; signs the Dots' helper keys (accounts.ts). */
+  CLERK_SECRET_KEY?: string;
+  /** The Pre-ship check's key (x-dottie-service-key): counts as signed in, with no plan limits. */
+  DOTTIE_SERVICE_KEY?: string;
+  /** Each account's plan, Paddle customer and month (accounts.ts); absent in a setup without it, and then nothing is counted. */
+  ACCOUNT_STORE?: DurableObjectNamespace;
+  /** "free:helpers=0;pro:chat=20000,dollars=15;max:": limits per plan and month. */
+  PLAN_MONTHLY_LIMITS?: string;
+  /** Secret: comma-separated emails whose accounts are never limited (the owner's). */
+  TALK_BUDGET_WEIGHT?: string;
+  UNLIMITED_ACCOUNT_EMAILS?: string;
+  /** "user_abc=max": plans set by hand, over what Paddle says. */
+  ACCOUNT_PLAN_OVERRIDES?: string;
+  /** Paddle (paddleBilling.ts): the API key and the webhook's secret key (secrets), Paddle.js's client token, the price ids and an optional website checkout page. */
+  PADDLE_API_KEY?: string;
+  PADDLE_WEBHOOK_SECRET?: string;
+  PADDLE_CLIENT_TOKEN?: string;
+  PADDLE_PRICES?: string;
+  PADDLE_CHECKOUT_PAGE?: string;
 }
 
 /**
@@ -177,7 +204,12 @@ import { isSameSecret, jsonResponse, readJSONObject } from "./http";
 import { handlePhoneRelay } from "./phoneRelay";
 import { handleSearch } from "./search";
 import { type AnswerSpend, JEV_DOLLARS_PER_ANSWER, costCategoryKey, installSpendResponse, recordInstallSpend, splitPassthroughKey, usageRefusal } from "./usageLimits";
+import { configuredMinimumVersion, updateRequiredRefusal } from "./appVersion";
+import { signedInAccount, type ClerkSession } from "./clerkAuth";
+import { accountResponse, helperKeyResponse, planRefusal, recordAccountSpend } from "./accounts";
+import { billingDonePage, billingPayPage, billingPortalResponse, checkoutResponse, handlePaddleWebhook, paymentsReady } from "./paddleBilling";
 export { PhoneRelay } from "./phoneRelay";
+export { AccountStore } from "./accounts";
 export { InstallUsage } from "./usageLimits";
 
 export default {
@@ -198,20 +230,36 @@ export default {
       if (env.APP_SHARED_SECRET && !isSameSecret(sentKey, env.APP_SHARED_SECRET)) {
         return new Response("Unauthorized", { status: 401 });
       }
+      const passthroughUpdateRefusal = updateRequiredRefusal(request, url, env.MINIMUM_APP_VERSION);
+      if (passthroughUpdateRefusal) return passthroughUpdateRefusal;
+      const passthroughSignIn = await signedInAccount(request, env);
+      if (passthroughSignIn.refusal) return passthroughSignIn.refusal;
       const upstreamPath = url.pathname.slice("/gemini".length);
       if (!isAllowedPassthrough(request.method, upstreamPath)) {
         return jsonResponse({ error: "This part of the Gemini API isn't available through Dottie." }, 403);
       }
       if (await isOverRateLimit(request, env)) return tooManyRequestsResponse();
-      const passthroughUsageRefusal = await usageRefusal(request, url, env);
+      const passthroughUsageRefusal = await limitsRefusal(request, url, env, passthroughSignIn.session);
       if (passthroughUsageRefusal) return passthroughUsageRefusal;
       try {
-        return await withSpendRecorded(await handleGeminiPassthrough(request, url, env), request, url, env, ctx, costCategoryKey(request, url, undefined));
+        return await withSpendRecorded(await handleGeminiPassthrough(request, url, env), request, url, env, ctx, costCategoryKey(request, url, undefined), undefined, passthroughSignIn.session);
       } catch (error) {
         console.error(`[/gemini] Unhandled error:`, error);
         return jsonResponse({ error: SERVER_ERROR_MESSAGE }, 500);
       }
     }
+
+    // Paddle's webhook carries its own signature; the checkout page and the page after paying are for a browser.
+    if (request.method === "POST" && url.pathname === "/paddle/webhook") {
+      try {
+        return await handlePaddleWebhook(request, env);
+      } catch (error) {
+        console.error(`[/paddle/webhook] Unhandled error:`, error);
+        return jsonResponse({ error: SERVER_ERROR_MESSAGE }, 500);
+      }
+    }
+    if (request.method === "GET" && url.pathname === "/billing/done") return billingDonePage(url);
+    if (request.method === "GET" && url.pathname === "/billing/pay") return billingPayPage(url, env);
 
     // Telegram's webhook for Dottie's phone bot carries its own secret.
     if (url.pathname === "/telegram/webhook") {
@@ -227,6 +275,9 @@ export default {
         ok: true,
         app: "dottie",
         hasModelKey: Boolean(env.ANTHROPIC_API_KEY || env.ZAI_API_KEY || env.GROQ_API_KEY || env.NVIDIA_API_KEY),
+        // The oldest copy still answered, so the app can ask for an update
+        // before its first request is refused. Public, like the releases.
+        minimumAppVersion: configuredMinimumVersion(env.MINIMUM_APP_VERSION) ?? null,
       });
     }
 
@@ -235,10 +286,15 @@ export default {
       return new Response("Unauthorized", { status: 401 });
     }
 
+    const updateRefusal = updateRequiredRefusal(request, url, env.MINIMUM_APP_VERSION);
+    if (updateRefusal) return updateRefusal;
+    const signIn = await signedInAccount(request, env);
+    if (signIn.refusal) return signIn.refusal;
+
     // The Mac's long poll for phone messages (one call every 25 seconds) isn't counted.
     const isPhoneLongPoll = url.pathname === "/phone/telegram/getUpdates";
     if (!isPhoneLongPoll && (await isOverRateLimit(request, env))) return tooManyRequestsResponse();
-    const usageRefusalResponse = await usageRefusal(request, url, env);
+    const usageRefusalResponse = await limitsRefusal(request, url, env, signIn.session);
     if (usageRefusalResponse) return usageRefusalResponse;
 
     try {
@@ -248,6 +304,9 @@ export default {
       if (request.method === "GET" && url.pathname === "/search") {
         return await handleSearch(url);
       }
+
+      const accountRouteResponse = await answerAccountRoute(request, url, env, signIn.session);
+      if (accountRouteResponse) return accountRouteResponse;
 
       // This install's own spend for the last 31 days (asks, tokens, estimated dollars).
       if (request.method === "GET" && url.pathname === "/usage") {
@@ -272,12 +331,12 @@ export default {
 
       if (url.pathname === "/chat") {
         const category = costCategoryKey(request, url, await chatRole(request));
-        return await withSpendRecorded(await handleChat(request, env), request, url, env, ctx, category);
+        return await withSpendRecorded(await handleChat(request, env), request, url, env, ctx, category, undefined, signIn.session);
       }
 
       if (url.pathname === "/jev") {
         const jevSpend = { asks: 1, dollars: JEV_DOLLARS_PER_ANSWER, unpricedAsks: 0, inputTokens: 0, outputTokens: 0 };
-        return await withSpendRecorded(await handleJev(request, env.JEV_API_KEY, env.JEV_MODEL), request, url, env, ctx, costCategoryKey(request, url, undefined), jevSpend);
+        return await withSpendRecorded(await handleJev(request, env.JEV_API_KEY, env.JEV_MODEL), request, url, env, ctx, costCategoryKey(request, url, undefined), jevSpend, signIn.session);
       }
     } catch (error) {
       console.error(`[${url.pathname}] Unhandled error:`, error);
@@ -294,10 +353,47 @@ async function chatRole(request: Request): Promise<string | undefined> {
   return typeof body?.provider === "string" ? body.provider : undefined;
 }
 
+/** The person's account a request counts against: a signed-in user's, never the Pre-ship check's. */
+function accountUserID(session: ClerkSession | undefined): string | undefined {
+  return session && session.via !== "serviceKey" ? session.userID : undefined;
+}
+
+/**
+ * The install's day and the account's month, checked side by side so the
+ * second check adds no wait. Undefined means go ahead.
+ */
+async function limitsRefusal(request: Request, url: URL, env: Env, session: ClerkSession | undefined): Promise<Response | undefined> {
+  const userID = accountUserID(session);
+  const [installRefusal, accountRefusal] = await Promise.all([
+    usageRefusal(request, url, env),
+    userID ? planRefusal(request, url, userID, env) : Promise.resolve(undefined),
+  ]);
+  return accountRefusal ?? installRefusal;
+}
+
+/**
+ * The routes about the signed-in account: its plan and month (GET
+ * /account), the Dots' helper key, and paying with Paddle. Undefined for
+ * any other route.
+ */
+async function answerAccountRoute(request: Request, url: URL, env: Env, session: ClerkSession | undefined): Promise<Response | undefined> {
+  const isAccountRoute =
+    (request.method === "GET" && url.pathname === "/account") ||
+    (request.method === "POST" && ["/account/helper-key", "/billing/checkout", "/billing/portal"].includes(url.pathname));
+  if (!isAccountRoute) return undefined;
+  // Only a person signed in with Clerk: not a helper key (which could then renew itself) nor the service key.
+  const userID = session && !session.via ? session.userID : undefined;
+  if (!userID) return jsonResponse({ error: "Sign in to Dottie to keep going.", signInRequired: true }, 401);
+  if (url.pathname === "/account") return await accountResponse(request, userID, env, paymentsReady(env));
+  if (url.pathname === "/account/helper-key") return await helperKeyResponse(userID, env);
+  if (url.pathname === "/billing/checkout") return await checkoutResponse(request, url, userID, env);
+  return await billingPortalResponse(userID, env);
+}
+
 /**
  * Hands the answer back and adds what it cost to the install's spend for
- * the day, after the answer has gone (or right away without a context, in
- * tests).
+ * the day and the account's month, after the answer has gone (or right
+ * away without a context, in tests).
  */
 async function withSpendRecorded(
   answer: Response,
@@ -306,10 +402,14 @@ async function withSpendRecorded(
   env: Env,
   ctx: ExecutionContext | undefined,
   category: string,
-  fixedSpend?: AnswerSpend
+  fixedSpend?: AnswerSpend,
+  session?: ClerkSession
 ): Promise<Response> {
-  if (!env.INSTALL_USAGE || !answer.ok) return answer;
-  const recording = recordInstallSpend(answer.clone(), request, url, env, category, fixedSpend);
+  const userID = env.ACCOUNT_STORE ? accountUserID(session) : undefined;
+  if ((!env.INSTALL_USAGE && !userID) || !answer.ok) return answer;
+  const recording = recordInstallSpend(answer.clone(), request, url, env, category, fixedSpend).then(async (spend) => {
+    if (userID && spend) await recordAccountSpend(userID, spend.dollars, env, new Date(), category);
+  });
   if (ctx) ctx.waitUntil(recording);
   else await recording;
   return answer;

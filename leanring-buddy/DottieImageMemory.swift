@@ -26,6 +26,18 @@ final class DottieImageMemory: ObservableObject {
     }
 
     @Published private(set) var items: [Item] = []
+    /// Why the last picture the user added wasn't saved: the plan's
+    /// pictures are full (Wasee, 19 Dec: 10 on Free). Nil once one fits.
+    @Published private(set) var pictureLimitMessage: String?
+
+    /// The pictures the user added (Dottie's own screen grabs don't count toward the plan).
+    var userPictureCount: Int { items.filter { $0.savedByDottie != true }.count }
+
+    /// Whether the plan has room for one more picture from the user; keeps the reason when not.
+    private func planHasRoomForUserPicture() -> Bool {
+        pictureLimitMessage = DottieAccount.shared.pictureRefusalMessage(picturesKept: userPictureCount)
+        return pictureLimitMessage == nil
+    }
 
     /// Older pictures are forgotten past this.
     private static let maximumItems = 200
@@ -49,6 +61,7 @@ final class DottieImageMemory: ObservableObject {
     /// Saves the picture, asks Gemini for a name and description (using the
     /// user's own words for it when they gave some), and returns the item.
     func add(imageData: Data, userText: String) async -> Item? {
+        guard planHasRoomForUserPicture() else { return nil }
         guard let jpegData = Self.downscaledJPEG(from: imageData) else { return nil }
         let itemID = UUID()
         let fileName = "\(itemID.uuidString).jpg"
@@ -85,6 +98,7 @@ final class DottieImageMemory: ObservableObject {
     /// Dottie took of the screen, or one added in Home → Pictures with its
     /// own words). No Gemini call.
     func add(imageData: Data, name: String, description: String, savedByDottie: Bool) -> Item? {
+        guard savedByDottie || planHasRoomForUserPicture() else { return nil }
         guard let jpegData = Self.downscaledJPEG(from: imageData) else { return nil }
         let itemID = UUID()
         let fileName = "\(itemID.uuidString).jpg"

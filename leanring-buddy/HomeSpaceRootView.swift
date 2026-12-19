@@ -151,6 +151,7 @@ struct HomeSpaceRootView: View {
     @ObservedObject var conversationStore: ConversationStore
     @ObservedObject var clickyRoster: ClickyRoster
     @ObservedObject private var adminMode = DottieAdminMode.shared
+    @ObservedObject private var dottieAccount = DottieAccount.shared
     @State private var selectedSection: HomeSection = .conversation
     /// Whether the user opened "More" themselves. More is also open while
     /// one of its pages shows, and closes again when they pick a page above it.
@@ -352,11 +353,11 @@ struct HomeSpaceRootView: View {
         }
     }
 
-    /// Who's using Dottie and their plan, with Settings beside it. Accounts
-    /// aren't built yet (the accounts plan), so this shows the Mac's own
-    /// user name and the Free plan until sign-in arrives.
+    /// Who's using Dottie and their plan, with Settings beside it: the
+    /// signed-in account's name (DottieAccount), or the Mac's own user name
+    /// with Sign in while nobody is signed in.
     private var sidebarAccountRow: some View {
-        let userName = NSFullUserName().isEmpty ? "You" : NSFullUserName()
+        let userName = dottieAccount.displayName
         return HStack(spacing: 10) {
             ZStack {
                 Circle().fill(DS.Colors.accentSubtle)
@@ -372,11 +373,17 @@ struct HomeSpaceRootView: View {
                     .foregroundColor(DS.Colors.textPrimary)
                     .lineLimit(1)
                 HStack(spacing: 6) {
-                    Text("Free plan")
+                    Text(DottieAccountPlan.accountLine(isSignedIn: dottieAccount.isSignedIn, plan: dottieAccount.plan))
                         .dottieTextStyle(.caption)
                         .foregroundColor(DS.Colors.textTertiary)
-                    HomeSidebarUpgradeLink {
-                        companionManager.openSettingsWindow(showingGroup: DottieSettingsPage.usageGroupTitle)
+                    if dottieAccount.isSignedIn, dottieAccount.plan != .max {
+                        HomeSidebarUpgradeLink {
+                            companionManager.openSettingsWindow(showingGroup: DottieSettingsPage.usageGroupTitle)
+                        }
+                    } else if dottieAccount.canSignIn {
+                        HomeSidebarSignInLink(isSigningIn: dottieAccount.isSigningIn) {
+                            dottieAccount.signIn()
+                        }
                     }
                 }
             }
@@ -448,6 +455,27 @@ private struct HomeSidebarUpgradeLink: View {
         .onHover { hovering in isHovered = hovering }
         .pointerCursor()
         .help("Usage and plan")
+    }
+}
+
+/// "Sign in" under the name while nobody is signed in to Dottie.
+private struct HomeSidebarSignInLink: View {
+    let isSigningIn: Bool
+    let action: () -> Void
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            Text(isSigningIn ? "Signing in…" : "Sign in")
+                .dottieTextStyle(.captionEmphasised)
+                .foregroundColor(DS.Colors.accentText)
+                .underline(isHovered && !isSigningIn)
+        }
+        .buttonStyle(DottiePressableStyle())
+        .disabled(isSigningIn)
+        .onHover { hovering in isHovered = hovering }
+        .pointerCursor()
+        .help("Sign in to Dottie")
     }
 }
 

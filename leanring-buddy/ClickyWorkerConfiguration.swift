@@ -124,9 +124,13 @@ enum ClickyWorkerConfiguration {
     /// What Gemini CLI and the Gemini passthrough send as their "API key":
     /// the shared secret (any placeholder works without one) with the
     /// install id after it. The Worker checks the first part, counts under
-    /// the second, and swaps in the real key.
+    /// the second, and swaps in the real key. The signed-in user's helper
+    /// key comes next (Gemini CLI can't send a sign-in header), and this
+    /// copy's version goes on the end for the minimum version gate.
     static var passthroughAPIKey: String {
         (appSharedSecret ?? "clicky-worker") + ":" + installIdentifier
+            + DottieAccount.passthroughKeyHelperKeySuffix
+            + DottieMinimumVersionPlan.passthroughKeySuffix(versionToSend: DottieMinimumVersionGate.versionToSend)
     }
 
     static func url(forRoute routePath: String) -> URL {
@@ -163,7 +167,7 @@ enum ClickyWorkerConfiguration {
     }
 
     /// Adds the shared-secret header when one is configured, this install's
-    /// id, and what the request is for (DottieCostCategory, from the file
+    /// id, this copy's version (the minimum version gate), and what the request is for (DottieCostCategory, from the file
     /// that made it). Every request to the Worker goes through here so none
     /// of them is ever forgotten.
     static func applyAuthenticationHeaders(to request: inout URLRequest, callerFile: String = #fileID) {
@@ -171,6 +175,19 @@ enum ClickyWorkerConfiguration {
             request.setValue(appSharedSecret, forHTTPHeaderField: "x-clicky-secret")
         }
         request.setValue(installIdentifier, forHTTPHeaderField: "x-dottie-install")
-        request.setValue(DottieCostCategory.category(forCallerFile: callerFile), forHTTPHeaderField: DottieCostCategory.headerName)
+        request.setValue(DottieMinimumVersionGate.versionToSend, forHTTPHeaderField: DottieMinimumVersionPlan.appVersionHeaderName)
+        let costCategory = DottieCostCategory.category(forCallerFile: callerFile)
+        request.setValue(costCategory, forHTTPHeaderField: DottieCostCategory.headerName)
+        // The request that starts a voice ask, screen job, guide or coding
+        // build says so once, for the plan's count (DottieFeatureUse).
+        if let featureUseHeaderValue = DottieFeatureUse.takeHeaderValue(forCostCategory: costCategory) {
+            request.setValue(featureUseHeaderValue, forHTTPHeaderField: DottieFeatureUse.headerName)
+        }
+        // Signed in to Dottie: the Worker checks this Clerk session token
+        // (worker/src/clerkAuth.ts). It's topped up in the background, so
+        // adding it never waits.
+        if let sessionToken = DottieAccount.usableSessionToken {
+            request.setValue(DottieAccountPlan.authorizationHeaderValue(forSessionToken: sessionToken), forHTTPHeaderField: "Authorization")
+        }
     }
 }

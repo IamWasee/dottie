@@ -29,7 +29,7 @@ describe("GET /health", () => {
   it("says it is up and has a model key, without any secret", async () => {
     const response = await call("/health", { env: { ZAI_API_KEY: "z" } });
     expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({ ok: true, app: "dottie", hasModelKey: true });
+    expect(await response.json()).toEqual({ ok: true, app: "dottie", hasModelKey: true, minimumAppVersion: null });
   });
 
   it.each([["ANTHROPIC_API_KEY"], ["GROQ_API_KEY"], ["NVIDIA_API_KEY"]])("counts %s as a model key", async (keyName) => {
@@ -38,7 +38,7 @@ describe("GET /health", () => {
 
   it("says when no model key is set, and nothing about the other keys or the secret", async () => {
     const response = await call("/health", { env: { APP_SHARED_SECRET: "s", TELEGRAM_BOT_TOKEN: "t", JEV_API_KEY: "j" } });
-    expect(await response.json()).toEqual({ ok: true, app: "dottie", hasModelKey: false });
+    expect(await response.json()).toEqual({ ok: true, app: "dottie", hasModelKey: false, minimumAppVersion: null });
   });
 
   it("is open even when a shared secret is set", async () => {

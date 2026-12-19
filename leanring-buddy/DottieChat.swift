@@ -33,6 +33,7 @@ enum DottieChat {
 
         guard let (responseData, response) = await DottieLoggedRequest.send(request) else { return nil }
         guard (response as? HTTPURLResponse)?.statusCode == 200 else {
+            DottieMinimumVersionGate.noteWorkerAnswer(statusCode: (response as? HTTPURLResponse)?.statusCode ?? 0, body: responseData)
             DottieLog.warning("⚠️ DottieChat request failed: \(String(decoding: responseData.prefix(300), as: UTF8.self))")
             return nil
         }
