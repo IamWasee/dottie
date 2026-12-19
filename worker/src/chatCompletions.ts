@@ -18,6 +18,7 @@
  */
 
 import { ANTHROPIC_API_URL, ANTHROPIC_VERSION, fromAnthropicResponse, toAnthropicRequest } from "./anthropicMessages";
+import { streamedGeminiEvents } from "./anthropicStream";
 
 export interface ChatProvider {
   /** For logs and the modelVersion the app sees, like "groq". */
@@ -310,8 +311,8 @@ export function fittedForProvider(
 
 // MARK: - Usage and cost per answer
 
-type AnswerUsageMetadata = {
-  promptTokenCount?: number; candidatesTokenCount?: number;
+export type AnswerUsageMetadata = {
+  promptTokenCount?: number; candidatesTokenCount?: number; totalTokenCount?: number;
   /** Claude's prompt cache: input read from it, and input written to it (both inside promptTokenCount). */
   cachedContentTokenCount?: number; cacheWriteTokenCount?: number;
 };
@@ -387,7 +388,15 @@ export function answerUsage(
 export interface AnswerOptions {
   /** MODEL_PRICES, for the cost in each answer's usage. */
   pricesSetting?: string;
+  /**
+   * Pass Claude's moves on one at a time as it writes them (a screen step
+   * that asked for `"streamMoves": true`), so the app makes the first move
+   * before the answer is finished. Only Claude streams; others answer whole.
+   */
+  streamsMoves?: boolean;
 }
+
+const SERVER_SENT_EVENT_HEADERS = { "content-type": "text/event-stream", "cache-control": "no-cache" };
 
 /**
  * Asks the provider's models in turn. Returns a Gemini-shaped response (one
@@ -421,6 +430,7 @@ export async function answerWithProvider(
   const headers: Record<string, string> = speaksAnthropic
     ? { "x-api-key": provider.apiKey, "anthropic-version": ANTHROPIC_VERSION, "content-type": "application/json", accept: "application/json" }
     : { authorization: `Bearer ${provider.apiKey}`, "content-type": "application/json", accept: "application/json" };
+  const streamsMoves = speaksAnthropic && streaming && options.streamsMoves === true;
   for (const model of models) {
     const builtInTools = speaksAnthropic ? [] : provider.builtInToolsForModel?.(model) ?? [];
     for (const extras of [withBuiltInTools(provider.extrasForModel(model), requestForProvider, builtInTools), {}]) {
@@ -430,13 +440,38 @@ export async function answerWithProvider(
         response = await fetch(provider.apiURL, {
           method: "POST",
           headers,
-          body: JSON.stringify({ ...requestForProvider, ...extras, model, stream: false }),
+          body: JSON.stringify({ ...requestForProvider, ...extras, model, stream: streamsMoves }),
           signal: AbortSignal.timeout(provider.attemptTimeoutMilliseconds),
         });
       } catch (error) {
         // Too slow or unreachable: the next model, or the caller's backup.
         console.warn(`[${provider.name}] ${model} didn't answer: ${error}`);
         break;
+      }
+      if (response.ok && streamsMoves && response.body) {
+        const answeringModel = `${provider.name}/${model}`;
+        const events = streamedGeminiEvents(response.body, {
+          eventForBlock: (anthropicAnswer) => {
+            let blockEvent = toGeminiResponse(fromAnthropicResponse(anthropicAnswer), answeringModel);
+            if (!blockEvent) return undefined;
+            if (boxConversion) blockEvent = boxConversion.responseForGemini(blockEvent);
+            // Usage comes once, in the closing event, with the whole answer's totals.
+            delete blockEvent.usageMetadata;
+            return blockEvent;
+          },
+          closingEvent: (anthropicAnswer) => {
+            const usageMetadata = geminiUsageMetadata(fromAnthropicResponse(anthropicAnswer).usage as Record<string, number>);
+            const usage = answerUsage(provider.name, model, usageMetadata, Date.now() - startedAt, options.pricesSetting);
+            console.log(`[usage] ${JSON.stringify(usage)}`);
+            return {
+              candidates: [{ content: { role: "model", parts: [] }, finishReason: anthropicAnswer.stop_reason === "max_tokens" ? "MAX_TOKENS" : "STOP", index: 0 }],
+              usageMetadata,
+              modelVersion: answeringModel,
+              dottieUsage: usage,
+            };
+          },
+        });
+        return new Response(events, { status: 200, headers: SERVER_SENT_EVENT_HEADERS });
       }
       if (response.ok) {
         const providerResponse = await response.json<Record<string, unknown>>().catch(() => undefined);
@@ -701,17 +736,22 @@ export function toGeminiResponse(chatResponse: Record<string, unknown>, answerin
   if (!parts.length) return undefined;
 
   const finishReason = choice?.finish_reason === "length" ? "MAX_TOKENS" : "STOP";
-  const usage = (chatResponse.usage ?? {}) as Record<string, number>;
   return {
     candidates: [{ content: { role: "model", parts }, finishReason, index: 0 }],
-    usageMetadata: {
-      promptTokenCount: usage.prompt_tokens ?? 0,
-      candidatesTokenCount: usage.completion_tokens ?? 0,
-      totalTokenCount: usage.total_tokens ?? 0,
-      ...(usage.cache_read_tokens ? { cachedContentTokenCount: usage.cache_read_tokens } : {}),
-      ...(usage.cache_write_tokens ? { cacheWriteTokenCount: usage.cache_write_tokens } : {}),
-    },
+    usageMetadata: geminiUsageMetadata(chatResponse.usage as Record<string, number> | undefined),
     modelVersion: answeringModel,
+  };
+}
+
+/** A chat answer's usage in Gemini's words, cache tokens counted apart. */
+export function geminiUsageMetadata(usage: Record<string, number> | undefined): AnswerUsageMetadata {
+  const tokens = usage ?? {};
+  return {
+    promptTokenCount: tokens.prompt_tokens ?? 0,
+    candidatesTokenCount: tokens.completion_tokens ?? 0,
+    totalTokenCount: tokens.total_tokens ?? 0,
+    ...(tokens.cache_read_tokens ? { cachedContentTokenCount: tokens.cache_read_tokens } : {}),
+    ...(tokens.cache_write_tokens ? { cacheWriteTokenCount: tokens.cache_write_tokens } : {}),
   };
 }
 

@@ -101,6 +101,9 @@ final class DottieScreenTaskRunner {
     /// The windows on screen just before the last click, to notice a link
     /// that opened a new tab or window, maybe in an app behind this one.
     private var windowsBeforeLastClick: WindowSnapshot?
+    /// The front window's controls, numbered for the step model, kept so a
+    /// picked one is checked again right before acting.
+    private let screenElements = DottieScreenElements()
     /// The model for this job's steps (DottieModelPicker), and how hard
     /// the job looked: simple jobs use the quickest model.
     private var jobModel: String?
@@ -200,12 +203,17 @@ final class DottieScreenTaskRunner {
         // menu stays open), then goes back to where the user had it.
         let pointerJobNumber = DottieScreenJobPointer.beginJob()
         currentPointerJobNumber = pointerJobNumber
+        // Clicks leave the user's pointer alone, and the job waits while the
+        // user uses the mouse or keyboard (DottieBackgroundInput, DottieUserTakeover).
+        DottieBackgroundInput.beginJob()
+        DottieUserTakeover.shared.beginJob(jobNumber: pointerJobNumber)
         runTask = Task { [weak self] in
             guard let self else { return }
             let outcome = await self.run(taskText: taskText)
             self.finishJobReport(outcome: outcome, startedAt: jobStartedAt, dollarsBeforeJob: dollarsBeforeJob)
             DottieMouseHold.releaseNow(reason: "the job ended")
             DottieScreenJobPointer.endJob(pointerJobNumber)
+            DottieUserTakeover.shared.endJob(pointerJobNumber)
             guard !Task.isCancelled else { return }
             DottieScreenJobHints.shared.jobIsRunning = false
             if case .finished = outcome {
@@ -241,6 +249,8 @@ final class DottieScreenTaskRunner {
         DottieScreenJobQuestions.shared.resolve(with: nil)
         DottieMouseHold.releaseNow(reason: "the job stopped")
         DottieScreenJobPointer.endJob(currentPointerJobNumber)
+        DottieUserTakeover.shared.endJob(currentPointerJobNumber)
+        DottieRiskyCountdown.shared.cancel()
         DottieScreenJobHints.shared.reset()
         DottieScreenJobHints.shared.jobIsRunning = false
         runTask.cancel()
@@ -447,6 +457,9 @@ final class DottieScreenTaskRunner {
                 screenNote += "\n" + windowChangeNote
             }
             let screenFingerprint = Self.fingerprint(of: screen.image)
+            // The window the moves of this answer are planned for: a later
+            // move in the same answer isn't made once another page is in front.
+            let frontWindowAtLook = Self.frontWindowKey()
             if didActSinceLastLook {
                 let lastActionChangedNothing = previousScreenFingerprint.map { Self.isSameScreen($0, screenFingerprint) } ?? false
                 DottieScreenJobHints.shared.noteMove(changedScreen: !lastActionChangedNothing)
@@ -461,8 +474,13 @@ final class DottieScreenTaskRunner {
             if jobMemory.isRepeatedJob || stepNumber > Self.stepsBeforeJobMemoryNote {
                 screenNote += "\n" + jobMemory.stateText()
             }
+            let controlListText = screenElements.readList(onDisplay: screen.displayFrame)
+            if !controlListText.isEmpty {
+                screenNote += "\n" + controlListText
+            }
             if didActSinceLastLook,
                let previousScreenFingerprint, Self.isSameScreen(previousScreenFingerprint, screenFingerprint) {
+                DottieBackgroundInput.noteLastMoveChangedNothing()
                 screenNote += "\nThe screen looks exactly the same as before your last action, so it probably didn't work (or it was already done). Don't repeat it: look at what's really on screen and try a different way, like pressing return, clicking a different spot or result, closing a popup, scrolling, or waiting."
                 // Clicks that changed nothing aren't part of the replay, and
                 // are remembered on their page so the next job skips them.
@@ -514,7 +532,9 @@ final class DottieScreenTaskRunner {
             contents.append(["role": "user", "parts": userParts])
             pendingFunctionResponseParts = []
             Self.dropOldScreenshots(from: &contents)
-            let modelParts: [[String: Any]]
+            // The answer streams in: each move runs as soon as it's written.
+            var answerLines: AsyncLineSequence<URLSession.AsyncBytes>.AsyncIterator?
+            var bufferedAnswerParts: [[String: Any]] = []
             // A slow answer shows in the notch, so a long think doesn't look
             // like Dottie being stuck. It doesn't name the model: people care
             // that she's working, not who answers.
@@ -528,7 +548,9 @@ final class DottieScreenTaskRunner {
                 }
             }
             do {
-                modelParts = try await requestNextActions(contents: contents)
+                var lineIterator = try await requestNextActions(contents: contents)
+                bufferedAnswerParts = try await Self.firstAnswerParts(from: &lineIterator)
+                answerLines = lineIterator
                 slowAnswerNotice.cancel()
                 consecutiveRequestFailures = 0
             } catch {
@@ -557,22 +579,31 @@ final class DottieScreenTaskRunner {
             }
             if Task.isCancelled { return .stopped }
 
-            contents.append(["role": "model", "parts": modelParts])
-            let functionCalls = modelParts.compactMap { $0["functionCall"] as? [String: Any] }
-
-            guard !functionCalls.isEmpty else {
-                // Plain text instead of an action: treat it as the answer.
-                let answerText = modelParts
-                    .filter { ($0["thought"] as? Bool) != true }
-                    .compactMap { $0["text"] as? String }
-                    .joined()
-                    .trimmingCharacters(in: .whitespacesAndNewlines)
-                return .finished(answer: answerText.isEmpty ? "All done." : answerText)
+            /// The answer's next part: what's already here, then the next
+            /// event as it streams in; nil once the answer is over.
+            func nextAnswerPart() async -> [String: Any]? {
+                while bufferedAnswerParts.isEmpty {
+                    do {
+                        guard let eventLine = try await answerLines?.next() ?? nil else { return nil }
+                        bufferedAnswerParts = Self.answerParts(fromEventLine: eventLine)
+                    } catch {
+                        if !Task.isCancelled {
+                            DottieLog.warning("⚠️ Screen task step \(stepNumber): the answer broke off: \(error.localizedDescription)")
+                        }
+                        return nil
+                    }
+                }
+                return bufferedAnswerParts.removeFirst()
             }
 
+            var modelParts: [[String: Any]] = []
+            var functionCallCount = 0
             var actedThisTurn = false
-            for functionCall in functionCalls {
+            while let modelPart = await nextAnswerPart() {
                 if Task.isCancelled { return .stopped }
+                modelParts.append(modelPart)
+                guard let functionCall = modelPart["functionCall"] as? [String: Any] else { continue }
+                functionCallCount += 1
                 let functionName = functionCall["name"] as? String ?? ""
                 let arguments = functionCall["args"] as? [String: Any] ?? [:]
                 func respond(_ result: String) {
@@ -677,6 +708,14 @@ final class DottieScreenTaskRunner {
                     return .finished(answer: finalAnswer)
                 }
 
+                // A later move of this answer was planned on the screen as it
+                // was: once an earlier move brought another page or window to
+                // the front, it waits for a fresh look.
+                if actedThisTurn, Self.frontWindowKey() != frontWindowAtLook {
+                    respond(DottieStreamedMovesPlan.notDoneAfterPageChangedResult)
+                    continue
+                }
+
                 let actionSignature = Self.signature(functionName: functionName, arguments: arguments)
                 recentActionSignatures.append(actionSignature)
                 if recentActionSignatures.count > 6 { recentActionSignatures.removeFirst() }
@@ -726,6 +765,18 @@ final class DottieScreenTaskRunner {
                 respond(result)
                 didActSinceLastLook = true
                 actedThisTurn = true
+            }
+            if Task.isCancelled { return .stopped }
+            contents.append(["role": "model", "parts": modelParts])
+
+            guard functionCallCount > 0 else {
+                // Plain text instead of an action: treat it as the answer.
+                let answerText = modelParts
+                    .filter { ($0["thought"] as? Bool) != true }
+                    .compactMap { $0["text"] as? String }
+                    .joined()
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                return .finished(answer: answerText.isEmpty ? "All done." : answerText)
             }
 
             // Let pages load and animations finish before the next look. A
@@ -1178,6 +1229,11 @@ final class DottieScreenTaskRunner {
         case "open_url":
             return await performOpenURL(address: text("url"), browserName: text("browser"), stepNumber: stepNumber)
 
+        case "click" where DottieScreenElementsPlan.requestedNumber(in: arguments) != nil,
+             "hover" where DottieScreenElementsPlan.requestedNumber(in: arguments) != nil,
+             "type_text" where DottieScreenElementsPlan.requestedNumber(in: arguments) != nil:
+            return await performOnListedElement(functionName: functionName, arguments: arguments, screen: screen, stepNumber: stepNumber)
+
         case "click":
             let modelBoxCenter = boxCenter()
             let snappedModelPoint = clickPoint()
@@ -1202,6 +1258,10 @@ final class DottieScreenTaskRunner {
 
         case "press_keys":
             guard let keys = text("keys") else { return "error: no keys" }
+            await waitWhileUserIsBusy(stepNumber: stepNumber)
+            if !(await DottieRiskyCountdown.shared.allowRiskyKeys(keys)) {
+                return Task.isCancelled ? "stopped" : DottieRiskyCountdownPlan.cancelledResult(label: keys)
+            }
             onProgress?(stepNumber, "pressing \(keys)")
             return DottieScreenActionPerformer.press(keyCombination: keys)
                 ? "pressed \(keys)"
@@ -1213,6 +1273,7 @@ final class DottieScreenTaskRunner {
                 return "error: give box_2d (what to grab) and to_box_2d (where to drop it), each [ymin, xmin, ymax, xmax] 0-1000"
             }
             let dragLabel = text("label") ?? "it"
+            await waitWhileUserIsBusy(stepNumber: stepNumber)
             onProgress?(stepNumber, "dragging \(dragLabel)")
             await DottieScreenActionPerformer.drag(from: dragStart, to: dragEnd)
             try? await Task.sleep(nanoseconds: 500_000_000)
@@ -1307,9 +1368,50 @@ final class DottieScreenTaskRunner {
         return "opened \(fullAddress) in the same tab"
     }
 
+    /// A click, hover or typing aimed at a control from the numbered list:
+    /// the control is read again first, and a changed one is refused.
+    private func performOnListedElement(functionName: String, arguments: [String: Any], screen: DottieDisplayCapture.Screenshot, stepNumber: Int) async -> String {
+        guard let number = DottieScreenElementsPlan.requestedNumber(in: arguments) else { return "error: element must be a number from the list" }
+        let listedElement: DottieScreenElementsPlan.Element
+        switch screenElements.recheck(number: number) {
+        case .success(let elementNow):
+            listedElement = elementNow
+        case .failure(let failure):
+            DottieLog.notice("🔢 A listed control changed before the move, so it wasn't done")
+            return failure.text
+        }
+        let point = screen.globalPoint(normalizedX: listedElement.centerX, normalizedY: listedElement.centerY)
+        let label = arguments.dottieString("label") ?? listedElement.label
+        let flag = { (key: String) -> Bool in (arguments[key] as? Bool) ?? ((arguments[key] as? NSNumber)?.boolValue ?? false) }
+        switch functionName {
+        case "hover":
+            return await performHover(at: point, label: label, screen: screen, stepNumber: stepNumber)
+        case "type_text":
+            return await performTypeText(arguments: arguments, fieldPoint: point, selectsAllFirst: flag("select_all_first"),
+                                         pressesEnter: flag("press_enter"), screen: screen, stepNumber: stepNumber)
+        default:
+            return await performClick(at: point, label: label, isDoubleClick: flag("double_click"), isRightClick: flag("right_click"),
+                                      screen: screen, stepNumber: stepNumber)
+        }
+    }
+
+    /// Holds the next move while the user is using the mouse or keyboard.
+    private func waitWhileUserIsBusy(stepNumber: Int) async {
+        await DottieUserTakeover.shared.waitWhileUserIsBusy { [weak self] stepText in
+            self?.onProgress?(stepNumber, stepText)
+        }
+    }
+
     /// Clicks a point, showing the cursor fly there first.
     private func performClick(at clickPoint: CGPoint?, label: String, isDoubleClick: Bool, isRightClick: Bool, screen: DottieDisplayCapture.Screenshot, stepNumber: Int) async -> String {
         guard let point = clickPoint else { return "error: box_2d must be [ymin, xmin, ymax, xmax] from 0 to 1000" }
+        await waitWhileUserIsBusy(stepNumber: stepNumber)
+        if Task.isCancelled { return "stopped" }
+        // Sending, deleting, paying or quitting waits a few seconds with
+        // Cancel and Do it now in the notch (DottieRiskyCountdown).
+        if !(await DottieRiskyCountdown.shared.allowRiskyClick(modelLabel: label, at: point)) {
+            return Task.isCancelled ? "stopped" : DottieRiskyCountdownPlan.cancelledResult(label: label)
+        }
         onProgress?(stepNumber, "clicking \(label)")
         // From a hover menu, glide to the item so the menu stays open on the way.
         if DottieScreenJobPointer.restsOnHoverSpot {
@@ -1327,6 +1429,7 @@ final class DottieScreenTaskRunner {
     /// stays there until the next move.
     private func performHover(at hoverPoint: CGPoint?, label: String, screen: DottieDisplayCapture.Screenshot, stepNumber: Int) async -> String {
         guard let point = hoverPoint else { return "error: box_2d must be [ymin, xmin, ymax, xmax] from 0 to 1000" }
+        await waitWhileUserIsBusy(stepNumber: stepNumber)
         onProgress?(stepNumber, "pointing at \(label)")
         await DottieScreenActionPerformer.glidePointer(to: point, isHover: true)
         await onWillClick?(point, screen.displayFrame)
@@ -1348,6 +1451,8 @@ final class DottieScreenTaskRunner {
             return "error: the user hasn't given that yet. ask_user for it first."
         }
         lastTypedIntoSecureField = false
+        await waitWhileUserIsBusy(stepNumber: stepNumber)
+        if Task.isCancelled { return "stopped" }
         if let point = fieldPoint {
             await onWillClick?(point, screen.displayFrame)
             if Task.isCancelled { return "stopped" }
@@ -1379,6 +1484,7 @@ final class DottieScreenTaskRunner {
         guard let direction = directionName.flatMap({ DottieScreenAction.ScrollDirection(rawValue: $0.lowercased()) }) else {
             return "error: direction must be up, down, left or right"
         }
+        await waitWhileUserIsBusy(stepNumber: stepNumber)
         onProgress?(stepNumber, "scrolling \(direction.rawValue)")
         let amount = Int((arguments["amount"] as? NSNumber)?.doubleValue ?? 5)
         // Scroll where the content is, not wherever the user's pointer is.
@@ -1657,7 +1763,8 @@ final class DottieScreenTaskRunner {
     How to work:
     - Work toward what the user really wants done, not just the first click. "Sign in with this account" is done when they're signed in (the account's picture or name shows and the sign-in page is gone), not when the account is clicked. "Send it to sam" is done when it shows as sent.
     - For a longer job, call plan (goal, done_when, 3-6 short steps) together with your first action. As you go, call plan again with current_step, or with new steps when the screen changes things. Expect detours and go through them: "choose an account", "continue as", consent and "allow access" screens, "stay signed in?", cookie banners, a code or 2-step check, a saved password the browser or keychain offers (click it).
-    - Look at the screenshot carefully before acting. Click things by their box on the screenshot (box_2d: [ymin, xmin, ymax, xmax], 0-1000 across the image).
+    - Look at the screenshot carefully before acting. Each screenshot comes with a numbered list of the front window's controls read from the app itself: when what you want is in that list, act on it by its number (element), which never misses. Otherwise click things by their box on the screenshot (box_2d: [ymin, xmin, ymax, xmax], 0-1000 across the image).
+    - When you're sure of the next few moves on this screen (click a box, type, press return), give them all in one answer, in order: each runs as soon as you've written it. Stop after a move that opens another page or window, since the rest would be planned on a screen that's gone.
     - To use an app, call open_app with its name (it comes to the front). To visit a site in a browser that's already open, press cmd+t for a new tab first (never type over the tab the user has open: it may be their video, document or form), then type the address or search and press return. Stay in that new tab for the rest of the job. If the user named a browser, use that browser.
     - To type into a field, pass the field's box_2d to type_text so it's clicked first; use press_enter to submit.
     - Prefer keyboard shortcuts when one exists, they never miss: close tab cmd+w, new tab cmd+t, reopen closed tab cmd+shift+t, next/previous tab ctrl+tab / ctrl+shift+tab, address bar cmd+l, reload cmd+r, back cmd+[, find cmd+f, close window cmd+shift+w.
@@ -1686,6 +1793,10 @@ final class DottieScreenTaskRunner {
             "items": ["type": "integer"],
             "description": "[ymin, xmin, ymax, xmax] of the element on the latest screenshot, each 0-1000."
         ]
+        let elementProperty: [String: Any] = [
+            "type": "integer",
+            "description": "The control's number in the latest list of controls (#7 → 7). Use it instead of box_2d when the thing is in the list: it's exact."
+        ]
         return [
             [
                 "name": "open_app",
@@ -1707,27 +1818,30 @@ final class DottieScreenTaskRunner {
             ],
             [
                 "name": "click",
-                "description": "Click an element on the latest screenshot.",
+                "description": "Click an element on the latest screenshot: by its number in the list of controls (element), or by box_2d.",
                 "parameters": ["type": "object", "properties": [
+                    "element": elementProperty,
                     "box_2d": boxProperty,
                     "label": ["type": "string", "description": "The element's visible text or a short name."],
                     "double_click": ["type": "boolean"],
                     "right_click": ["type": "boolean"]
-                ], "required": ["box_2d", "label"]]
+                ], "required": ["label"]]
             ],
             [
                 "name": "hover",
                 "description": "Point the mouse at an element without clicking, for menus, submenus and controls that only appear while the mouse is over something (a site's top menu, a video's settings). The mouse stays there until your next move, so the menu stays open: then click its item.",
                 "parameters": ["type": "object", "properties": [
+                    "element": elementProperty,
                     "box_2d": boxProperty,
                     "label": ["type": "string", "description": "The element's visible text or a short name."]
-                ], "required": ["box_2d", "label"]]
+                ], "required": ["label"]]
             ],
             [
                 "name": "type_text",
-                "description": "Type text. With box_2d, clicks that field first; otherwise types into whatever is focused.",
+                "description": "Type text. With element or box_2d, clicks that field first; otherwise types into whatever is focused.",
                 "parameters": ["type": "object", "properties": [
                     "text": ["type": "string"],
+                    "element": elementProperty,
                     "box_2d": boxProperty,
                     "select_all_first": ["type": "boolean", "description": "Replace what's already in the field."],
                     "press_enter": ["type": "boolean", "description": "Press return after typing, to submit or search."]
@@ -1833,7 +1947,7 @@ final class DottieScreenTaskRunner {
         ]
     }
 
-    private func requestNextActions(contents: [[String: Any]]) async throws -> [[String: Any]] {
+    private func requestNextActions(contents: [[String: Any]]) async throws -> AsyncLineSequence<URLSession.AsyncBytes>.AsyncIterator {
         do {
             return try await requestNextActionsOnce(contents: contents)
         } catch let error as NSError where error.code == 400 && error.localizedDescription.localizedCaseInsensitiveContains("signature") {
@@ -1859,12 +1973,15 @@ final class DottieScreenTaskRunner {
         }
     }
 
-    private func requestNextActionsOnce(contents: [[String: Any]]) async throws -> [[String: Any]] {
+    /// Asks for the next moves and hands back the answer's lines as they
+    /// stream in (`"streamMoves": true`: the Worker sends each of Claude's
+    /// moves as its own event the moment it's written).
+    private func requestNextActionsOnce(contents: [[String: Any]]) async throws -> AsyncLineSequence<URLSession.AsyncBytes>.AsyncIterator {
         var request = URLRequest(url: ClickyWorkerConfiguration.url(forRoute: "/chat"))
         request.httpMethod = "POST"
-        // A step normally takes 2-8s. One stuck in Google's queue (seen at
-        // 50-90s) is dropped and asked again on another model, which is
-        // usually much quicker than waiting it out.
+        // A step normally starts answering in 2-8 s. One stuck in a queue
+        // (seen at 50-90 s) is dropped and asked again, usually much quicker
+        // than waiting it out; this also limits a pause in the stream.
         request.timeoutInterval = 20
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         ClickyWorkerConfiguration.applyAuthenticationHeaders(to: &request)
@@ -1875,10 +1992,11 @@ final class DottieScreenTaskRunner {
             requestContents[0]["parts"] = firstParts
         }
         let requestBody: [String: Any] = [
-            // The Worker's picture route: GLM first, then its backups
-            // (paidProviders in worker/src/index.ts). No Gemini.
+            // The Worker's picture route: Claude (paidProviders in
+            // worker/src/index.ts). No Gemini.
             "provider": "screen",
             "model": requestModel,
+            "streamMoves": true,
             "systemInstruction": ["parts": [["text": Self.systemInstruction]]],
             "contents": requestContents,
             "tools": [["functionDeclarations": Self.functionDeclarations]],
@@ -1886,22 +2004,66 @@ final class DottieScreenTaskRunner {
         ]
         request.httpBody = try JSONSerialization.data(withJSONObject: requestBody)
 
-        let (responseData, response) = try await DottieModelPicker.shared.data(for: request, model: requestModel, totalSeconds: Self.stepAnswerDeadlineSeconds)
+        let startedAt = Date()
+        let byteStream: URLSession.AsyncBytes
+        let response: URLResponse
+        do {
+            (byteStream, response) = try await URLSession.shared.bytes(for: request)
+        } catch {
+            if (error as? URLError)?.code == .timedOut {
+                let waitedSeconds = Date().timeIntervalSince(startedAt)
+                DottieModelPicker.shared.record(model: requestModel, seconds: waitedSeconds, statusCode: 504)
+                // Public on purpose: testers count these per ask (usage-per-ask.py).
+                DottieLog.warning("⏱️ The step model timed out after \(public: String(format: "%.1f", waitedSeconds)) s")
+            }
+            throw error
+        }
         let statusCode = (response as? HTTPURLResponse)?.statusCode ?? -1
+        DottieModelPicker.shared.record(model: requestModel, seconds: Date().timeIntervalSince(startedAt), statusCode: statusCode)
         guard statusCode == 200 else {
+            var errorBody = Data()
+            for try await byte in byteStream {
+                errorBody.append(byte)
+                if errorBody.count >= 300 { break }
+            }
             throw NSError(domain: "DottieScreenTaskRunner", code: statusCode, userInfo: [
-                NSLocalizedDescriptionKey: "The step model returned \(statusCode): \(String(decoding: responseData.prefix(300), as: UTF8.self))"
+                NSLocalizedDescriptionKey: "The step model returned \(statusCode): \(String(decoding: errorBody, as: UTF8.self))"
             ])
         }
+        return byteStream.lines.makeAsyncIterator()
+    }
 
-        // /chat streams server-sent events; gather every part, keeping each
-        // function call whole with its thought signature (Gemini needs it
-        // back on the next turn).
-        let modelParts = GeminiServerSentEvents.parts(from: responseData)
-        guard !modelParts.isEmpty else {
-            throw NSError(domain: "DottieScreenTaskRunner", code: -2, userInfo: [NSLocalizedDescriptionKey: "empty answer"])
+    /// Reads the answer until its first parts arrive (a move or words).
+    /// An answer that ends with none is an empty answer, asked again.
+    private static func firstAnswerParts(from lineIterator: inout AsyncLineSequence<URLSession.AsyncBytes>.AsyncIterator) async throws -> [[String: Any]] {
+        while let eventLine = try await lineIterator.next() {
+            let parts = answerParts(fromEventLine: eventLine)
+            if !parts.isEmpty { return parts }
         }
-        return modelParts
+        throw NSError(domain: "DottieScreenTaskRunner", code: -2, userInfo: [NSLocalizedDescriptionKey: "empty answer"])
+    }
+
+    /// One streamed line's parts, every function call whole with its
+    /// thought signature. The answer's last event carries its usage, which
+    /// is counted here as for any answer.
+    private static func answerParts(fromEventLine eventLine: String) -> [[String: Any]] {
+        guard let eventData = DottieStreamedMovesPlan.eventData(fromLine: eventLine) else { return [] }
+        return GeminiServerSentEvents.parts(from: eventData)
+    }
+
+    /// The front app and its focused window's title, to tell when a move
+    /// brought another page or window to the front.
+    private static func frontWindowKey() -> String {
+        guard let frontmostApplication = NSWorkspace.shared.frontmostApplication else { return "" }
+        let applicationElement = AXUIElementCreateApplication(frontmostApplication.processIdentifier)
+        var focusedWindowValue: CFTypeRef?
+        var titleValue: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(applicationElement, kAXFocusedWindowAttribute as CFString, &focusedWindowValue) == .success,
+              let focusedWindow = DottieAccessibilityCast.element(focusedWindowValue),
+              AXUIElementCopyAttributeValue(focusedWindow, kAXTitleAttribute as CFString, &titleValue) == .success else {
+            return "\(frontmostApplication.processIdentifier)"
+        }
+        return DottieStreamedMovesPlan.windowKey(processID: frontmostApplication.processIdentifier, title: titleValue as? String ?? "")
     }
 
     /// Steps whose results are re-sent with every request. Older ones are

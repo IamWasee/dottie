@@ -124,6 +124,35 @@ describe("a spoken request and its screen job, with usage", () => {
   });
 });
 
+describe("a screen step that gives several moves in one answer", () => {
+  it("passes Claude's moves on one by one as they're written, then the usage, with wrangler.toml's settings", async () => {
+    const env = deployedEnv({ ANTHROPIC_API_KEY: "test-claude-key", ZAI_API_KEY: "test-zai-key", GROQ_API_KEY: "test-groq-key" });
+    const callWorker = appCaller(env);
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    const claudeEvent = (event: unknown) => `event: x\ndata: ${JSON.stringify(event)}\n\n`;
+    const toolBlock = (index: number, id: string, name: string, input: unknown) =>
+      claudeEvent({ type: "content_block_start", index, content_block: { type: "tool_use", id, name, input: {} } })
+      + claudeEvent({ type: "content_block_delta", index, delta: { type: "input_json_delta", partial_json: JSON.stringify(input) } })
+      + claudeEvent({ type: "content_block_stop", index });
+    const streamedText = claudeEvent({ type: "message_start", message: { usage: { input_tokens: 1500, output_tokens: 1 } } })
+      + toolBlock(0, "m1", "click", { label: "Search", element: 3 })
+      + toolBlock(1, "m2", "type_text", { text: "cats", press_enter: true })
+      + claudeEvent({ type: "message_delta", delta: { stop_reason: "tool_use" }, usage: { output_tokens: 70 } })
+      + claudeEvent({ type: "message_stop" });
+    const calls = fakeFetch([["api.anthropic.com", () => new Response(streamedText, { status: 200, headers: { "content-type": "text/event-stream" } })]]);
+
+    const response = await callWorker("/chat", {
+      body: { provider: "screen", streamMoves: true, contents: [{ role: "user", parts: [{ inlineData: { mimeType: "image/png", data: "iVBORw0KGgo=" } }, { text: "search for cats" }] }] },
+    });
+    expect(response.status).toBe(200);
+    expect(calls.every((call) => !call.url.includes("groq") && !call.url.includes("z.ai"))).toBe(true);
+    const sentEvents = (await response.text()).split("\n").filter((line) => line.startsWith("data:")).map((line) => JSON.parse(line.slice(5)));
+    const moves = sentEvents.flatMap((event) => event.candidates[0].content.parts).map((part: { functionCall?: { name: string } }) => part.functionCall?.name);
+    expect(moves).toEqual(["click", "type_text"]);
+    expect(sentEvents.at(-1).dottieUsage).toMatchObject({ provider: "claude", inputTokens: 1500, outputTokens: 70 });
+  });
+});
+
 describe("a screen job and a helper on the paid models", () => {
   it("sends screen asks to Claude only and a helper's text turn to GLM, and never asks Groq or Gemini", async () => {
     const callWorker = appCaller(deployedEnv({ ANTHROPIC_API_KEY: "test-claude-key", ZAI_API_KEY: "test-zai-key", GROQ_API_KEY: "test-groq-key" }));

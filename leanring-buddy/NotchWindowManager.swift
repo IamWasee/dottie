@@ -181,6 +181,16 @@ final class NotchWindowManager {
                 self.resizePanel(for: self.notchPresenter.surface, isHovering: self.notchPresenter.isHovering)
             }
             .store(in: &presenterCancellables)
+        // The countdown before a risky move makes the screen job card taller.
+        DottieRiskyCountdown.shared.$countdownLine
+            .map { $0 != nil }
+            .removeDuplicates()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                guard let self else { return }
+                self.resizePanel(for: self.notchPresenter.surface, isHovering: self.notchPresenter.isHovering)
+            }
+            .store(in: &presenterCancellables)
     }
 
     private func resizePanel(for surface: NotchPresenter.Surface, isHovering: Bool) {
@@ -255,8 +265,10 @@ final class NotchWindowManager {
         case .textResponse:
             contentSize = CGSize(width: max(geometry.notchWidth + 240, 440), height: geometry.notchHeight + 150)
         case .screenTask:
-            // The revamp's card: heading, step line, progress bar, Add a hint and Stop.
-            contentSize = CGSize(width: max(geometry.notchWidth + 240, 440), height: geometry.notchHeight + 140)
+            // The revamp's card: heading, step line, progress bar, Add a hint
+            // and Stop; the countdown before a risky move needs more room.
+            let isCountingDown = DottieRiskyCountdown.shared.countdownLine != nil
+            contentSize = CGSize(width: max(geometry.notchWidth + 240, 440), height: geometry.notchHeight + (isCountingDown ? 190 : 140))
         case .meetingHelp:
             // A heading, up to three suggested lines and the talking points.
             contentSize = CGSize(width: max(geometry.notchWidth + 260, 460), height: geometry.notchHeight + 136)

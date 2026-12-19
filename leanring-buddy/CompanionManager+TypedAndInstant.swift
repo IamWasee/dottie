@@ -307,6 +307,21 @@ extension CompanionManager {
             || teachingTask != nil
         guard isCompanionBusy else { return }
 
+        // A countdown before a risky move: Escape is its Cancel.
+        if DottieRiskyCountdown.shared.isCounting {
+            DottieRiskyCountdown.shared.cancel()
+            return
+        }
+        // A screen job pauses on the first Escape and stops on the second
+        // within a second (Esc is an everyday key in the apps it works in).
+        if screenTaskRunner.isRunning, DottieUserTakeover.shared.isSettingOn,
+           !DottieUserTakeover.shared.noteEscape() {
+            DottieLog.notice("⎋ Escape once: the screen job pauses")
+            stopAllSpeechPlayback()
+            notchPresenter.showScreenTaskStep(DottieUserTakeoverPlan.escapeOncePausedStepText, title: notchPresenter.screenTaskTitle)
+            return
+        }
+
         DottieLog.notice("⎋ Escape interrupt")
         ClickyAnalytics.trackEscapeInterrupt()
 
