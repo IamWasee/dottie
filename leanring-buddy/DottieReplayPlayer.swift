@@ -54,6 +54,9 @@ final class DottieReplayPlayer {
         let arguments = step.arguments
         func flag(_ key: String) -> Bool { arguments[key] == "true" }
         let progressPrefix = "⚡ \(stepNumber)/\(stepCount) "
+        // The user is using the mouse or keyboard: the step waits for them.
+        await DottieUserTakeover.shared.waitWhileUserIsBusy { [weak self] stepText in self?.onProgress?(progressPrefix + stepText) }
+        if Task.isCancelled { return "stopped" }
 
         switch step.action {
         case "open_app":
@@ -90,6 +93,10 @@ final class DottieReplayPlayer {
             guard let target = step.target else { return "no saved target" }
             onProgress?(progressPrefix + "clicking \(target.label ?? target.title ?? "it")")
             guard let point = await locate(target) else { return "couldn't find \(target.label ?? target.title ?? "the thing to click")" }
+            // A saved Send or Delete still gets its countdown with Cancel.
+            guard await DottieRiskyCountdown.shared.allowRiskyClick(modelLabel: target.label ?? target.title ?? "", at: point) else {
+                return "the user cancelled \(target.label ?? target.title ?? "the click")"
+            }
             await flyAndClick(at: point, clickCount: flag("double_click") ? 2 : 1, isRightClick: flag("right_click"))
             return nil
 
@@ -120,6 +127,7 @@ final class DottieReplayPlayer {
 
         case "press_keys":
             guard let keys = arguments["keys"] else { return "no keys" }
+            guard await DottieRiskyCountdown.shared.allowRiskyKeys(keys) else { return "the user cancelled \(keys)" }
             onProgress?(progressPrefix + "pressing \(keys)")
             guard DottieScreenActionPerformer.press(keyCombination: keys) else { return "unknown keys \(keys)" }
             try? await Task.sleep(nanoseconds: 250_000_000)

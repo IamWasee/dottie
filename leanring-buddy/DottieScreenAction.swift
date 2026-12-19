@@ -202,6 +202,11 @@ enum DottieScreenActionPerformer {
     static var canPostEvents: Bool { AXIsProcessTrusted() }
 
     static func click(at appKitPoint: CGPoint, clickCount: Int, isRightClick: Bool) {
+        // During a screen job the click is done without moving the user's
+        // pointer when it can be (DottieBackgroundInput).
+        if DottieBackgroundInput.click(at: appKitPoint, clickCount: clickCount, isRightClick: isRightClick) {
+            return
+        }
         let originalMouseLocation = quartzPoint(fromAppKit: NSEvent.mouseLocation)
         let clickLocation = quartzPoint(fromAppKit: appKitPoint)
         let eventSource = CGEventSource(stateID: .hidSystemState)
@@ -301,6 +306,11 @@ enum DottieScreenActionPerformer {
         let utf16Units = Array(text.utf16)
         var startIndex = 0
         while startIndex < utf16Units.count {
+            // The user started using the keyboard or mouse: typing waits so
+            // their keys and Dottie's don't mix.
+            while DottieUserTakeover.shared.isUserBusy, !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 200_000_000)
+            }
             let endIndex = min(startIndex + 16, utf16Units.count)
             var chunk = Array(utf16Units[startIndex..<endIndex])
             for isKeyDown in [true, false] {
@@ -571,6 +581,20 @@ enum DottieScreenActionPerformer {
     static func scroll(direction: DottieScreenAction.ScrollDirection, amount: Int, at appKitPoint: CGPoint? = nil) {
         let clampedAmount = max(1, min(amount, 10))
         let linesPerStep: Int32 = 4
+        if let appKitPoint {
+            let (backgroundVerticalLines, backgroundHorizontalLines): (Int32, Int32)
+            switch direction {
+            case .down: (backgroundVerticalLines, backgroundHorizontalLines) = (-linesPerStep, 0)
+            case .up: (backgroundVerticalLines, backgroundHorizontalLines) = (linesPerStep, 0)
+            case .right: (backgroundVerticalLines, backgroundHorizontalLines) = (0, -linesPerStep)
+            case .left: (backgroundVerticalLines, backgroundHorizontalLines) = (0, linesPerStep)
+            }
+            // During a screen job the content scrolls without the pointer moving there.
+            if DottieBackgroundInput.scroll(verticalLines: backgroundVerticalLines, horizontalLines: backgroundHorizontalLines,
+                                            steps: clampedAmount, at: appKitPoint) {
+                return
+            }
+        }
         let eventSource = CGEventSource(stateID: .hidSystemState)
         let originalMouseLocation = quartzPoint(fromAppKit: NSEvent.mouseLocation)
         if let appKitPoint {

@@ -334,6 +334,14 @@ final class NotchPresenter: ObservableObject {
         }
     }
 
+    /// The countdown before a risky move: the screen job card shows
+    /// whatever else is open, so Cancel is always in reach.
+    func showRiskyCountdown() {
+        isScreenTaskRunning = true
+        cancelAutoDismiss()
+        surface = .screenTask
+    }
+
     static func screenTaskTakesOver(from currentSurface: Surface) -> Bool {
         [.compact, .thinking, .textResponse].contains(currentSurface)
     }

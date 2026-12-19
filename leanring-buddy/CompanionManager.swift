@@ -1888,6 +1888,10 @@ final class CompanionManager: ObservableObject {
             }
             return "saved as \"\(item.name)\" in the picture library."
         }
+        // A countdown before a risky move opens the job's card, so Cancel is in reach.
+        DottieRiskyCountdown.shared.onCountdownStarted = { [weak self] in
+            self?.notchPresenter.showRiskyCountdown()
+        }
         screenTaskRunner.onWillClick = { [weak self] point, displayFrame in
             await DottieScreenLock.shared.waitUntilUnlocked()
             guard let self else { return }
