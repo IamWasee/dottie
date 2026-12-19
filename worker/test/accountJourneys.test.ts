@@ -250,7 +250,7 @@ describe("the owner's account", () => {
     for (let round = 0; round < 3; round += 1) expect((await ask(owner)).status).toBe(200);
     expect(await (await owner.call("/account")).json()).toMatchObject({ plan: "max", unlimitedAccount: true, limits: { chat: null, helpers: null } });
     expect(calls.filter((call) => call.url.includes(`users/${owner.userID}`))).toHaveLength(1);
-    expect(calls.find((call) => call.url.includes("api.clerk.com"))?.headers.get("authorization")).toBe(`Bearer ${CLERK_SECRET}`);
+    expect(calls.find((call) => new URL(call.url).hostname === "api.clerk.com")?.headers.get("authorization")).toBe(`Bearer ${CLERK_SECRET}`);
 
     // An unverified copy of the same address counts for nothing.
     expect((await ask(stranger)).status).toBe(200);
@@ -263,6 +263,6 @@ describe("the owner's account", () => {
     const calls = stripeAndClerk([["api.clerk.com", new Response("down", { status: 500 })]]);
     expect((await person.call("/chat", { body: { provider: "request", contents: [] } })).status).toBe(200);
     expect(await (await person.call("/account")).json()).toMatchObject({ plan: "free", unlimitedAccount: false });
-    expect(calls.filter((call) => call.url.includes("api.clerk.com")).length).toBe(2);
+    expect(calls.filter((call) => new URL(call.url).hostname === "api.clerk.com").length).toBe(2);
   });
 });
