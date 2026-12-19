@@ -95,6 +95,8 @@ export interface Env {
   ACCOUNT_STORE?: DurableObjectNamespace;
   /** "free:helpers=0;pro:chat=20000,dollars=15;max:": limits per plan and month. */
   PLAN_MONTHLY_LIMITS?: string;
+  /** Secret: comma-separated emails whose accounts are never limited (the owner's). */
+  UNLIMITED_ACCOUNT_EMAILS?: string;
   /** "user_abc=max": plans set by hand, over what Stripe says. */
   ACCOUNT_PLAN_OVERRIDES?: string;
   /** Stripe (stripeBilling.ts): the secret key, the webhook's signing secret and the price ids. */

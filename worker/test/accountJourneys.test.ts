@@ -234,3 +234,35 @@ describe("the Pre-ship check", () => {
     expect((await person.helperCall(await makeHelperKey(person.userID, Math.floor(Date.now() / 1000) - 1, CLERK_SECRET))).status).toBe(401);
   });
 });
+
+describe("the owner's account", () => {
+  it("is Max with no limits once Clerk says its verified email is on the never-limited list, looked up once", async () => {
+    const env = journeyEnv({ PLAN_MONTHLY_LIMITS: "free:helpers=0,chat=1", UNLIMITED_ACCOUNT_EMAILS: " Owner@Example.com , other@example.com" });
+    const owner = newPerson(env);
+    const stranger = newPerson(env);
+    const clerkUser = (email: string, status = "verified") => jsonAnswer({ primary_email_address_id: "idn_1", email_addresses: [{ id: "idn_0", email_address: "x@example.com", verification: { status: "verified" } }, { id: "idn_1", email_address: email, verification: { status } }] });
+    const calls = stripeAndClerk([
+      [`api.clerk.com/v1/users/${owner.userID}`, clerkUser("owner@example.com")],
+      [`api.clerk.com/v1/users/${stranger.userID}`, clerkUser("owner@example.com", "unverified")],
+    ]);
+    const ask = (person: ReturnType<typeof newPerson>) => person.call("/chat", { body: { provider: "request", contents: [] } });
+
+    for (let round = 0; round < 3; round += 1) expect((await ask(owner)).status).toBe(200);
+    expect(await (await owner.call("/account")).json()).toMatchObject({ plan: "max", unlimitedAccount: true, limits: { chat: null, helpers: null } });
+    expect(calls.filter((call) => call.url.includes(`users/${owner.userID}`))).toHaveLength(1);
+    expect(calls.find((call) => call.url.includes("api.clerk.com"))?.headers.get("authorization")).toBe(`Bearer ${CLERK_SECRET}`);
+
+    // An unverified copy of the same address counts for nothing.
+    expect((await ask(stranger)).status).toBe(200);
+    expect((await ask(stranger)).status).toBe(429);
+  });
+
+  it("carries on counting when Clerk can't be asked, and asks again next time", async () => {
+    const env = journeyEnv({ PLAN_MONTHLY_LIMITS: "free:chat=5", UNLIMITED_ACCOUNT_EMAILS: "owner@example.com" });
+    const person = newPerson(env);
+    const calls = stripeAndClerk([["api.clerk.com", new Response("down", { status: 500 })]]);
+    expect((await person.call("/chat", { body: { provider: "request", contents: [] } })).status).toBe(200);
+    expect(await (await person.call("/account")).json()).toMatchObject({ plan: "free", unlimitedAccount: false });
+    expect(calls.filter((call) => call.url.includes("api.clerk.com")).length).toBe(2);
+  });
+});

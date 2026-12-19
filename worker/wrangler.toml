@@ -16,6 +16,8 @@ compatibility_date = "2024-09-23"
 #                        from Home → Phone instead of making a bot themselves.
 #   CLERK_SECRET_KEY   - Clerk's secret key; signs the Dots' helper keys.
 #   DOTTIE_SERVICE_KEY - the release's Pre-ship check; set by the Release workflow.
+#   UNLIMITED_ACCOUNT_EMAILS - comma-separated emails whose accounts are never
+#                        limited (Max, no limits). A secret so they stay out of the code.
 #   STRIPE_SECRET_KEY  - Stripe (sk_test_… or sk_live_…): Checkout and the billing portal.
 #   STRIPE_WEBHOOK_SECRET - the signing secret (whsec_…) of the webhook pointed at
 #                        https://<worker>/stripe/webhook.

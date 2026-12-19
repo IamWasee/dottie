@@ -17,6 +17,8 @@ import {
   updateAccountBilling,
   userForCustomer,
   verifyHelperKey,
+  clerkPrimaryEmail,
+  unlimitedAccountEmails,
 } from "../src/accounts";
 import { billingDonePage, billingPortalResponse, checkoutResponse, handleStripeWebhook, isGenuineStripeEvent, paymentsReady, planForPrice, planForSubscription, stripeForm, stripePrices } from "../src/stripeBilling";
 import { signedInAccount } from "../src/clerkAuth";
@@ -282,6 +284,24 @@ describe("Stripe's webhook", () => {
     const broken = { ...env, STRIPE_WEBHOOK_SECRET: undefined };
     vi.spyOn(Request.prototype, "text").mockRejectedValueOnce(new Error("boom"));
     expect((await worker.fetch(await webhookRequest({}), { ...broken, STRIPE_WEBHOOK_SECRET: "whsec_unit" })).status).toBe(500);
+  });
+});
+
+describe("never-limited emails", () => {
+  it("reads the list and asks Clerk only with its secret", async () => {
+    expect(unlimitedAccountEmails(" A@B.com,,nope , c@d.io")).toEqual(["a@b.com", "c@d.io"]);
+    expect(unlimitedAccountEmails(undefined)).toEqual([]);
+    expect(await clerkPrimaryEmail("user_1", undefined)).toBeUndefined();
+    fakeFetch([["api.clerk.com", jsonAnswer({ email_addresses: [] })]]);
+    expect(await clerkPrimaryEmail("user_1", "sk")).toBe("");
+    vi.stubGlobal("fetch", async () => { throw new Error("offline"); });
+    expect(await clerkPrimaryEmail("user_1", "sk")).toBeUndefined();
+  });
+
+  it("keeps an email the store is told, lowercased", async () => {
+    const store = ACCOUNT_STORE.get(ACCOUNT_STORE.idFromName(`user:${freshUser()}`));
+    expect(await (await store.fetch("https://account/email")).json()).toEqual({ email: null });
+    expect(await (await store.fetch("https://account/email", { method: "POST", body: JSON.stringify({ email: "Me@X.com" }) })).json()).toEqual({ email: "me@x.com" });
   });
 });
 

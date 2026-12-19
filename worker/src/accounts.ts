@@ -67,6 +67,45 @@ export interface AccountSettings {
   CLERK_SECRET_KEY?: string;
   /** The Pre-ship check's key (x-dottie-service-key). */
   DOTTIE_SERVICE_KEY?: string;
+  /** Comma-separated emails whose accounts are never limited (the owner's). A secret, so the email stays out of the public code. */
+  UNLIMITED_ACCOUNT_EMAILS?: string;
+}
+
+/** The never-limited emails, lowercased. */
+export function unlimitedAccountEmails(setting: string | undefined): string[] {
+  return (setting ?? "").split(",").map((email) => email.trim().toLowerCase()).filter((email) => email.includes("@"));
+}
+
+const CLERK_API = "https://api.clerk.com/v1";
+
+/**
+ * The account's verified primary email from Clerk's own API (the session
+ * token doesn't carry it), "" when it has none, or undefined when Clerk
+ * couldn't be asked. Asked once per account; the store keeps the answer.
+ */
+export async function clerkPrimaryEmail(userID: string, clerkSecretKey: string | undefined): Promise<string | undefined> {
+  if (!clerkSecretKey) return undefined;
+  try {
+    const answer = await fetch(`${CLERK_API}/users/${encodeURIComponent(userID)}`, { headers: { authorization: `Bearer ${clerkSecretKey}` } });
+    if (!answer.ok) {
+      console.warn(`[accounts] Clerk's user lookup answered ${answer.status}`);
+      return undefined;
+    }
+    const user = await answer.json<{ primary_email_address_id?: string; email_addresses?: Array<{ id?: string; email_address?: string; verification?: { status?: string } }> }>();
+    const primary = user.email_addresses?.find((address) => address.id === user.primary_email_address_id);
+    return primary?.verification?.status === "verified" && primary.email_address ? primary.email_address.toLowerCase() : "";
+  } catch (error) {
+    console.warn(`[accounts] couldn't ask Clerk for an account's email: ${error}`);
+    return undefined;
+  }
+}
+
+/** Looks up and keeps the account's email when it isn't known yet; true when it is known now. */
+async function learnAccountEmail(store: DurableObjectStub, userID: string, settings: AccountSettings): Promise<boolean> {
+  const email = await clerkPrimaryEmail(userID, settings.CLERK_SECRET_KEY);
+  if (email === undefined) return false;
+  await store.fetch("https://account/email", { method: "POST", body: JSON.stringify({ email }) });
+  return true;
 }
 
 export function isPlanName(value: unknown): value is PlanName {
@@ -207,13 +246,17 @@ export async function planRefusal(request: Request, url: URL, userID: string, se
   if (!area || !store || isUnlimitedInstall(request, settings)) return undefined;
 
   const limits = planMonthlyLimits(settings.PLAN_MONTHLY_LIMITS);
-  let verdict: { allowed: boolean; plan: PlanName; limitName?: MonthlyLimitName; limit?: number };
+  const unlimitedEmails = unlimitedAccountEmails(settings.UNLIMITED_ACCOUNT_EMAILS);
+  let verdict: { allowed: boolean; plan: PlanName; limitName?: MonthlyLimitName; limit?: number; needsEmail?: boolean };
   try {
-    const answer = await store.fetch("https://account/count", {
-      method: "POST",
-      body: JSON.stringify({ area, month: monthKey(now), limits, planOverride: planOverrides(settings.ACCOUNT_PLAN_OVERRIDES).get(userID) }),
-    });
-    verdict = await answer.json();
+    const count = async (skipEmail: boolean) =>
+      (await store.fetch("https://account/count", {
+        method: "POST",
+        body: JSON.stringify({ area, month: monthKey(now), limits, planOverride: planOverrides(settings.ACCOUNT_PLAN_OVERRIDES).get(userID), unlimitedEmails, skipEmail }),
+      })).json<typeof verdict>();
+    verdict = await count(false);
+    // The first ask of an account, while never-limited emails are set: learn its email once, then count.
+    if (verdict.needsEmail) verdict = await count(!(await learnAccountEmail(store, userID, settings)));
   } catch (error) {
     console.warn(`[accounts] the account store failed: ${error}`);
     return undefined;
@@ -281,10 +324,14 @@ export async function userForCustomer(customerID: string, settings: AccountSetti
 export async function accountResponse(request: Request, userID: string, settings: AccountSettings, paymentsReady: boolean, now = new Date()): Promise<Response> {
   const store = accountStore(settings, `user:${userID}`);
   if (!store) return jsonResponse({ error: "Accounts aren't available right now." }, 503);
-  const answer = await store.fetch(`https://account/summary?month=${monthKey(now)}`);
-  const summary = await answer.json<{ billing: AccountBilling; used: Partial<Record<MonthlyLimitName, number>> }>();
-  const plan = planOverrides(settings.ACCOUNT_PLAN_OVERRIDES).get(userID) ?? summary.billing.plan;
-  const planLimits = planMonthlyLimits(settings.PLAN_MONTHLY_LIMITS)[plan];
+  const readSummary = async () =>
+    (await store.fetch(`https://account/summary?month=${monthKey(now)}`)).json<{ billing: AccountBilling; used: Partial<Record<MonthlyLimitName, number>>; email?: string | null }>();
+  let summary = await readSummary();
+  const unlimitedEmails = unlimitedAccountEmails(settings.UNLIMITED_ACCOUNT_EMAILS);
+  if (unlimitedEmails.length > 0 && typeof summary.email !== "string" && (await learnAccountEmail(store, userID, settings))) summary = await readSummary();
+  const isUnlimitedAccount = typeof summary.email === "string" && unlimitedEmails.includes(summary.email);
+  const plan = isUnlimitedAccount ? "max" : (planOverrides(settings.ACCOUNT_PLAN_OVERRIDES).get(userID) ?? summary.billing.plan);
+  const planLimits = isUnlimitedAccount ? {} : planMonthlyLimits(settings.PLAN_MONTHLY_LIMITS)[plan];
   const limits = Object.fromEntries(LIMIT_NAMES.map((name) => [name, planLimits[name] ?? null]));
   return jsonResponse({
     plan,
@@ -292,6 +339,7 @@ export async function accountResponse(request: Request, userID: string, settings
     used: summary.used,
     limits,
     unlimitedMac: isUnlimitedInstall(request, settings),
+    unlimitedAccount: isUnlimitedAccount,
     subscription: summary.billing.subscriptionStatus ? { status: summary.billing.subscriptionStatus, periodEnd: summary.billing.periodEnd ?? null } : null,
     canManageBilling: Boolean(summary.billing.customerID),
     paymentsReady,
@@ -345,10 +393,15 @@ export class AccountStore {
       await storage.put("month", month);
     }
 
+    if (storePath === "/email") {
+      if (typeof body.email === "string") await storage.put("email", body.email.toLowerCase());
+      return jsonResponse({ email: (await storage.get<string>("email")) ?? null });
+    }
+
     if (storePath === "/summary") {
       const usedEntries = await storage.list<number>({ prefix: "used:" });
       const used = Object.fromEntries([...usedEntries.entries()].map(([key, value]) => [key.slice("used:".length), value]));
-      return jsonResponse({ billing: (await storage.get<AccountBilling>("billing")) ?? { plan: "free" }, used });
+      return jsonResponse({ billing: (await storage.get<AccountBilling>("billing")) ?? { plan: "free" }, used, email: (await storage.get<string>("email")) ?? null });
     }
 
     if (storePath === "/spend") {
@@ -362,8 +415,13 @@ export class AccountStore {
 
     if (storePath === "/count") {
       const billing = (await storage.get<AccountBilling>("billing")) ?? { plan: "free" };
-      const plan: PlanName = isPlanName(body.planOverride) ? body.planOverride : billing.plan;
-      const planLimits: PlanLimits = body.limits?.[plan] ?? {};
+      // The owner's email (UNLIMITED_ACCOUNT_EMAILS) is Max with no limits; an unknown email is looked up first.
+      const unlimitedEmails: string[] = Array.isArray(body.unlimitedEmails) ? body.unlimitedEmails : [];
+      const email = await storage.get<string>("email");
+      if (unlimitedEmails.length > 0 && email === undefined && body.skipEmail !== true) return jsonResponse({ needsEmail: true, allowed: false, plan: billing.plan });
+      const isUnlimitedAccount = email !== undefined && unlimitedEmails.includes(email);
+      const plan: PlanName = isUnlimitedAccount ? "max" : isPlanName(body.planOverride) ? body.planOverride : billing.plan;
+      const planLimits: PlanLimits = isUnlimitedAccount ? {} : (body.limits?.[plan] ?? {});
       const area = String(body.area ?? "") as MonthlyLimitName;
       const usedKey = `used:${area}`;
       const used = (await storage.get<number>(usedKey)) ?? 0;
