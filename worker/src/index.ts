@@ -351,8 +351,11 @@ async function handleChat(request: Request, env: Env): Promise<Response> {
     return jsonResponse({ error: "the body must be a JSON object" }, 400);
   }
   const wantedRole = requestBody.provider;
+  // A screen step can take Claude's moves one at a time as they're written.
+  const streamsMoves = wantedRole === "screen" && requestBody.streamMoves === true;
   delete requestBody.model;
   delete requestBody.provider;
+  delete requestBody.streamMoves;
 
   // Talking: Groq alone, on its small talk model, text only.
   if (wantedRole === "talk") return await answerTalk(env, requestBody);
@@ -388,7 +391,7 @@ async function handleChat(request: Request, env: Env): Promise<Response> {
   // Plan, advisor and screen steps stay on their own providers: no Groq
   // or NIM after them (NIM's first model is GLM), "just Claude" (Wasee, 27 Nov).
   const answer = forcedOrder
-    ? await answerWithPaidProviders(env, routedBody, true, "/chat", forcedOrder, attemptLimitMilliseconds)
+    ? await answerWithPaidProviders(env, routedBody, true, "/chat", forcedOrder, attemptLimitMilliseconds, streamsMoves)
     : await answerWithAnyProvider(env, routedBody, true, "/chat", attemptLimitMilliseconds);
   return answer ?? jsonResponse({ error: NO_MODEL_ANSWERED_MESSAGE }, 503);
 }
@@ -534,7 +537,8 @@ async function answerWithPaidProviders(
   streaming: boolean,
   routeName: string,
   forcedOrder?: string,
-  attemptLimitMilliseconds?: number
+  attemptLimitMilliseconds?: number,
+  streamsMoves = false
 ): Promise<Response | undefined> {
   for (const unlimitedProvider of paidProviders(env, geminiBody, routeName === "/gemini", forcedOrder)) {
     const provider = withAttemptLimit(unlimitedProvider, attemptLimitMilliseconds);
@@ -544,7 +548,7 @@ async function answerWithPaidProviders(
       console.warn(`[${routeName}] too big for ${provider.name}`);
       continue;
     }
-    const response = await answerWithProvider(provider, fittedBody, streaming, { pricesSetting: env.MODEL_PRICES });
+    const response = await answerWithProvider(provider, fittedBody, streaming, { pricesSetting: env.MODEL_PRICES, streamsMoves });
     if (response) return response;
     console.warn(`[${routeName}] ${provider.name} couldn't answer`);
   }

@@ -94,6 +94,8 @@ enum ConversationActionTagPlan {
             return ConversationActionTag(title: "Added to Calendar", systemImageName: "calendar.badge.plus")
         case "copy_to_clipboard":
             return ConversationActionTag(title: "Copied", systemImageName: "doc.on.clipboard")
+        case "copy_page_to_sheet":
+            return ConversationActionTag(title: "Made a sheet", systemImageName: "tablecells")
         case "explain_on_screen", "draw_on_screen":
             return ConversationActionTag(title: "Drew it out", systemImageName: "scribble")
         case "write_notes":
@@ -195,5 +197,25 @@ enum ConversationPageLayout {
             let entryText = (entry.userText + " " + entry.clickyText).lowercased()
             return searchWords.allSatisfy { entryText.contains($0) }
         }
+    }
+
+    /// How many of the newest messages the page draws when it opens, and
+    /// how many more each "Show earlier messages" adds. The thread draws
+    /// every message it shows up front (so scrolling to the end lands on
+    /// the end), and drawing all 200 saved exchanges made Home lag
+    /// (Wasee, 18 Dec).
+    static let newestEntriesShownAtFirst = 40
+    static let earlierEntriesShownPerClick = 40
+
+    /// The messages the thread draws: every match while searching,
+    /// otherwise the newest `shownCount`, with how many older ones wait
+    /// behind "Show earlier messages".
+    static func entriesToDraw(_ entries: [ConversationEntry], matching searchText: String,
+                              shownCount: Int) -> (entries: [ConversationEntry], hiddenEarlierCount: Int) {
+        let matchingEntries = self.entries(entries, matching: searchText)
+        let isSearching = !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        guard !isSearching else { return (matchingEntries, 0) }
+        let drawnCount = min(max(shownCount, 0), matchingEntries.count)
+        return (Array(matchingEntries.suffix(drawnCount)), matchingEntries.count - drawnCount)
     }
 }

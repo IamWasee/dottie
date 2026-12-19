@@ -18,7 +18,13 @@ struct HomeConversationView: View {
     @ObservedObject var companionManager: CompanionManager
     @ObservedObject var conversationStore: ConversationStore
     @ObservedObject var shortcutMonitor: GlobalPushToTalkShortcutMonitor
+    /// What Dottie holds of this conversation: the header's meter, and the
+    /// line and dimming in the thread.
+    @ObservedObject var contextWindow: DottieContextWindow
     @State private var typedMessage = ""
+    /// How many of the newest messages the thread draws; "Show earlier
+    /// messages" raises it.
+    @State private var shownEntryCount = ConversationPageLayout.newestEntriesShownAtFirst
     /// Pictures waiting to go with the next message.
     @State private var attachedImages: [AttachedImage] = []
     @State private var isDropTargeted = false
@@ -79,6 +85,7 @@ struct HomeConversationView: View {
 
     private var pageHeader: some View {
         HomePageHeader(title: "Conversation") {
+            HomeContextWindowMeterButton(contextWindow: contextWindow)
             if isSearching {
                 HStack(spacing: 6) {
                     Image(systemName: "magnifyingglass")
@@ -126,15 +133,34 @@ struct HomeConversationView: View {
 
     // MARK: Messages
 
-    private var shownEntries: [ConversationEntry] {
-        ConversationPageLayout.entries(conversationStore.entries, matching: searchText)
+    private var entriesToDraw: (entries: [ConversationEntry], hiddenEarlierCount: Int) {
+        ConversationPageLayout.entriesToDraw(conversationStore.entries, matching: searchText, shownCount: shownEntryCount)
+    }
+
+    /// The messages Dottie holds word for word right now.
+    private var rememberedEntryIDs: Set<UUID> {
+        Set(contextWindow.requestWindow.exchanges.map(\.id))
+    }
+
+    private var firstRememberedEntryID: UUID? {
+        DottieContextWindowPlan.firstRememberedEntryID(window: contextWindow.requestWindow, entries: conversationStore.entries)
     }
 
     private var messageThread: some View {
         ScrollViewReader { scrollProxy in
+            let rememberedIDs = rememberedEntryIDs
+            let firstRememberedID = firstRememberedEntryID
+            let drawnEntries = entriesToDraw
+            let shownEntries = drawnEntries.entries
             ScrollView {
                 VStack(spacing: 0) {
                     VStack(alignment: .leading, spacing: 22) {
+                        if drawnEntries.hiddenEarlierCount > 0 {
+                            DottieKitButton(title: "Show earlier messages", systemImageName: "arrow.up", kind: .plain) {
+                                shownEntryCount += ConversationPageLayout.earlierEntriesShownPerClick
+                            }
+                            .frame(maxWidth: .infinity)
+                        }
                         if shownEntries.isEmpty {
                             Text("No messages match \u{201C}\(searchText)\u{201D}")
                                 .dottieTextStyle(.body)
@@ -148,6 +174,10 @@ struct HomeConversationView: View {
                                 .foregroundColor(DS.Colors.textTertiary)
                                 .frame(maxWidth: .infinity)
                             ForEach(dayOfEntries.entries) { entry in
+                                if searchText.isEmpty && entry.id == firstRememberedID {
+                                    HomeContextWindowStartLine()
+                                        .transition(.opacity)
+                                }
                                 HomeConversationEntryView(
                                     entry: entry,
                                     imageFolderURL: companionManager.imageMemory.folderURL,
@@ -155,6 +185,12 @@ struct HomeConversationView: View {
                                         withAnimation { companionManager.forgetConversationEntry(entry.id) }
                                     }
                                 )
+                                // Redrawn only when the message itself changed, not on every
+                                // change elsewhere on the page.
+                                .equatable()
+                                // Messages Dottie holds only as a summary, or not at all, are dimmed.
+                                .opacity(rememberedIDs.contains(entry.id) ? 1 : 0.5)
+                                .animation(DottieMotion.page, value: rememberedIDs.contains(entry.id))
                                 .id(entry.id)
                                 // A new message rises in from the composer; a deleted one fades away.
                                 .transition(.asymmetric(
@@ -442,7 +478,7 @@ struct HomeConversationView: View {
 
 /// One saved exchange: the user's bubble (with any pictures) on the right
 /// and Dottie's answer beside her eyes, with its tags and code rows.
-private struct HomeConversationEntryView: View {
+private struct HomeConversationEntryView: View, Equatable {
     /// Lines CompanionManager records in parentheses when Dottie starts a
     /// turn herself (speakWhenFree, startLiveTextTurn).
     static func isDottieOwnTrigger(_ userText: String) -> Bool {
@@ -452,6 +488,12 @@ private struct HomeConversationEntryView: View {
     let entry: ConversationEntry
     let imageFolderURL: URL
     let onDelete: () -> Void
+
+    /// The delete action always forgets this same entry, so two views of the
+    /// same message are the same view.
+    static func == (left: HomeConversationEntryView, right: HomeConversationEntryView) -> Bool {
+        left.entry == right.entry && left.imageFolderURL == right.imageFolderURL
+    }
 
     private var timeText: String {
         entry.createdAt.formatted(date: .omitted, time: .shortened)

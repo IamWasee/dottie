@@ -391,4 +391,44 @@ struct SpeedCheckTests {
         }
         #expect(median < 500, "1,000 library path checks took \(median) ms")
     }
+
+    @Test func numberingAThousandScreenControlsStaysQuick() {
+        let candidates = (0..<1_000).map { controlNumber in
+            DottieScreenElementsPlan.Element(number: 0, role: "AXButton", kind: "button", label: "Control \(controlNumber % 400)",
+                                             centerX: Double(controlNumber % 37) * 27, centerY: Double(controlNumber / 37) * 37)
+        }
+
+        let median = medianMilliseconds {
+            _ = DottieScreenElementsPlan.listText(DottieScreenElementsPlan.numbered(candidates))
+        }
+
+        #expect(median < 200, "1,000 controls took \(median) ms")
+    }
+
+    @Test func readingAThousandStreamedMoveLinesStaysQuick() {
+        let streamedLine = #"data: {"candidates":[{"content":{"parts":[{"functionCall":{"name":"click","args":{"label":"Next","element":4}}}]}}]}"#
+        let median = medianMilliseconds {
+            for _ in 0..<1_000 {
+                guard let eventData = DottieStreamedMovesPlan.eventData(fromLine: streamedLine) else { continue }
+                _ = GeminiServerSentEvents.parts(from: eventData)
+            }
+        }
+
+        #expect(median < 500, "1,000 streamed lines took \(median) ms")
+    }
+
+    @Test func choosingTheClickWayAndRiskyChecksStayQuick() {
+        var clickSituation = DottieBackgroundInputPlan.ClickSituation()
+        clickSituation.rolesFromSpotUpwards = ["AXStaticText", "AXGroup", "AXLink"]
+        clickSituation.offersPressFromSpotUpwards = [false, false, true]
+        let median = medianMilliseconds {
+            for _ in 0..<1_000 {
+                _ = DottieBackgroundInputPlan.way(for: clickSituation)
+                _ = DottieRiskyCountdownPlan.isRiskyKeys("Command + Shift + W")
+                _ = DottieUserTakeoverPlan.countsAsTakingOver(.pointerMoved(distance: 2), movementSoFar: 3)
+            }
+        }
+
+        #expect(median < 200, "1,000 checks took \(median) ms")
+    }
 }

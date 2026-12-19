@@ -18,6 +18,8 @@ import SwiftUI
 
 struct NotchRootView: View {
     @ObservedObject var notchPresenter: NotchPresenter
+    /// A screen job's few seconds before it sends, deletes or pays (DottieRiskyCountdown).
+    @ObservedObject private var riskyCountdown = DottieRiskyCountdown.shared
     let notchWidth: CGFloat
     let notchHeight: CGFloat
 
@@ -164,7 +166,7 @@ struct NotchRootView: View {
     private var trailingWing: some View {
         switch notchPresenter.surface {
         case .listening:
-            NotchWaveformView(audioPowerLevel: notchPresenter.audioPowerLevel, barCount: 6)
+            NotchWaveformView(audioLevelMeter: notchPresenter.audioLevelMeter, barCount: 6)
         case .thinking:
             NotchThinkingDots()
         default:
@@ -312,7 +314,7 @@ struct NotchRootView: View {
                     .truncationMode(.head)
             }
             Spacer(minLength: 0)
-            NotchWaveformView(audioPowerLevel: notchPresenter.audioPowerLevel)
+            NotchWaveformView(audioLevelMeter: notchPresenter.audioLevelMeter)
         }
         .padding(.top, 8)
     }
@@ -386,14 +388,43 @@ struct NotchRootView: View {
                 }
                 .frame(height: 4)
             }
-            HStack(spacing: 8) {
-                NotchCardButton(title: "Add a hint", kind: .secondary) { notchPresenter.openTextInput() }
-                    .help("Type a tip for the job, like \u{201C}use the search bar\u{201D}")
-                NotchCardButton(title: "Stop", kind: .danger) { notchPresenter.stopScreenTask() }
-                    .help("Stop (or press Escape)")
+            if let countdownLine = riskyCountdown.countdownLine {
+                riskyCountdownRow(countdownLine)
+            } else {
+                HStack(spacing: 8) {
+                    NotchCardButton(title: "Add a hint", kind: .secondary) { notchPresenter.openTextInput() }
+                        .help("Type a tip for the job, like \u{201C}use the search bar\u{201D}")
+                    NotchCardButton(title: "Stop", kind: .danger) { notchPresenter.stopScreenTask() }
+                        .help("Stop (or press Escape twice)")
+                }
             }
         }
         .padding(.top, 10)
+    }
+
+    /// The countdown before a risky move: what's about to happen and how
+    /// long is left, Cancel and Do it now, on an amber pill.
+    private func riskyCountdownRow(_ countdownLine: String) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Image(systemName: "timer")
+                    .foregroundColor(DS.Colors.floatNeedsYou)
+                Text(countdownLine)
+                    .dottieTextStyle(.bodyEmphasised)
+                    .foregroundColor(DS.Colors.floatTextPrimary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .monospacedDigit()
+            }
+            HStack(spacing: 8) {
+                NotchCardButton(title: "Cancel", kind: .danger) { riskyCountdown.cancel() }
+                    .help("Don't do it (or press Escape)")
+                NotchCardButton(title: "Do it now", kind: .primary) { riskyCountdown.doItNow() }
+            }
+        }
+        .padding(10)
+        .background(RoundedRectangle(cornerRadius: DSRadius.medium, style: .continuous).fill(DS.Colors.floatNeedsYouTint))
+        .overlay(RoundedRectangle(cornerRadius: DSRadius.medium, style: .continuous).stroke(DS.Colors.floatNeedsYouLine, lineWidth: 1))
     }
 
     /// Live help in a meeting: what they asked, the suggested answer as
@@ -649,8 +680,11 @@ struct NotchEyeView: View {
 // MARK: - Waveform
 
 private struct NotchWaveformView: View {
-    let audioPowerLevel: CGFloat
+    /// Watched here alone, so only the bars redraw as the level moves.
+    @ObservedObject var audioLevelMeter: DottieAudioLevelMeter
     var barCount = 7
+
+    private var audioPowerLevel: CGFloat { audioLevelMeter.level }
 
     var body: some View {
         HStack(spacing: 3) {

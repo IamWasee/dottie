@@ -60,7 +60,17 @@ function parsedArguments(argumentsText: string | undefined): Record<string, unkn
  * the system text on its own, turns that alternate user/assistant starting
  * with the user, and tool results as blocks in a user turn.
  */
-export function toAnthropicRequest(chatRequest: Record<string, unknown>): Record<string, unknown> {
+export type AnthropicRequestOptions = {
+  /**
+   * The conversation before the newest turn is the same from one ask to the
+   * next (Dottie's context window), so it gets a cache mark too: the next
+   * ask reads it at a tenth of the price. Off for screen steps, whose
+   * pictures change every step and would only pay the cache's write price.
+   */
+  cacheConversation?: boolean;
+};
+
+export function toAnthropicRequest(chatRequest: Record<string, unknown>, options: AnthropicRequestOptions = {}): Record<string, unknown> {
   const systemTexts: string[] = [];
   const messages: AnthropicMessage[] = [];
 
@@ -100,6 +110,13 @@ export function toAnthropicRequest(chatRequest: Record<string, unknown>): Record
   // Claude needs the conversation to start with the user.
   if (!messages.length || messages[0].role !== "user") {
     messages.unshift({ role: "user", content: [{ type: "text", text: "Go on." }] });
+  }
+
+  // Claude's cache covers tools, system, then messages up to the mark, and
+  // finds an earlier ask's shorter mark by itself.
+  if (options.cacheConversation && messages.length >= 2) {
+    const conversationEnd = messages[messages.length - 2].content;
+    conversationEnd[conversationEnd.length - 1].cache_control = { type: "ephemeral" };
   }
 
   if (chatRequest.response_format) {

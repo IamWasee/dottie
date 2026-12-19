@@ -58,6 +58,9 @@ struct PreShipLiveCheckTests {
         EverydayAsk(feature: "mac", words: "open my bull and shit folder", fittingTools: DottieTalkerProtocol.macToolNames, forbiddenTools: macActionForbiddenTools),
         EverydayAsk(feature: "mac", words: "pause the music", fittingTools: DottieTalkerProtocol.macToolNames, forbiddenTools: macActionForbiddenTools),
         EverydayAsk(feature: "mac", words: "copy the terminal command that lists files to my clipboard", fittingTools: ["copy_to_clipboard"]),
+        // Wasee, 14 Dec: this became a screen job that scrolled for minutes and copied nothing.
+        EverydayAsk(feature: "web to sheet", words: "on my screen, copy every transaction coordinator in the TC directory open in my browser into a new numbers sheet with their name, company and phone",
+                    fittingTools: ["copy_page_to_sheet"], forbiddenTools: macActionForbiddenTools),
         EverydayAsk(feature: "search", words: "what's the weather in Dhaka right now", fittingTools: ["search_web"]),
         EverydayAsk(feature: "helpers", words: "make me a website for my coffee shop", fittingTools: ["start_helper"]),
         EverydayAsk(feature: "hidden tools", words: "turn your cursor into a cat", fittingTools: ["find_tool", "use_tool"]),

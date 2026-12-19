@@ -87,7 +87,14 @@ final class NotchPresenter: ObservableObject {
     /// Size of the black shape. NotchWindowManager sets it for each surface;
     /// NotchRootView animates to it.
     @Published var shapeSize: CGSize = .zero
-    @Published var audioPowerLevel: CGFloat = 0
+    /// The mic's loudness for the notch's waveform, in its own object: as a
+    /// published value here it redrew the whole island (shadow, blur and
+    /// all) about 40 times a second while the user talked or dictated.
+    let audioLevelMeter = DottieAudioLevelMeter()
+    var audioPowerLevel: CGFloat {
+        get { audioLevelMeter.level }
+        set { audioLevelMeter.update(to: newValue) }
+    }
     /// Word next to the eyes while listening or thinking ("dictating" while
     /// hold-to-dictate is recording).
     @Published private(set) var activityLabel = "listening"
@@ -332,6 +339,14 @@ final class NotchPresenter: ObservableObject {
             cancelAutoDismiss()
             surface = .screenTask
         }
+    }
+
+    /// The countdown before a risky move: the screen job card shows
+    /// whatever else is open, so Cancel is always in reach.
+    func showRiskyCountdown() {
+        isScreenTaskRunning = true
+        cancelAutoDismiss()
+        surface = .screenTask
     }
 
     static func screenTaskTakesOver(from currentSurface: Surface) -> Bool {

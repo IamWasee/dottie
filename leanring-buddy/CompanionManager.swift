@@ -35,7 +35,9 @@ final class CompanionManager: ObservableObject {
     /// talk shortcut.
     @Published private(set) var isTalkingFromMicButton = false
     @Published var lastTranscript: String?
-    @Published private(set) var currentAudioPowerLevel: CGFloat = 0
+    /// The mic's loudness while talking, for the cursor's waveform. Not
+    /// published here: it changes ~40 times a second (DottieAudioLevelMeter).
+    let audioLevelMeter = DottieAudioLevelMeter()
     @Published private(set) var hasAccessibilityPermission = false
     @Published private(set) var hasScreenRecordingPermission = false
     @Published private(set) var hasMicrophonePermission = false
@@ -90,6 +92,9 @@ final class CompanionManager: ObservableObject {
 
     /// The conversation shown on Home, persisted across launches.
     let conversationStore = ConversationStore()
+    /// What Dottie holds of the conversation for every answer: recent
+    /// exchanges word for word and a running summary of older ones.
+    lazy var contextWindow = DottieContextWindow(conversationStore: conversationStore)
     /// Background agents ("Clickys") that run on Gemini CLI.
     let clickyRoster = ClickyRoster()
     /// Memory, the Brain agent's settings and the screen journal.
@@ -167,6 +172,15 @@ final class CompanionManager: ObservableObject {
     private let drawingOverlayManager = DottieDrawingOverlayManager()
     /// Multi-step jobs on the screen ("open opera, find my kaggle rank").
     let screenTaskRunner = DottieScreenTaskRunner()
+    /// Web jobs done inside the browser while the Mac is locked.
+    let lockedBrowserJob = DottieLockedBrowserJob()
+    /// Why the locked web job was told to stop: the Mac unlocked (the
+    /// screen job carries on) or the user stopped it (it's dropped).
+    private var lockedBrowserJobStopReason: LockedBrowserJobStopReason?
+    private enum LockedBrowserJobStopReason {
+        case unlocked
+        case stoppedByUser
+    }
     /// Teaching the app on screen, step by step or as a tour.
     let guide = DottieGuide()
     /// While a guide waits for the user to click its target, the cursor
@@ -654,7 +668,7 @@ final class CompanionManager: ObservableObject {
         audioPowerCancellable = buddyDictationManager.$currentAudioPowerLevel
             .receive(on: DispatchQueue.main)
             .sink { [weak self] powerLevel in
-                self?.currentAudioPowerLevel = powerLevel
+                self?.audioLevelMeter.update(to: powerLevel)
                 self?.notchPresenter.audioPowerLevel = powerLevel
             }
     }
@@ -1057,6 +1071,7 @@ final class CompanionManager: ObservableObject {
 
     func forgetWholeConversation() {
         conversationStore.clearAll()
+        contextWindow.clearEverything()
         reloadRememberedConversation()
     }
 
@@ -1086,6 +1101,7 @@ final class CompanionManager: ObservableObject {
         conversationHistory = conversationStore.entries
             .suffix(Self.rememberedExchangeCount)
             .map { (userTranscript: $0.userText, assistantResponse: $0.clickyText) }
+        DottieContextWindow.shared = contextWindow
 
         connectLiveToolCallbacks()
     }
@@ -1820,8 +1836,12 @@ final class CompanionManager: ObservableObject {
         }
         if DottieScreenLock.shared.isLocked {
             // macOS doesn't let anything see or click the screen while it's
-            // locked; the job starts by itself on unlock.
+            // locked; the job starts by itself on unlock. A web job is done
+            // inside the browser meanwhile (DottieLockedBrowserJob).
             queuedScreenTasks.append(job)
+            if runNextWebJobWhileLocked() {
+                return "the mac's screen is locked, so dottie's doing this inside the browser instead, without the screen. say you're on it in a few words."
+            }
             DottieFunPack.shared.noteScreenJobWaitingForUnlock(job.text)
             return "the mac's screen is locked, so this waits in line and starts by itself as soon as the user unlocks. say that in a few words."
         }
@@ -1869,6 +1889,10 @@ final class CompanionManager: ObservableObject {
                 return "couldn't save the picture."
             }
             return "saved as \"\(item.name)\" in the picture library."
+        }
+        // A countdown before a risky move opens the job's card, so Cancel is in reach.
+        DottieRiskyCountdown.shared.onCountdownStarted = { [weak self] in
+            self?.notchPresenter.showRiskyCountdown()
         }
         screenTaskRunner.onWillClick = { [weak self] point, displayFrame in
             await DottieScreenLock.shared.waitUntilUnlocked()
@@ -1928,10 +1952,40 @@ final class CompanionManager: ObservableObject {
             return
         }
         DottieScreenJobQuestions.shared.noteAskedAloud()
-        speakWhenFree(
-            recordedUserText: "(job asks: \(question))",
-            instructionText: "the on-screen job you're doing needs one thing from the user before it can carry on. ask them this in one short line, in your own voice: \"\(question)\". then stop talking. when they answer, call answer_screen_job with their answer, word for word. don't start a new job."
-        )
+        sayScreenJobQuestion(question)
+    }
+
+    /// Says a job's question as it is, with no model call, once Dottie
+    /// isn't in the middle of another turn. It used to go out as a turn of
+    /// her own whose instruction ("ask them this…") was handed to the
+    /// waiting job as the user's answer, so the user was never asked and
+    /// saw the instruction as their own message (Wasee, 14 Dec).
+    private func sayScreenJobQuestion(_ question: String) {
+        Task { [weak self] in
+            for _ in 0..<60 {
+                guard let self else { return }
+                let isBusy = self.isLiveTurnInFlight || self.voiceState != .idle
+                    || self.buddyDictationManager.isDictationInProgress || self.notchPresenter.surface == .textInput
+                if !isBusy { break }
+                try? await Task.sleep(nanoseconds: 500_000_000)
+            }
+            guard let self, DottieScreenJobQuestions.shared.isWaitingForAnswer else { return }
+            self.transientHideTask?.cancel()
+            self.transientHideTask = nil
+            self.showOverlayTransientlyIfNeeded()
+            self.conversationHistory.append((userTranscript: "(the on-screen job asks you something)", assistantResponse: question))
+            if self.conversationHistory.count > Self.rememberedExchangeCount {
+                self.conversationHistory.removeFirst(self.conversationHistory.count - Self.rememberedExchangeCount)
+            }
+            self.conversationStore.append(userText: "", clickyText: question, inputKind: .typed,
+                                          actionTags: [ConversationActionTagPlan.screenJobTag])
+            self.notchPresenter.updateLiveCaption(question)
+            self.notchPresenter.showFinishedResponse(question)
+            DottieLog.notice("🧭 Asked the user the screen job's question without a model call")
+            try? await self.speakClassicAnswer(question)
+            self.scheduleTransientHideIfNeeded()
+            await self.returnToIdleWhenSpeechEnds()
+        }
     }
 
     private var currentScreenTaskText: String? {
@@ -1965,9 +2019,78 @@ final class CompanionManager: ObservableObject {
         return runningText
     }
 
-    /// The screen unlocked: waiting jobs start again.
+    /// The screen unlocked: waiting jobs start again. A web job running in
+    /// the browser stops and carries on as a screen job.
     func resumeScreenJobsAfterUnlock() {
+        if lockedBrowserJob.isRunning {
+            lockedBrowserJobStopReason = .unlocked
+            lockedBrowserJob.stop()
+            return
+        }
         startNextQueuedScreenTask()
+    }
+
+    // MARK: - Web jobs while locked (DottieLockedBrowserJob)
+
+    /// While the Mac is locked, starts the first waiting job that can be
+    /// done inside the browser. Returns true if one started.
+    @discardableResult
+    func runNextWebJobWhileLocked() -> Bool {
+        guard DottieScreenLock.shared.isLocked, !lockedBrowserJob.isRunning, !screenTaskRunner.isRunning else { return false }
+        let scriptableBrowserIsOpen = DottieBrowser.canScriptABrowser
+        let browserWasInFront = DottieBrowser.browserIsInFront
+        guard let webJobIndex = queuedScreenTasks.firstIndex(where: {
+            DottieLockedBrowserPlan.isWebJob(taskText: $0.text, scriptableBrowserIsOpen: scriptableBrowserIsOpen, browserWasInFront: browserWasInFront)
+        }) else { return false }
+        let webJob = queuedScreenTasks.remove(at: webJobIndex)
+        lockedBrowserJobStopReason = nil
+        DottieLog.notice("🔒🌐 Doing a web job in the browser while the Mac is locked")
+        Task { [weak self] in
+            guard let self else { return }
+            let outcome = await self.lockedBrowserJob.run(taskText: webJob.text)
+            self.finishLockedBrowserJob(webJob, outcome: outcome)
+        }
+        return true
+    }
+
+    private func finishLockedBrowserJob(_ webJob: ScreenJob, outcome: DottieLockedBrowserJob.Outcome) {
+        let stopReason = lockedBrowserJobStopReason
+        lockedBrowserJobStopReason = nil
+        switch outcome {
+        case .finished(let answer, let moveSummaries):
+            finishScreenTask(taskText: webJob.text, outcome: .finished(answer: answer), repliesToPhone: webJob.repliesToPhone,
+                             closingMessage: webJob.closingMessage, returnsToHelperAgentID: webJob.returnsToHelperAgentID,
+                             browserMoveSummaries: moveSummaries)
+        case .needsTheScreen(let reason, let moveSummaries):
+            DottieLog.notice("🔒🌐 Locked web job waits for the unlock: \(reason)")
+            putBackForTheScreen(webJob, reason: reason, moveSummaries: moveSummaries)
+            DottieFunPack.shared.noteScreenJobWaitingForUnlock(webJob.text)
+        case .stopped(let moveSummaries):
+            if stopReason == .stoppedByUser {
+                noteStoppedJob("the on-screen job \"\(webJob.text)\"")
+            } else {
+                putBackForTheScreen(webJob, reason: "the mac was unlocked", moveSummaries: moveSummaries)
+            }
+        }
+        if DottieScreenLock.shared.isLocked {
+            runNextWebJobWhileLocked()
+        } else {
+            startNextQueuedScreenTask()
+        }
+    }
+
+    /// The job goes back to the front of the line as a screen job, with a
+    /// note of what the browser try did, to carry on after the unlock.
+    private func putBackForTheScreen(_ webJob: ScreenJob, reason: String, moveSummaries: [String]) {
+        let screenJob = ScreenJob(
+            text: DottieLockedBrowserPlan.handOverText(taskText: webJob.text, reason: reason, moveSummaries: moveSummaries),
+            referenceImageNames: webJob.referenceImageNames,
+            repliesToPhone: webJob.repliesToPhone,
+            restart: true,
+            closingMessage: webJob.closingMessage,
+            returnsToHelperAgentID: webJob.returnsToHelperAgentID
+        )
+        queuedScreenTasks.insert(screenJob, at: 0)
     }
 
     /// Has Dottie say something on her own once she's free (games use it).
@@ -1987,7 +2110,7 @@ final class CompanionManager: ObservableObject {
 
     /// Starts the next waiting job, if there is one.
     private func startNextQueuedScreenTask() {
-        guard !screenTaskRunner.isRunning, !queuedScreenTasks.isEmpty, !DottieScreenLock.shared.isLocked else { return }
+        guard !screenTaskRunner.isRunning, !lockedBrowserJob.isRunning, !queuedScreenTasks.isEmpty, !DottieScreenLock.shared.isLocked else { return }
         let nextJob = queuedScreenTasks.removeFirst()
         DottieLog.notice("🧭 Next queued screen task: \(nextJob.text)")
         runScreenTask(nextJob)
@@ -2004,6 +2127,11 @@ final class CompanionManager: ObservableObject {
         queuedScreenTasks.removeAll()
         let stoppedTaskText = currentScreenTaskText
         let lastStepText = notchPresenter.screenTaskStepText
+        if lockedBrowserJob.isRunning {
+            lockedBrowserJobStopReason = .stoppedByUser
+            lockedBrowserJob.stop()
+            return true
+        }
         guard screenTaskRunner.stop() else { return hadQueuedTasks }
         currentScreenTaskText = nil
         noteStoppedJob("the on-screen job \"\(stoppedTaskText ?? "you started")\"")
@@ -2117,7 +2245,9 @@ final class CompanionManager: ObservableObject {
         return lines.isEmpty ? "no jobs running or waiting." : lines.joined(separator: "\n")
     }
 
-    private func finishScreenTask(taskText: String, outcome: DottieScreenTaskRunner.Outcome, repliesToPhone: Bool = false, closingMessage: String? = nil, returnsToHelperAgentID: UUID? = nil) {
+    /// `browserMoveSummaries` are the moves of a web job done in the
+    /// browser while the Mac was locked (the screen runner didn't run it).
+    private func finishScreenTask(taskText: String, outcome: DottieScreenTaskRunner.Outcome, repliesToPhone: Bool = false, closingMessage: String? = nil, returnsToHelperAgentID: UUID? = nil, browserMoveSummaries: [String]? = nil) {
         currentScreenTaskText = nil
         notchPresenter.endScreenTask()
         clearDetectedElementLocation()
@@ -2128,7 +2258,7 @@ final class CompanionManager: ObservableObject {
             resultText = answer
             DottieLevels.shared.award(.screenJob)
             // "⚡ done from memory in 2.1s"
-            if let replayReport = screenTaskRunner.lastReplayReport {
+            if browserMoveSummaries == nil, let replayReport = screenTaskRunner.lastReplayReport {
                 notchPresenter.showAgentUpdate(title: replayReport, text: answer)
             }
         case .failed(let reason):
@@ -2160,7 +2290,8 @@ final class CompanionManager: ObservableObject {
         var jobSucceeded = false
         if case .finished = outcome { jobSucceeded = true }
         lastScreenJob = DottieLastScreenJob(taskText: taskText, resultText: resultText, succeeded: jobSucceeded,
-                                            moveSummaries: screenTaskRunner.lastJobMoveSummaries, endedAt: Date())
+                                            moveSummaries: browserMoveSummaries ?? screenTaskRunner.lastJobMoveSummaries, endedAt: Date(),
+                                            howItWent: DottieLastScreenJob.howItWent(jevStats: browserMoveSummaries == nil ? screenTaskRunner.lastJobJevStats : nil))
         if DottieAwayMode.shared.isAway {
             let jobTitle = "On screen: " + String(taskText.components(separatedBy: Self.awayRetryMarker)[0].prefix(120)).trimmingCharacters(in: .whitespacesAndNewlines)
             let succeeded = jobSucceeded

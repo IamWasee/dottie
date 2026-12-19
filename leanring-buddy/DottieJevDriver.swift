@@ -1323,6 +1323,10 @@ enum DottieJevDriver {
             }
             let lastClickFocusedATextBox = screenLooksTheSame && lastMoveWasAClick && DottieScreenActionPerformer.isTextFieldFocused
             let lastMoveChangedNothing = screenLooksTheSame && !lastClickFocusedATextBox
+            if lastMoveChangedNothing && lastMoveWasAClick {
+                // A click sent to the app without the pointer that did nothing: that app gets the real pointer.
+                DottieBackgroundInput.noteLastMoveChangedNothing()
+            }
             // A key press can work without changing the screen (copy); any
             // other move that changed nothing isn't a step of the task, and a
             // saved step that changed nothing means the saved way went stale.
@@ -2110,6 +2114,9 @@ enum DottieJevDriver {
             let snappedFrame = AccessibilitySnap.refinedFrame(CGRect(x: roughPoint.x - 2, y: roughPoint.y - 2, width: 4, height: 4))
             return CGPoint(x: snappedFrame.midX, y: snappedFrame.midY)
         }
+        // The user is using the mouse or keyboard: the move waits for them.
+        await DottieUserTakeover.shared.waitWhileUserIsBusy { stepText in actions.progress(stepNumber, stepText) }
+        if Task.isCancelled { return }
         switch move {
         case .click(let label, let centerX, let centerY):
             await actions.click(snappedPoint(centerX: centerX, centerY: centerY), label, 1, false, screen, stepNumber)
@@ -2134,6 +2141,8 @@ enum DottieJevDriver {
             actions.progress(stepNumber, "dragging \(fromLabel) onto \(toLabel)")
             await DottieScreenActionPerformer.drag(from: snappedPoint(centerX: fromX, centerY: fromY), to: screen.globalPoint(normalizedX: toX, normalizedY: toY))
         case .pressKeys(let keys, _):
+            // Quitting, closing or deleting waits a few seconds with Cancel in the notch.
+            guard await DottieRiskyCountdown.shared.allowRiskyKeys(keys) else { return }
             actions.progress(stepNumber, "pressing \(keys)")
             // "g then i": keys pressed one after another (a user's own shortcut).
             let keyPresses = DottieUserShortcutPlan.keyPresses(in: keys)

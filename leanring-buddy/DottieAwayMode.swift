@@ -285,6 +285,9 @@ struct HomeWorkingAloneSettings: View {
     @AppStorage(DottieScreenJobGuesser.isEnabledDefaultsKey) private var screenJobsGuessFirst = true
     @AppStorage(DottieWorkRoutes.helpersCanUseHomeFoldersDefaultsKey) private var helpersCanUseHomeFolders = true
     @AppStorage(DottieMacActions.alwaysAllowsScriptsDefaultsKey) private var alwaysAllowsScripts = false
+    @AppStorage(DottieBackgroundInputPlan.settingKey) private var worksWithoutMovingPointer = true
+    @AppStorage(DottieUserTakeoverPlan.settingKey) private var pausesWhenUserUsesTheMac = true
+    @AppStorage(DottieRiskyCountdownPlan.settingKey) private var countsDownBeforeRiskyMoves = true
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -301,6 +304,15 @@ struct HomeWorkingAloneSettings: View {
                 .toggleStyle(.switch)
                 .pointerCursor()
             Toggle("Guess steps before looking", isOn: $screenJobsGuessFirst)
+                .toggleStyle(.switch)
+                .pointerCursor()
+            Toggle("Work without moving my pointer", isOn: $worksWithoutMovingPointer)
+                .toggleStyle(.switch)
+                .pointerCursor()
+            Toggle("Pause when I use the Mac", isOn: $pausesWhenUserUsesTheMac)
+                .toggleStyle(.switch)
+                .pointerCursor()
+            Toggle("Count down before sending, deleting or paying", isOn: $countsDownBeforeRiskyMoves)
                 .toggleStyle(.switch)
                 .pointerCursor()
             Toggle("Helpers can use my Documents, Desktop and Downloads", isOn: $helpersCanUseHomeFolders)

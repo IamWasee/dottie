@@ -115,6 +115,22 @@ enum DottieAppMemoryPlan {
     /// read, and most apps' windows don't fill the screen, so Home → Admin
     /// listed websites and almost no apps (Wasee, 2 Dec).
     static let readableWindowShare = 0.2
+
+    /// How long the quiet watcher reuses its last read of the front
+    /// window's site. Finding a browser's site walks its window through
+    /// Accessibility, hundreds of round trips on the main thread, and it ran
+    /// every 3 seconds and on every click, so Dottie stuttered (Wasee,
+    /// 18 Dec). A new page almost always changes the window's title, so the
+    /// last read is kept while the app and the title stay the same.
+    static let frontSiteReuseSeconds: TimeInterval = 20
+
+    static func canReuseFrontSiteRead(previousProcessIdentifier: Int32?, previousWindowTitle: String?, previousReadAt: Date?,
+                                      processIdentifier: Int32, windowTitle: String?, now: Date) -> Bool {
+        guard let previousProcessIdentifier, let previousReadAt,
+              previousProcessIdentifier == processIdentifier, previousWindowTitle == windowTitle else { return false }
+        let secondsSinceRead = now.timeIntervalSince(previousReadAt)
+        return secondsSinceRead >= 0 && secondsSinceRead < frontSiteReuseSeconds
+    }
     /// Words that say what to do rather than where (see rememberedClick).
     static let actionWords: Set<String> = [
         "search", "open", "click", "go", "type", "find", "play", "watch", "show", "press", "tap",
@@ -459,6 +475,9 @@ final class DottieAppMemory {
     /// The flow being recorded now, and its app.
     private var currentFlow: (bundleIdentifier: String, flow: DottieAppFlow, lastStepAt: Date)?
     private var flowsByBundleIdentifier: [String: [DottieAppFlow]] = [:]
+    /// The watcher's last read of the front app and site
+    /// (DottieAppMemoryPlan.canReuseFrontSiteRead).
+    private var lastFrontRead: (processIdentifier: Int32, windowTitle: String?, context: DottieReplayContext, at: Date)?
 
     private init() {
         let applicationSupportURL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
@@ -524,11 +543,11 @@ final class DottieAppMemory {
         let appName = frontApplication.localizedName ?? bundleIdentifier
         let excludedApps = UserDefaults.standard.stringArray(forKey: DottieScreenMemory.excludedAppsDefaultsKey) ?? DottieScreenMemory.defaultExcludedApps
         guard !excludedApps.contains(where: { $0.caseInsensitiveCompare(appName) == .orderedSame }) else { return nil }
-        let context = givenContext ?? DottieReplayContext.current()
         let applicationElement = AXUIElementCreateApplication(frontApplication.processIdentifier)
         guard let window = DottieAX.element(applicationElement, kAXFocusedWindowAttribute),
               let windowFrame = Self.globalFrame(of: window),
               let screen = NSScreen.screens.first(where: { $0.frame.intersects(windowFrame) }) else { return nil }
+        let context = givenContext ?? frontContextReusingLastRead(processIdentifier: frontApplication.processIdentifier, window: window)
         let title = context.windowTitle ?? ""
         let key = DottieAppMemoryPlan.pageKey(bundleIdentifier: bundleIdentifier, siteHost: context.siteHost, windowTitle: title)
         let isFullView = DottieAppMemoryPlan.isFullView(windowFrame: windowFrame, displayFrame: screen.frame)
@@ -536,6 +555,22 @@ final class DottieAppMemory {
                          isFullView: isFullView, displayFrame: screen.frame,
                          isReadable: DottieAppMemoryPlan.isReadable(windowFrame: windowFrame, displayFrame: screen.frame),
                          windowBox: DottieAppMemoryPlan.windowBox(windowFrame: windowFrame, displayFrame: screen.frame))
+    }
+
+    /// The front app and site, read again only when the window's title
+    /// changed or the last read is old.
+    private func frontContextReusingLastRead(processIdentifier: Int32, window: AXUIElement) -> DottieReplayContext {
+        let windowTitle = DottieAX.string(window, kAXTitleAttribute)
+        let now = Date()
+        if let lastFrontRead,
+           DottieAppMemoryPlan.canReuseFrontSiteRead(previousProcessIdentifier: lastFrontRead.processIdentifier,
+                                                     previousWindowTitle: lastFrontRead.windowTitle, previousReadAt: lastFrontRead.at,
+                                                     processIdentifier: processIdentifier, windowTitle: windowTitle, now: now) {
+            return lastFrontRead.context
+        }
+        let context = DottieReplayContext.current()
+        lastFrontRead = (processIdentifier, windowTitle, context, now)
+        return context
     }
 
     private func lookAtFrontPage() async {
