@@ -1,0 +1,236 @@
+import { env as workerBindings } from "cloudflare:test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import worker from "../src/index";
+import type { Env } from "../src/index";
+import { forgetCachedClerkKeys } from "../src/clerkAuth";
+import { makeHelperKey } from "../src/accounts";
+import { fakeFetch, jsonAnswer, type RecordedCall } from "./helpers";
+
+/**
+ * A person's whole journey with an account, with wrangler.toml's own
+ * settings (sign-in required, Free has no helpers): signing in, reading
+ * their plan, being turned away from helpers on Free, paying with Stripe,
+ * the webhook moving them to Pro, their Dots signing in with a helper key,
+ * and the month's limit. Only Clerk's keys and Stripe are faked.
+ */
+const deployed = workerBindings as unknown as Env;
+const ISSUER = deployed.CLERK_ISSUER ?? "";
+const APP_VERSION = deployed.MINIMUM_APP_VERSION || "1.0.0";
+const CLERK_SECRET = "sk_test_journey";
+const WEBHOOK_SECRET = "whsec_journey";
+const PRICES = "pro_monthly=price_pro_m,pro_yearly=price_pro_y,max_monthly=price_max_m,max_yearly=price_max_y";
+
+let signingKeys: CryptoKeyPair;
+let publicJWK: JsonWebKey & { kid: string };
+let userNumber = 0;
+
+function base64URL(bytes: Uint8Array | string): string {
+  const binary = typeof bytes === "string" ? bytes : String.fromCharCode(...bytes);
+  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+async function sessionToken(userID: string): Promise<string> {
+  const now = Math.floor(Date.now() / 1000);
+  const header = base64URL(JSON.stringify({ alg: "RS256", kid: "journey-key", typ: "JWT" }));
+  const payload = base64URL(JSON.stringify({ iss: ISSUER, sub: userID, exp: now + 60, nbf: now - 5 }));
+  const signature = await crypto.subtle.sign("RSASSA-PKCS1-v1_5", signingKeys.privateKey, new TextEncoder().encode(`${header}.${payload}`));
+  return `${header}.${payload}.${base64URL(new Uint8Array(signature))}`;
+}
+
+async function stripeSignature(payload: string, secret = WEBHOOK_SECRET): Promise<string> {
+  const signedAt = Math.floor(Date.now() / 1000);
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const signature = new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(`${signedAt}.${payload}`)));
+  return `t=${signedAt},v1=${[...signature].map((byte) => byte.toString(16).padStart(2, "0")).join("")}`;
+}
+
+function journeyEnv(overrides: Partial<Env> = {}): Env {
+  return { ...deployed, CLERK_SECRET_KEY: CLERK_SECRET, STRIPE_SECRET_KEY: "sk_test_stripe", STRIPE_WEBHOOK_SECRET: WEBHOOK_SECRET, STRIPE_PRICES: PRICES, ANTHROPIC_API_KEY: "test-claude-key", ZAI_API_KEY: "test-zai-key", ...overrides };
+}
+
+/** A fresh person (their own account store) calling as the app does. */
+function newPerson(env: Env) {
+  userNumber += 1;
+  const userID = `user_journey_${userNumber}_${Date.now()}`;
+  const address = `203.0.113.${userNumber}`;
+  const call = async (path: string, options: { method?: string; body?: unknown; headers?: Record<string, string>; signedIn?: boolean } = {}) => {
+    const hasBody = options.body !== undefined;
+    const headers: Record<string, string> = { "cf-connecting-ip": address, "x-dottie-app-version": APP_VERSION, ...options.headers };
+    if (options.signedIn !== false) headers.authorization = `Bearer ${await sessionToken(userID)}`;
+    return worker.fetch(new Request(`https://worker.test${path}`, { method: options.method ?? (hasBody ? "POST" : "GET"), headers, body: hasBody ? JSON.stringify(options.body) : undefined }), env);
+  };
+  const helperCall = (helperKey: string | undefined) =>
+    worker.fetch(
+      new Request("https://worker.test/gemini/v1beta/models/gemini-3-flash:generateContent", {
+        method: "POST",
+        headers: { "cf-connecting-ip": address, "x-goog-api-key": `shared:0123456789abcdef0123${helperKey ? `:hk=${helperKey}` : ""}:v${APP_VERSION}`, "content-type": "application/json" },
+        body: JSON.stringify({ contents: [{ role: "user", parts: [{ text: "write the report" }] }] }),
+      }),
+      env,
+    );
+  const webhook = async (event: Record<string, unknown>) => {
+    const payload = JSON.stringify(event);
+    return worker.fetch(new Request("https://worker.test/stripe/webhook", { method: "POST", headers: { "stripe-signature": await stripeSignature(payload) }, body: payload }), env);
+  };
+  return { userID, call, helperCall, webhook };
+}
+
+function stripeAndClerk(extra: Array<[string | RegExp, Response | ((call: RecordedCall) => Response)]> = []): RecordedCall[] {
+  return fakeFetch([
+    [ISSUER, jsonAnswer({ keys: [publicJWK] })],
+    ["api.stripe.com/v1/checkout/sessions", jsonAnswer({ id: "cs_1", url: "https://checkout.stripe.com/c/pay/cs_1" })],
+    ["api.stripe.com/v1/billing_portal/sessions", jsonAnswer({ id: "bps_1", url: "https://billing.stripe.com/p/session/bps_1" })],
+    ["api.anthropic.com", jsonAnswer({ type: "message", role: "assistant", content: [{ type: "text", text: "Done." }], stop_reason: "end_turn", usage: { input_tokens: 1_000_000, output_tokens: 0 } })],
+    ...extra,
+  ]);
+}
+
+beforeEach(async () => {
+  vi.spyOn(console, "warn").mockImplementation(() => {});
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  vi.spyOn(console, "log").mockImplementation(() => {});
+  forgetCachedClerkKeys();
+  signingKeys = (await crypto.subtle.generateKey({ name: "RSASSA-PKCS1-v1_5", modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: "SHA-256" }, true, ["sign", "verify"])) as CryptoKeyPair;
+  publicJWK = { ...((await crypto.subtle.exportKey("jwk", signingKeys.publicKey)) as JsonWebKey), kid: "journey-key" };
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+describe("wrangler.toml's account settings", () => {
+  it("requires sign-in, starts Free without helpers and has the account store", () => {
+    expect(deployed.REQUIRE_SIGN_IN).toBe("on");
+    expect(deployed.PLAN_MONTHLY_LIMITS).toContain("free:helpers=0");
+    expect(deployed.ACCOUNT_STORE).toBeDefined();
+  });
+});
+
+describe("someone who isn't signed in", () => {
+  it("is asked to sign in for everything but /health, the page after paying and Stripe's own webhook", async () => {
+    const person = newPerson(journeyEnv());
+    stripeAndClerk();
+    const refused = await person.call("/chat", { body: { contents: [] }, signedIn: false });
+    expect(refused.status).toBe(401);
+    expect(await refused.json()).toMatchObject({ signInRequired: true });
+    expect((await person.call("/account", { signedIn: false })).status).toBe(401);
+    expect((await person.call("/health", { signedIn: false })).status).toBe(200);
+    expect((await person.call("/billing/done?result=success", { signedIn: false })).status).toBe(200);
+    expect((await person.helperCall(undefined)).status).toBe(401);
+  });
+});
+
+describe("a person on Free who upgrades to Pro", () => {
+  it("signs in, is kept from helpers, pays, and their Dots then work under their account", async () => {
+    const env = journeyEnv();
+    const person = newPerson(env);
+    const calls = stripeAndClerk([["api.z.ai", jsonAnswer({ choices: [{ message: { role: "assistant", content: "Report written." }, finish_reason: "stop" }], usage: { prompt_tokens: 3, completion_tokens: 3 } })]]);
+
+    // Signed in: Free, nothing used, helpers at 0, payments ready.
+    const account = (await (await person.call("/account")).json()) as Record<string, any>;
+    expect(account).toMatchObject({ plan: "free", subscription: null, canManageBilling: false, paymentsReady: true });
+    expect(account.limits.helpers).toBe(0);
+    expect(account.limits.chat).toBeNull();
+
+    // Asks work on Free.
+    expect((await person.call("/chat", { body: { provider: "request", contents: [{ role: "user", parts: [{ text: "hi" }] }] } })).status).toBe(200);
+
+    // A helper key is made for them, and their Dot is turned away on Free.
+    const helperKeyAnswer = (await (await person.call("/account/helper-key", { method: "POST" })).json()) as { helperKey: string; expiresAt: number };
+    expect(helperKeyAnswer.helperKey).toMatch(/^dhk1\./);
+    const freeHelper = await person.helperCall(helperKeyAnswer.helperKey);
+    expect(freeHelper.status).toBe(403);
+    expect(await freeHelper.json()).toMatchObject({ upgradeRequired: true, plan: "free", area: "helpers" });
+
+    // A helper key can't make another helper key, or open Checkout.
+    expect((await worker.fetch(new Request("https://worker.test/account/helper-key", { method: "POST", headers: { "x-goog-api-key": `shared:hk=${helperKeyAnswer.helperKey}`, "x-dottie-app-version": APP_VERSION } }), env)).status).toBe(401);
+
+    // Checkout for Pro, monthly.
+    const checkout = (await (await person.call("/billing/checkout", { body: { plan: "pro", period: "monthly" } })).json()) as { url: string };
+    expect(checkout.url).toBe("https://checkout.stripe.com/c/pay/cs_1");
+    const checkoutCall = calls.find((call) => call.url.includes("/checkout/sessions"))!;
+    const form = new URLSearchParams(checkoutCall.bodyText);
+    expect(form.get("line_items[0][price]")).toBe("price_pro_m");
+    expect(form.get("client_reference_id")).toBe(person.userID);
+    expect(form.get("subscription_data[metadata][userID]")).toBe(person.userID);
+    expect(form.get("success_url")).toBe("https://worker.test/billing/done?result=success");
+    expect(checkoutCall.headers.get("authorization")).toBe("Bearer sk_test_stripe");
+
+    // Stripe's events: Checkout done, then the subscription (named only by its customer).
+    const now = Math.floor(Date.now() / 1000);
+    expect((await person.webhook({ type: "checkout.session.completed", created: now, data: { object: { client_reference_id: person.userID, customer: "cus_journey" } } })).status).toBe(200);
+    const subscription = { id: "sub_1", customer: "cus_journey", status: "active", metadata: {}, items: { data: [{ price: { id: "price_pro_m" }, current_period_end: now + 30 * 86_400 }] } };
+    expect((await person.webhook({ type: "customer.subscription.created", created: now + 1, data: { object: subscription } })).status).toBe(200);
+
+    const proAccount = (await (await person.call("/account")).json()) as Record<string, any>;
+    expect(proAccount).toMatchObject({ plan: "pro", subscription: { status: "active", periodEnd: now + 30 * 86_400 }, canManageBilling: true });
+    expect(proAccount.used.chat).toBe(1);
+    expect(proAccount.used.dollars).toBeGreaterThan(0);
+
+    // On Pro their Dot gets an answer.
+    expect((await person.helperCall(helperKeyAnswer.helperKey)).status).toBe(200);
+
+    // Checkout again sends them to the portal instead of a second subscription; so does Manage plan.
+    expect(await (await person.call("/billing/checkout", { body: { plan: "max", period: "yearly" } })).json()).toEqual({ url: "https://billing.stripe.com/p/session/bps_1", portal: true });
+    expect(await (await person.call("/billing/portal", { method: "POST" })).json()).toEqual({ url: "https://billing.stripe.com/p/session/bps_1" });
+
+    // An older event arriving late changes nothing; cancelling moves them back to Free.
+    await person.webhook({ type: "customer.subscription.updated", created: now - 100, data: { object: { ...subscription, status: "canceled" } } });
+    expect(((await (await person.call("/account")).json()) as { plan: string }).plan).toBe("pro");
+    await person.webhook({ type: "customer.subscription.deleted", created: now + 5, data: { object: { ...subscription, status: "canceled" } } });
+    expect(await (await person.call("/account")).json()).toMatchObject({ plan: "free", subscription: { status: "canceled" } });
+    expect((await person.helperCall(helperKeyAnswer.helperKey)).status).toBe(403);
+  });
+});
+
+describe("the month's limits", () => {
+  it("stops a plan at its limit for the month, while the owner's Mac and a hand-set plan carry on", async () => {
+    const env = journeyEnv({ PLAN_MONTHLY_LIMITS: "free:helpers=0,chat=2;pro:", UNLIMITED_INSTALL_IDS: "owner-mac-0000000000" });
+    const person = newPerson(env);
+    stripeAndClerk();
+    const ask = (headers: Record<string, string> = {}) => person.call("/chat", { body: { provider: "request", contents: [{ role: "user", parts: [{ text: "hi" }] }] }, headers });
+
+    expect((await ask()).status).toBe(200);
+    expect((await ask()).status).toBe(200);
+    const limited = await ask();
+    expect(limited.status).toBe(429);
+    expect(await limited.json()).toMatchObject({ planLimitReached: true, plan: "free", area: "chat" });
+    expect(Number(limited.headers.get("retry-after"))).toBeGreaterThan(0);
+    expect((await ask({ "x-dottie-install": "owner-mac-0000000000" })).status).toBe(200);
+
+    const raised = journeyEnv({ PLAN_MONTHLY_LIMITS: "free:chat=2;pro:", ACCOUNT_PLAN_OVERRIDES: `${person.userID}=pro` });
+    expect((await worker.fetch(new Request("https://worker.test/chat", { method: "POST", headers: { authorization: `Bearer ${await sessionToken(person.userID)}`, "x-dottie-app-version": APP_VERSION }, body: JSON.stringify({ provider: "request", contents: [] }) }), raised)).status).not.toBe(429);
+  });
+
+  it("stops a plan once its dollars for the month are spent", async () => {
+    const env = journeyEnv({ PLAN_MONTHLY_LIMITS: "free:dollars=0.05" });
+    const person = newPerson(env);
+    stripeAndClerk();
+    // Each answer costs a million input tokens of Claude Haiku, 10 cents, over the 5-cent limit.
+    expect((await person.call("/chat", { body: { provider: "request", contents: [] } })).status).toBe(200);
+    const limited = await person.call("/chat", { body: { provider: "request", contents: [] } });
+    expect(limited.status).toBe(429);
+    expect(await limited.json()).toMatchObject({ area: "dollars" });
+  });
+});
+
+describe("the Pre-ship check", () => {
+  it("signs in with the service key, which is counted against no account", async () => {
+    const env = journeyEnv({ DOTTIE_SERVICE_KEY: "service-journey", PLAN_MONTHLY_LIMITS: "free:chat=0" });
+    stripeAndClerk();
+    const ask = (key: string) => worker.fetch(new Request("https://worker.test/chat", { method: "POST", headers: { "x-dottie-service-key": key, "x-dottie-app-version": APP_VERSION }, body: JSON.stringify({ provider: "request", contents: [] }) }), env);
+    expect((await ask("service-journey")).status).toBe(200);
+    expect((await ask("wrong-key")).status).toBe(401);
+    // It has no account of its own.
+    expect((await worker.fetch(new Request("https://worker.test/account", { headers: { "x-dottie-service-key": "service-journey", "x-dottie-app-version": APP_VERSION } }), env)).status).toBe(401);
+  });
+
+  it("turns away a helper key signed with another secret, or out of date", async () => {
+    const env = journeyEnv();
+    const person = newPerson(env);
+    stripeAndClerk();
+    expect((await person.helperCall(await makeHelperKey(person.userID, Math.floor(Date.now() / 1000) + 600, "another-secret"))).status).toBe(401);
+    expect((await person.helperCall(await makeHelperKey(person.userID, Math.floor(Date.now() / 1000) - 1, CLERK_SECRET))).status).toBe(401);
+  });
+});

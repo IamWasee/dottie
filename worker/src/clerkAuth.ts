@@ -10,13 +10,17 @@
  * a request without a valid token gets 401; until then a valid token only
  * decides whose account the request counts against.
  */
+import { hasServiceKey, verifyHelperKey } from "./accounts";
 import { jsonResponse } from "./http";
+import { splitPassthroughKey } from "./usageLimits";
 
 export interface ClerkSession {
-  /** Clerk's user id ("user_2abc…"). */
+  /** Clerk's user id ("user_2abc…"), or "service" for the Pre-ship check. */
   userID: string;
   /** Seconds since 1970 when the token stops working. */
   expiresAt: number;
+  /** What vouched for the request: a Clerk session token (left out), a helper key (the Dots) or the service key. */
+  via?: "helperKey" | "serviceKey";
 }
 
 interface JsonWebKeyWithID extends JsonWebKey {
@@ -134,12 +138,19 @@ export function authorizedParties(setting: string | undefined): string[] {
  */
 export async function signedInAccount(
   request: Request,
-  env: { CLERK_ISSUER?: string; REQUIRE_SIGN_IN?: string; CLERK_AUTHORIZED_PARTIES?: string },
+  env: { CLERK_ISSUER?: string; REQUIRE_SIGN_IN?: string; CLERK_AUTHORIZED_PARTIES?: string; CLERK_SECRET_KEY?: string; DOTTIE_SERVICE_KEY?: string },
 ): Promise<{ session?: ClerkSession; refusal?: Response }> {
   const issuer = configuredClerkIssuer(env.CLERK_ISSUER);
   if (!issuer) return {};
+  if (hasServiceKey(request, env)) return { session: { userID: "service", expiresAt: Number.MAX_SAFE_INTEGER, via: "serviceKey" } };
   const token = bearerToken(request);
-  const session = token ? await verifyClerkSessionToken(token, issuer, undefined, authorizedParties(env.CLERK_AUTHORIZED_PARTIES)) : undefined;
+  let session = token ? await verifyClerkSessionToken(token, issuer, undefined, authorizedParties(env.CLERK_AUTHORIZED_PARTIES)) : undefined;
+  // Gemini CLI (the Dots) can't send a header, so its key carries a helper key instead.
+  const helperKey = splitPassthroughKey(request.headers.get("x-goog-api-key") ?? new URL(request.url).searchParams.get("key") ?? "").helperKey;
+  if (!session && helperKey) {
+    const helperAccount = await verifyHelperKey(helperKey, env.CLERK_SECRET_KEY);
+    if (helperAccount) session = { ...helperAccount, via: "helperKey" };
+  }
   if (!session && (env.REQUIRE_SIGN_IN ?? "").trim().toLowerCase() === "on") {
     return { refusal: jsonResponse({ error: "Sign in to Dottie to keep going.", signInRequired: true }, 401) };
   }

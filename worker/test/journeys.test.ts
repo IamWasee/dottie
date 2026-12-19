@@ -17,8 +17,15 @@ const CURRENT_APP_VERSION = (workerBindings as unknown as Env).MINIMUM_APP_VERSI
 
 /** wrangler.toml's own settings and bindings, plus made-up keys. */
 function deployedEnv(overrides: Partial<Env> = {}): Env {
-  return { ...(workerBindings as unknown as Env), ...overrides };
+  return { ...(workerBindings as unknown as Env), DOTTIE_SERVICE_KEY: JOURNEY_SERVICE_KEY, ...overrides };
 }
+
+/**
+ * wrangler.toml requires sign-in, so these journeys sign in the way the
+ * release's Pre-ship check does, with the service key. The journeys of a
+ * person signed in with Clerk are in accountJourneys.test.ts.
+ */
+const JOURNEY_SERVICE_KEY = "journey-service-key";
 
 let nextCallerNumber = 0;
 
@@ -35,7 +42,7 @@ function appCaller(env: Env, callerAddress = newCallerAddress()) {
       method: options.method ?? (hasBody ? "POST" : "GET"),
       // The app sends its version on its own requests; Gemini CLI can only
       // send a key, so a helper's version rides at the end of that instead.
-      headers: { "cf-connecting-ip": callerAddress, ...(path.startsWith("/gemini/") ? {} : { "x-dottie-app-version": CURRENT_APP_VERSION }), ...options.headers },
+      headers: { "cf-connecting-ip": callerAddress, "x-dottie-service-key": JOURNEY_SERVICE_KEY, ...(path.startsWith("/gemini/") ? {} : { "x-dottie-app-version": CURRENT_APP_VERSION }), ...options.headers },
       body: hasBody ? JSON.stringify(options.body) : undefined,
     });
     return worker.fetch(request, env);

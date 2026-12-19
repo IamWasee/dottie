@@ -2,6 +2,9 @@ import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { fittedForProvider, groqProvider, pixelBoxConversion, toChatRequest, toGeminiResponse, estimatedTokens } from "../../src/chatCompletions";
 import { fromAnthropicResponse, toAnthropicRequest } from "../../src/anthropicMessages";
 import { sentAppVersion, updateRequiredRefusal } from "../../src/appVersion";
+import { makeHelperKey, planMonthlyLimits, verifyHelperKey } from "../../src/accounts";
+import { isGenuineStripeEvent } from "../../src/stripeBilling";
+import { splitPassthroughKey } from "../../src/usageLimits";
 import { fetchReadableText, htmlToText, meaningfulQueryWords, queryWordCoverage, searchBing } from "../../src/search";
 
 /**
@@ -145,5 +148,21 @@ describe("the minimum version gate", () => {
     const request = new Request(url, { headers: { "x-dottie-app-version": "1.0.100" } });
     await expectWithinBudget("updateRequiredRefusal (allowed)", 0.5, () => updateRequiredRefusal(request, url, "1.0.92"), 200);
     await expectWithinBudget("sentAppVersion from Gemini CLI's key", 0.5, () => sentAppVersion(new Request(url), url), 200);
+  });
+});
+
+describe("accounts and payments", () => {
+  it("checks a Dot's helper key and reads the plan limits well inside a request's CPU time", async () => {
+    const helperKey = await makeHelperKey("user_2abcdefghijklmnop", Math.floor(Date.now() / 1000) + 3600, "sk_test_clerk_secret");
+    const sentKey = `shared-secret:0123456789abcdef0123:hk=${helperKey}:v1.0.97`;
+    await expectWithinBudget("helper key: split Gemini CLI's key and verify", 2, async () => {
+      await verifyHelperKey(splitPassthroughKey(sentKey).helperKey ?? "", "sk_test_clerk_secret");
+    });
+    await expectWithinBudget("plan limits: read PLAN_MONTHLY_LIMITS", 0.5, () => planMonthlyLimits("free:helpers=0,chat=500;pro:chat=20000,dollars=15;max:dollars=80"));
+  });
+
+  it("checks a Stripe webhook's signature quickly", async () => {
+    const payload = JSON.stringify({ type: "customer.subscription.updated", data: { object: { id: "sub_1", items: { data: [{ price: { id: "price_1" } }] } } } });
+    await expectWithinBudget("Stripe webhook: check the signature", 2, () => isGenuineStripeEvent(payload, "t=1800000000,v1=" + "0".repeat(64), "whsec_test", 1_800_000_000));
   });
 });

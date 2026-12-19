@@ -1,0 +1,380 @@
+/**
+ * Accounts and plans (Wasee, 19 Dec: "make sign in required and then add
+ * account types, free, pro, max"). Each signed-in Clerk user has one
+ * AccountStore Durable Object holding their plan (Free, Pro or Max, set by
+ * Stripe's webhook, stripeBilling.ts), their Stripe customer and this
+ * month's use per area. Limits are per month (Wasee, 4 Dec: monthly caps,
+ * no daily cap blocking first) and come from PLAN_MONTHLY_LIMITS:
+ *
+ *   "free:helpers=0;pro:chat=20000,dollars=15;max:"
+ *
+ * An area left out has no limit. Free users get no helpers (Wasee, 29 Nov),
+ * so Free's helpers are 0 unless the setting says otherwise.
+ *
+ * Two keys stand in for a Clerk session where one can't be sent:
+ * - a helper key: Gemini CLI (the Dots) can only send an "API key", so the
+ *   app asks POST /account/helper-key for a signed key good for a day and
+ *   puts it in that key (":hk=<key>"). It names the user, so helpers count
+ *   against the same account.
+ * - the service key (DOTTIE_SERVICE_KEY): the release's Pre-ship check asks
+ *   the live Worker with no person signed in. It has no plan limits.
+ *
+ * Without the ACCOUNT_STORE binding nothing is counted, and a store that
+ * fails never blocks anyone.
+ */
+import { isSameSecret, jsonResponse } from "./http";
+import { usageArea, type UsageArea } from "./usageLimits";
+
+export type PlanName = "free" | "pro" | "max";
+export const PLAN_NAMES: PlanName[] = ["free", "pro", "max"];
+
+/** What a plan may use in a month: a number per area, plus dollars of model spend. No entry means no limit. */
+export type MonthlyLimitName = UsageArea | "dollars";
+export type PlanLimits = Partial<Record<MonthlyLimitName, number>>;
+
+const LIMIT_NAMES: MonthlyLimitName[] = ["voice", "chat", "speech", "dictation", "helpers", "search", "dollars"];
+
+/** Free has no helpers; everything else waits for Wasee's numbers. */
+export const DEFAULT_PLAN_LIMITS: Record<PlanName, PlanLimits> = {
+  free: { helpers: 0 },
+  pro: {},
+  max: {},
+};
+
+/** What the user is told about an area. */
+const AREA_WORDS: Record<MonthlyLimitName, string> = {
+  voice: "voice sessions",
+  chat: "questions and screen work",
+  speech: "spoken answers",
+  dictation: "dictation",
+  helpers: "helper work",
+  search: "web searches",
+  dollars: "AI use",
+};
+
+const PLAN_WORDS: Record<PlanName, string> = { free: "Free", pro: "Pro", max: "Max" };
+
+/** The slice of the Worker's settings accounts read. */
+export interface AccountSettings {
+  ACCOUNT_STORE?: DurableObjectNamespace;
+  /** "free:helpers=0;pro:chat=20000;max:": limits per plan and month. */
+  PLAN_MONTHLY_LIMITS?: string;
+  /** "user_abc=max,user_def=pro": plans set by hand (the owner, testers), over what Stripe says. */
+  ACCOUNT_PLAN_OVERRIDES?: string;
+  /** Comma-separated install ids that are never limited (the owner's Macs). */
+  UNLIMITED_INSTALL_IDS?: string;
+  /** Clerk's secret key; signs helper keys (never sent anywhere). */
+  CLERK_SECRET_KEY?: string;
+  /** The Pre-ship check's key (x-dottie-service-key). */
+  DOTTIE_SERVICE_KEY?: string;
+}
+
+export function isPlanName(value: unknown): value is PlanName {
+  return typeof value === "string" && (PLAN_NAMES as string[]).includes(value);
+}
+
+/** Each plan's limits: the defaults, with the setting's plans on top. A plan named in the setting replaces its defaults. */
+export function planMonthlyLimits(limitsSetting: string | undefined): Record<PlanName, PlanLimits> {
+  const limits: Record<PlanName, PlanLimits> = { free: { ...DEFAULT_PLAN_LIMITS.free }, pro: { ...DEFAULT_PLAN_LIMITS.pro }, max: { ...DEFAULT_PLAN_LIMITS.max } };
+  for (const planPart of (limitsSetting ?? "").split(";")) {
+    const separatorIndex = planPart.indexOf(":");
+    if (separatorIndex < 0) continue;
+    const planName = planPart.slice(0, separatorIndex).trim().toLowerCase();
+    if (!isPlanName(planName)) continue;
+    const planLimits: PlanLimits = {};
+    for (const pair of planPart.slice(separatorIndex + 1).split(",")) {
+      const [name, value] = pair.split("=").map((part) => part.trim());
+      const limit = Number(value);
+      if ((LIMIT_NAMES as string[]).includes(name) && value !== "" && Number.isFinite(limit) && limit >= 0) {
+        planLimits[name as MonthlyLimitName] = limit;
+      }
+    }
+    limits[planName] = planLimits;
+  }
+  return limits;
+}
+
+/** Plans set by hand, by Clerk user id. */
+export function planOverrides(overridesSetting: string | undefined): Map<string, PlanName> {
+  const overrides = new Map<string, PlanName>();
+  for (const pair of (overridesSetting ?? "").split(",")) {
+    const [userID, planName] = pair.split("=").map((part) => part.trim());
+    if (userID && isPlanName(planName)) overrides.set(userID, planName);
+  }
+  return overrides;
+}
+
+/** "2026-12": the month counts belong to (UTC). */
+export function monthKey(now: Date): string {
+  return now.toISOString().slice(0, 7);
+}
+
+function secondsUntilNextMonth(now: Date): number {
+  const nextMonth = Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1);
+  return Math.max(1, Math.ceil((nextMonth - now.getTime()) / 1000));
+}
+
+// MARK: - Helper keys
+
+const HELPER_KEY_PREFIX = "dhk1";
+/** How long a helper key works: a day, so a key copied out of a process list stops working soon. */
+export const HELPER_KEY_LIFETIME_SECONDS = 24 * 60 * 60;
+const HELPER_KEY_PATTERN = /^dhk1\.([A-Za-z0-9_-]{1,200})\.(\d{1,12})\.([A-Za-z0-9_-]{43})$/;
+
+function base64URLFromBytes(bytes: Uint8Array): string {
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+function textFromBase64URL(text: string): string | undefined {
+  try {
+    const base64 = text.replace(/-/g, "+").replace(/_/g, "/").padEnd(Math.ceil(text.length / 4) * 4, "=");
+    const binary = atob(base64);
+    return new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(Uint8Array.from(binary, (character) => character.charCodeAt(0)));
+  } catch {
+    return undefined;
+  }
+}
+
+async function hmacBytes(keyText: string, message: string): Promise<Uint8Array> {
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(keyText), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  return new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(message)));
+}
+
+/** The key helper keys are signed with: Clerk's secret key run through HMAC with a label, so the secret itself signs nothing. */
+async function helperSigningKey(clerkSecretKey: string): Promise<string> {
+  return base64URLFromBytes(await hmacBytes(clerkSecretKey, "dottie-helper-key-v1"));
+}
+
+/** A helper key for this user, good until `expiresAt` (seconds since 1970). */
+export async function makeHelperKey(userID: string, expiresAt: number, clerkSecretKey: string): Promise<string> {
+  const userPart = base64URLFromBytes(new TextEncoder().encode(userID));
+  const unsigned = `${HELPER_KEY_PREFIX}.${userPart}.${expiresAt}`;
+  const signature = base64URLFromBytes(await hmacBytes(await helperSigningKey(clerkSecretKey), unsigned));
+  return `${unsigned}.${signature}`;
+}
+
+/** The user a helper key belongs to, or undefined when it is malformed, forged or out of date. */
+export async function verifyHelperKey(helperKey: string, clerkSecretKey: string | undefined, now: number = Math.floor(Date.now() / 1000)): Promise<{ userID: string; expiresAt: number } | undefined> {
+  if (!clerkSecretKey) return undefined;
+  const match = helperKey.match(HELPER_KEY_PATTERN);
+  if (!match) return undefined;
+  const expiresAt = Number(match[2]);
+  if (expiresAt < now) return undefined;
+  const userID = textFromBase64URL(match[1]);
+  if (!userID) return undefined;
+  const expected = await makeHelperKey(userID, expiresAt, clerkSecretKey);
+  if (!isSameSecret(helperKey, expected)) return undefined;
+  return { userID, expiresAt };
+}
+
+/** `POST /account/helper-key`: a fresh helper key for the signed-in user. */
+export async function helperKeyResponse(userID: string, settings: AccountSettings, now: number = Math.floor(Date.now() / 1000)): Promise<Response> {
+  if (!settings.CLERK_SECRET_KEY) return jsonResponse({ error: "Helpers can't sign in yet." }, 503);
+  const expiresAt = now + HELPER_KEY_LIFETIME_SECONDS;
+  return jsonResponse({ helperKey: await makeHelperKey(userID, expiresAt, settings.CLERK_SECRET_KEY), expiresAt });
+}
+
+/** True when the request carries the Pre-ship check's service key. */
+export function hasServiceKey(request: Request, settings: AccountSettings): boolean {
+  const sentKey = request.headers.get("x-dottie-service-key") ?? "";
+  return Boolean(settings.DOTTIE_SERVICE_KEY && sentKey && isSameSecret(sentKey, settings.DOTTIE_SERVICE_KEY));
+}
+
+// MARK: - Counting each account's month
+
+function accountStore(settings: AccountSettings, name: string): DurableObjectStub | undefined {
+  return settings.ACCOUNT_STORE?.get(settings.ACCOUNT_STORE.idFromName(name));
+}
+
+/** Whether this request comes from one of the owner's Macs (never limited). */
+function isUnlimitedInstall(request: Request, settings: AccountSettings): boolean {
+  const installID = request.headers.get("x-dottie-install") ?? "";
+  const unlimitedInstallIDs = (settings.UNLIMITED_INSTALL_IDS ?? "").split(",").map((id) => id.trim()).filter(Boolean);
+  return installID !== "" && unlimitedInstallIDs.includes(installID);
+}
+
+/**
+ * Counts this request against the user's month, and answers with the
+ * refusal to send back when their plan doesn't include the area (403,
+ * `upgradeRequired`) or they've used it up (429, `planLimitReached`).
+ * Undefined means go ahead.
+ */
+export async function planRefusal(request: Request, url: URL, userID: string, settings: AccountSettings, now = new Date()): Promise<Response | undefined> {
+  const area = usageArea(request.method, url.pathname);
+  const store = accountStore(settings, `user:${userID}`);
+  if (!area || !store || isUnlimitedInstall(request, settings)) return undefined;
+
+  const limits = planMonthlyLimits(settings.PLAN_MONTHLY_LIMITS);
+  let verdict: { allowed: boolean; plan: PlanName; limitName?: MonthlyLimitName; limit?: number };
+  try {
+    const answer = await store.fetch("https://account/count", {
+      method: "POST",
+      body: JSON.stringify({ area, month: monthKey(now), limits, planOverride: planOverrides(settings.ACCOUNT_PLAN_OVERRIDES).get(userID) }),
+    });
+    verdict = await answer.json();
+  } catch (error) {
+    console.warn(`[accounts] the account store failed: ${error}`);
+    return undefined;
+  }
+  if (verdict.allowed) return undefined;
+
+  const limitName = verdict.limitName ?? area;
+  if (verdict.limit === 0) {
+    return jsonResponse({ error: `${AREA_WORDS[limitName][0].toUpperCase()}${AREA_WORDS[limitName].slice(1)} comes with Pro and Max.`, upgradeRequired: true, plan: verdict.plan, area: limitName }, 403);
+  }
+  return new Response(
+    JSON.stringify({ error: `That's this month's ${AREA_WORDS[limitName]} on the ${PLAN_WORDS[verdict.plan]} plan. Upgrade for more, or it starts over next month.`, planLimitReached: true, plan: verdict.plan, area: limitName }),
+    { status: 429, headers: { "content-type": "application/json", "retry-after": String(secondsUntilNextMonth(now)) } },
+  );
+}
+
+/** Adds an answer's estimated dollars to the user's month (after the answer went back). */
+export async function recordAccountSpend(userID: string, dollars: number, settings: AccountSettings, now = new Date()): Promise<void> {
+  const store = accountStore(settings, `user:${userID}`);
+  if (!store || !(dollars > 0)) return;
+  try {
+    await store.fetch("https://account/spend", { method: "POST", body: JSON.stringify({ month: monthKey(now), dollars }) });
+  } catch (error) {
+    console.warn(`[accounts] couldn't record an account's spend: ${error}`);
+  }
+}
+
+/** What an account's store holds about its plan and Stripe. */
+export interface AccountBilling {
+  plan: PlanName;
+  customerID?: string;
+  subscriptionID?: string;
+  subscriptionStatus?: string;
+  /** Seconds since 1970 when the paid period ends. */
+  periodEnd?: number;
+}
+
+/** The plan and Stripe details of one user (no counting). */
+export async function accountBilling(userID: string, settings: AccountSettings): Promise<AccountBilling | undefined> {
+  const store = accountStore(settings, `user:${userID}`);
+  if (!store) return undefined;
+  return (await store.fetch("https://account/billing")).json<AccountBilling>();
+}
+
+/** Writes an account's billing (the Stripe webhook); `eventCreated` keeps an older event from undoing a newer one. */
+export async function updateAccountBilling(userID: string, change: Partial<AccountBilling>, eventCreated: number, settings: AccountSettings): Promise<boolean> {
+  const store = accountStore(settings, `user:${userID}`);
+  if (!store) return false;
+  const answer = await store.fetch("https://account/billing", { method: "POST", body: JSON.stringify({ change, eventCreated }) });
+  return (await answer.json<{ updated: boolean }>()).updated;
+}
+
+/** Remembers which user a Stripe customer belongs to, so an event that names only the customer finds them. */
+export async function rememberCustomer(customerID: string, userID: string, settings: AccountSettings): Promise<void> {
+  await accountStore(settings, `customer:${customerID}`)?.fetch("https://account/owner", { method: "POST", body: JSON.stringify({ userID }) });
+}
+
+export async function userForCustomer(customerID: string, settings: AccountSettings): Promise<string | undefined> {
+  const store = accountStore(settings, `customer:${customerID}`);
+  if (!store) return undefined;
+  return (await (await store.fetch("https://account/owner")).json<{ userID?: string }>()).userID;
+}
+
+/** `GET /account`: the plan, this month's use and the plan's limits (null = no limit). */
+export async function accountResponse(request: Request, userID: string, settings: AccountSettings, paymentsReady: boolean, now = new Date()): Promise<Response> {
+  const store = accountStore(settings, `user:${userID}`);
+  if (!store) return jsonResponse({ error: "Accounts aren't available right now." }, 503);
+  const answer = await store.fetch(`https://account/summary?month=${monthKey(now)}`);
+  const summary = await answer.json<{ billing: AccountBilling; used: Partial<Record<MonthlyLimitName, number>> }>();
+  const plan = planOverrides(settings.ACCOUNT_PLAN_OVERRIDES).get(userID) ?? summary.billing.plan;
+  const planLimits = planMonthlyLimits(settings.PLAN_MONTHLY_LIMITS)[plan];
+  const limits = Object.fromEntries(LIMIT_NAMES.map((name) => [name, planLimits[name] ?? null]));
+  return jsonResponse({
+    plan,
+    month: monthKey(now),
+    used: summary.used,
+    limits,
+    unlimitedMac: isUnlimitedInstall(request, settings),
+    subscription: summary.billing.subscriptionStatus ? { status: summary.billing.subscriptionStatus, periodEnd: summary.billing.periodEnd ?? null } : null,
+    canManageBilling: Boolean(summary.billing.customerID),
+    paymentsReady,
+  });
+}
+
+/**
+ * One store per account (`user:<clerk id>`) and one per Stripe customer
+ * (`customer:<id>`, just the user it belongs to).
+ */
+export class AccountStore {
+  constructor(private state: DurableObjectState) {}
+
+  async fetch(request: Request): Promise<Response> {
+    const storage = this.state.storage;
+    const url = new URL(request.url);
+    const body = request.method === "POST" ? await request.json<Record<string, any>>().catch(() => ({}) as Record<string, any>) : {};
+
+    if (url.pathname === "/owner") {
+      if (request.method === "POST" && typeof body.userID === "string") await storage.put("userID", body.userID);
+      return jsonResponse({ userID: (await storage.get<string>("userID")) ?? null });
+    }
+
+    if (url.pathname === "/billing") {
+      if (request.method === "POST") {
+        const lastEventAt = (await storage.get<number>("lastEventAt")) ?? 0;
+        const eventCreated = Number(body.eventCreated) || 0;
+        const change = (body.change ?? {}) as Partial<AccountBilling>;
+        const current = (await storage.get<AccountBilling>("billing")) ?? { plan: "free" };
+        // Time 0 only links (a customer from Checkout): it fills what is missing and never undoes an event.
+        if (eventCreated === 0) {
+          const missingOnly = Object.fromEntries(Object.entries(change).filter(([name]) => current[name as keyof AccountBilling] === undefined));
+          await storage.put("billing", { ...missingOnly, ...current });
+          return jsonResponse({ updated: Object.keys(missingOnly).length > 0 });
+        }
+        if (eventCreated < lastEventAt) return jsonResponse({ updated: false });
+        await storage.put("billing", { ...current, ...change, plan: isPlanName(change.plan) ? change.plan : current.plan });
+        await storage.put("lastEventAt", eventCreated);
+        return jsonResponse({ updated: true });
+      }
+      return jsonResponse((await storage.get<AccountBilling>("billing")) ?? { plan: "free" });
+    }
+
+    // A new month starts every count again; the plan and Stripe stay.
+    const month = typeof body.month === "string" ? body.month : (url.searchParams.get("month") ?? "");
+    if (month && (await storage.get<string>("month")) !== month) {
+      const staleKeys = [...(await storage.list({ prefix: "used:" })).keys()];
+      if (staleKeys.length > 0) await storage.delete(staleKeys);
+      await storage.put("month", month);
+    }
+
+    if (url.pathname === "/summary") {
+      const usedEntries = await storage.list<number>({ prefix: "used:" });
+      const used = Object.fromEntries([...usedEntries.entries()].map(([key, value]) => [key.slice("used:".length), value]));
+      return jsonResponse({ billing: (await storage.get<AccountBilling>("billing")) ?? { plan: "free" }, used });
+    }
+
+    if (url.pathname === "/spend") {
+      const dollars = Number(body.dollars);
+      if (Number.isFinite(dollars) && dollars > 0) {
+        const spentSoFar = (await storage.get<number>("used:dollars")) ?? 0;
+        await storage.put("used:dollars", Math.round((spentSoFar + dollars) * 1_000_000) / 1_000_000);
+      }
+      return jsonResponse({ recorded: true });
+    }
+
+    if (url.pathname === "/count") {
+      const billing = (await storage.get<AccountBilling>("billing")) ?? { plan: "free" };
+      const plan: PlanName = isPlanName(body.planOverride) ? body.planOverride : billing.plan;
+      const planLimits: PlanLimits = body.limits?.[plan] ?? {};
+      const area = String(body.area ?? "") as MonthlyLimitName;
+      const usedKey = `used:${area}`;
+      const used = (await storage.get<number>(usedKey)) ?? 0;
+      const areaLimit = planLimits[area];
+      if (typeof areaLimit === "number" && used >= areaLimit) return jsonResponse({ allowed: false, plan, limitName: area, limit: areaLimit });
+      const dollarLimit = planLimits.dollars;
+      if (typeof dollarLimit === "number" && ((await storage.get<number>("used:dollars")) ?? 0) >= dollarLimit) {
+        return jsonResponse({ allowed: false, plan, limitName: "dollars", limit: dollarLimit });
+      }
+      await storage.put(usedKey, used + 1);
+      return jsonResponse({ allowed: true, plan });
+    }
+
+    return jsonResponse({ error: "Not found" }, 404);
+  }
+}

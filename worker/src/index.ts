@@ -87,6 +87,20 @@ export interface Env {
   REQUIRE_SIGN_IN?: string;
   /** Comma-separated `azp` values a token may carry (Dottie's own sign-in origins). */
   CLERK_AUTHORIZED_PARTIES?: string;
+  /** Clerk's secret key; signs the Dots' helper keys (accounts.ts). */
+  CLERK_SECRET_KEY?: string;
+  /** The Pre-ship check's key (x-dottie-service-key): counts as signed in, with no plan limits. */
+  DOTTIE_SERVICE_KEY?: string;
+  /** Each account's plan, Stripe customer and month (accounts.ts); absent in a setup without it, and then nothing is counted. */
+  ACCOUNT_STORE?: DurableObjectNamespace;
+  /** "free:helpers=0;pro:chat=20000,dollars=15;max:": limits per plan and month. */
+  PLAN_MONTHLY_LIMITS?: string;
+  /** "user_abc=max": plans set by hand, over what Stripe says. */
+  ACCOUNT_PLAN_OVERRIDES?: string;
+  /** Stripe (stripeBilling.ts): the secret key, the webhook's signing secret and the price ids. */
+  STRIPE_SECRET_KEY?: string;
+  STRIPE_WEBHOOK_SECRET?: string;
+  STRIPE_PRICES?: string;
 }
 
 /**
@@ -186,8 +200,11 @@ import { handlePhoneRelay } from "./phoneRelay";
 import { handleSearch } from "./search";
 import { type AnswerSpend, JEV_DOLLARS_PER_ANSWER, costCategoryKey, installSpendResponse, recordInstallSpend, splitPassthroughKey, usageRefusal } from "./usageLimits";
 import { configuredMinimumVersion, updateRequiredRefusal } from "./appVersion";
-import { signedInAccount } from "./clerkAuth";
+import { signedInAccount, type ClerkSession } from "./clerkAuth";
+import { accountResponse, helperKeyResponse, planRefusal, recordAccountSpend } from "./accounts";
+import { billingDonePage, billingPortalResponse, checkoutResponse, handleStripeWebhook, paymentsReady } from "./stripeBilling";
 export { PhoneRelay } from "./phoneRelay";
+export { AccountStore } from "./accounts";
 export { InstallUsage } from "./usageLimits";
 
 export default {
@@ -217,15 +234,26 @@ export default {
         return jsonResponse({ error: "This part of the Gemini API isn't available through Dottie." }, 403);
       }
       if (await isOverRateLimit(request, env)) return tooManyRequestsResponse();
-      const passthroughUsageRefusal = await usageRefusal(request, url, env);
+      const passthroughUsageRefusal = await limitsRefusal(request, url, env, passthroughSignIn.session);
       if (passthroughUsageRefusal) return passthroughUsageRefusal;
       try {
-        return await withSpendRecorded(await handleGeminiPassthrough(request, url, env), request, url, env, ctx, costCategoryKey(request, url, undefined));
+        return await withSpendRecorded(await handleGeminiPassthrough(request, url, env), request, url, env, ctx, costCategoryKey(request, url, undefined), undefined, passthroughSignIn.session);
       } catch (error) {
         console.error(`[/gemini] Unhandled error:`, error);
         return jsonResponse({ error: SERVER_ERROR_MESSAGE }, 500);
       }
     }
+
+    // Stripe's webhook carries its own signature; the page after paying is for a browser.
+    if (request.method === "POST" && url.pathname === "/stripe/webhook") {
+      try {
+        return await handleStripeWebhook(request, env);
+      } catch (error) {
+        console.error(`[/stripe/webhook] Unhandled error:`, error);
+        return jsonResponse({ error: SERVER_ERROR_MESSAGE }, 500);
+      }
+    }
+    if (request.method === "GET" && url.pathname === "/billing/done") return billingDonePage(url);
 
     // Telegram's webhook for Dottie's phone bot carries its own secret.
     if (url.pathname === "/telegram/webhook") {
@@ -260,7 +288,7 @@ export default {
     // The Mac's long poll for phone messages (one call every 25 seconds) isn't counted.
     const isPhoneLongPoll = url.pathname === "/phone/telegram/getUpdates";
     if (!isPhoneLongPoll && (await isOverRateLimit(request, env))) return tooManyRequestsResponse();
-    const usageRefusalResponse = await usageRefusal(request, url, env);
+    const usageRefusalResponse = await limitsRefusal(request, url, env, signIn.session);
     if (usageRefusalResponse) return usageRefusalResponse;
 
     try {
@@ -270,6 +298,9 @@ export default {
       if (request.method === "GET" && url.pathname === "/search") {
         return await handleSearch(url);
       }
+
+      const accountRouteResponse = await answerAccountRoute(request, url, env, signIn.session);
+      if (accountRouteResponse) return accountRouteResponse;
 
       // This install's own spend for the last 31 days (asks, tokens, estimated dollars).
       if (request.method === "GET" && url.pathname === "/usage") {
@@ -294,12 +325,12 @@ export default {
 
       if (url.pathname === "/chat") {
         const category = costCategoryKey(request, url, await chatRole(request));
-        return await withSpendRecorded(await handleChat(request, env), request, url, env, ctx, category);
+        return await withSpendRecorded(await handleChat(request, env), request, url, env, ctx, category, undefined, signIn.session);
       }
 
       if (url.pathname === "/jev") {
         const jevSpend = { asks: 1, dollars: JEV_DOLLARS_PER_ANSWER, unpricedAsks: 0, inputTokens: 0, outputTokens: 0 };
-        return await withSpendRecorded(await handleJev(request, env.JEV_API_KEY, env.JEV_MODEL), request, url, env, ctx, costCategoryKey(request, url, undefined), jevSpend);
+        return await withSpendRecorded(await handleJev(request, env.JEV_API_KEY, env.JEV_MODEL), request, url, env, ctx, costCategoryKey(request, url, undefined), jevSpend, signIn.session);
       }
     } catch (error) {
       console.error(`[${url.pathname}] Unhandled error:`, error);
@@ -316,10 +347,47 @@ async function chatRole(request: Request): Promise<string | undefined> {
   return typeof body?.provider === "string" ? body.provider : undefined;
 }
 
+/** The person's account a request counts against: a signed-in user's, never the Pre-ship check's. */
+function accountUserID(session: ClerkSession | undefined): string | undefined {
+  return session && session.via !== "serviceKey" ? session.userID : undefined;
+}
+
+/**
+ * The install's day and the account's month, checked side by side so the
+ * second check adds no wait. Undefined means go ahead.
+ */
+async function limitsRefusal(request: Request, url: URL, env: Env, session: ClerkSession | undefined): Promise<Response | undefined> {
+  const userID = accountUserID(session);
+  const [installRefusal, accountRefusal] = await Promise.all([
+    usageRefusal(request, url, env),
+    userID ? planRefusal(request, url, userID, env) : Promise.resolve(undefined),
+  ]);
+  return accountRefusal ?? installRefusal;
+}
+
+/**
+ * The routes about the signed-in account: its plan and month (GET
+ * /account), the Dots' helper key, and paying with Stripe. Undefined for
+ * any other route.
+ */
+async function answerAccountRoute(request: Request, url: URL, env: Env, session: ClerkSession | undefined): Promise<Response | undefined> {
+  const isAccountRoute =
+    (request.method === "GET" && url.pathname === "/account") ||
+    (request.method === "POST" && ["/account/helper-key", "/billing/checkout", "/billing/portal"].includes(url.pathname));
+  if (!isAccountRoute) return undefined;
+  // Only a person signed in with Clerk: not a helper key (which could then renew itself) nor the service key.
+  const userID = session && !session.via ? session.userID : undefined;
+  if (!userID) return jsonResponse({ error: "Sign in to Dottie to keep going.", signInRequired: true }, 401);
+  if (url.pathname === "/account") return await accountResponse(request, userID, env, paymentsReady(env));
+  if (url.pathname === "/account/helper-key") return await helperKeyResponse(userID, env);
+  if (url.pathname === "/billing/checkout") return await checkoutResponse(request, url, userID, env);
+  return await billingPortalResponse(url, userID, env);
+}
+
 /**
  * Hands the answer back and adds what it cost to the install's spend for
- * the day, after the answer has gone (or right away without a context, in
- * tests).
+ * the day and the account's month, after the answer has gone (or right
+ * away without a context, in tests).
  */
 async function withSpendRecorded(
   answer: Response,
@@ -328,10 +396,14 @@ async function withSpendRecorded(
   env: Env,
   ctx: ExecutionContext | undefined,
   category: string,
-  fixedSpend?: AnswerSpend
+  fixedSpend?: AnswerSpend,
+  session?: ClerkSession
 ): Promise<Response> {
-  if (!env.INSTALL_USAGE || !answer.ok) return answer;
-  const recording = recordInstallSpend(answer.clone(), request, url, env, category, fixedSpend);
+  const userID = env.ACCOUNT_STORE ? accountUserID(session) : undefined;
+  if ((!env.INSTALL_USAGE && !userID) || !answer.ok) return answer;
+  const recording = recordInstallSpend(answer.clone(), request, url, env, category, fixedSpend).then(async (spend) => {
+    if (userID && spend) await recordAccountSpend(userID, spend.dollars, env);
+  });
   if (ctx) ctx.waitUntil(recording);
   else await recording;
   return answer;
