@@ -10,6 +10,7 @@
 //
 
 import AppKit
+import Combine
 import Foundation
 
 /// The pure parts, so they can be tested.
