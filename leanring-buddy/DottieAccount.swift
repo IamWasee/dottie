@@ -10,11 +10,19 @@
 //  goes on every Worker request as `Authorization: Bearer`, which the Worker
 //  checks (worker/src/clerkAuth.ts). The pure parts are in DottieAccountPlan.
 //
+//  Sign-in is required (Wasee, 19 Dec): while nobody is signed in a window
+//  that can't be closed asks for it. The account's plan (Free, Pro, Max)
+//  comes from the Worker's GET /account; Upgrade and Manage plan open
+//  Stripe's own pages in the browser (worker/src/stripeBilling.ts). The
+//  Dots can't send a header, so they get a helper key from the Worker that
+//  rides in Gemini CLI's key (ClickyWorkerConfiguration.passthroughAPIKey).
+//
 
 import AppKit
 import ClerkKit
 import Combine
 import Foundation
+import SwiftUI
 
 @MainActor
 final class DottieAccount: ObservableObject {
@@ -30,6 +38,20 @@ final class DottieAccount: ObservableObject {
     @Published private(set) var lastProblemMessage: String?
     /// The Worker answered "sign in to keep going" since the last sign-in.
     @Published private(set) var workerAsksForSignIn = false
+    /// The signed-in account's plan and billing, from the Worker; nil until read.
+    @Published private(set) var accountSummary: DottieAccountPlan.AccountSummary?
+    /// Waiting for Stripe's Checkout or portal page.
+    @Published private(set) var isOpeningBilling = false
+    /// The last time the Worker said no because of the plan, in its own words.
+    @Published private(set) var planRefusalMessage: String?
+
+    var plan: DottieAccountPlan.AccountPlanName { accountSummary?.plan ?? .free }
+
+    private var signInRequiredWindow: NSWindow?
+    private var lastAccountSummaryReadDate: Date?
+    private var appActivationObserver: NSObjectProtocol?
+    /// The plan is read again this often while Dottie runs (and when she comes to the front, after paying in the browser).
+    private static let accountSummaryRefreshIntervalSeconds: TimeInterval = 10 * 60
 
     private var isClerkConfigured = false
     private var tokenRefreshTask: Task<Void, Never>?
@@ -64,6 +86,48 @@ final class DottieAccount: ObservableObject {
         sessionTokenLock.unlock()
     }
 
+    // MARK: The Dots' helper key
+
+    nonisolated private static let helperKeyLock = NSLock()
+    nonisolated(unsafe) private static var latestHelperKey: String?
+    nonisolated(unsafe) private static var latestHelperKeyExpiryDate: Date?
+
+    /// What goes after the install id in Gemini CLI's key: the helper key
+    /// while it still works, else "".
+    nonisolated static var passthroughKeyHelperKeySuffix: String {
+        helperKeyLock.lock()
+        defer { helperKeyLock.unlock() }
+        guard let latestHelperKeyExpiryDate, latestHelperKeyExpiryDate > Date() else { return "" }
+        return DottieAccountPlan.passthroughKeyHelperKeySuffix(helperKey: latestHelperKey)
+    }
+
+    nonisolated private static func storeHelperKey(_ helperKey: String?, expiryDate: Date?) {
+        helperKeyLock.lock()
+        latestHelperKey = helperKey
+        latestHelperKeyExpiryDate = expiryDate
+        helperKeyLock.unlock()
+    }
+
+    nonisolated private static var helperKeyExpiryDate: Date? {
+        helperKeyLock.lock()
+        defer { helperKeyLock.unlock() }
+        return latestHelperKeyExpiryDate
+    }
+
+    /// Gets a new helper key before a Dot's turn when the one in hand has
+    /// less than an hour left. Signed out, the Dot goes without one and the
+    /// Worker asks for sign-in.
+    func refreshHelperKeyIfNeeded() async {
+        guard isSignedIn, DottieAccountPlan.helperKeyNeedsRefresh(expiresAt: Self.helperKeyExpiryDate) else { return }
+        guard let (answerData, statusCode) = await sendWorkerRequest(route: "/account/helper-key", method: "POST"),
+              statusCode == 200,
+              let (helperKey, expiryDate) = DottieAccountPlan.helperKey(fromAnswer: answerData) else {
+            DottieLog.warning("Couldn't get a helper key for the Dots")
+            return
+        }
+        Self.storeHelperKey(helperKey, expiryDate: expiryDate)
+    }
+
     // MARK: Starting
 
     /// Sets up Clerk once at launch and picks up a session kept from before.
@@ -85,6 +149,12 @@ final class DottieAccount: ObservableObject {
                     await self?.refreshFromClerk()
                 }
             }
+        }
+        // Back from paying in the browser: read the plan again.
+        appActivationObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in await self?.refreshAccountSummary() }
         }
         tokenRefreshTask = Task { [weak self] in
             while !Task.isCancelled {
@@ -110,6 +180,10 @@ final class DottieAccount: ObservableObject {
         )
         guard hasActiveSession else {
             Self.storeSessionToken(nil)
+            Self.storeHelperKey(nil, expiryDate: nil)
+            accountSummary = nil
+            lastAccountSummaryReadDate = nil
+            updateSignInRequiredWindow()
             return
         }
         do {
@@ -120,6 +194,84 @@ final class DottieAccount: ObservableObject {
         } catch {
             // Offline for a moment: the next round tries again.
             DottieLog.warning("Couldn't get a fresh sign-in token from Clerk")
+        }
+        updateSignInRequiredWindow()
+        let isAccountSummaryStale = lastAccountSummaryReadDate.map {
+            Date().timeIntervalSince($0) > Self.accountSummaryRefreshIntervalSeconds
+        } ?? true
+        if isAccountSummaryStale {
+            await refreshAccountSummary()
+        }
+    }
+
+    // MARK: The plan
+
+    /// Reads the plan and billing from the Worker (GET /account).
+    func refreshAccountSummary() async {
+        guard isSignedIn, Self.usableSessionToken != nil else { return }
+        guard let (answerData, statusCode) = await sendWorkerRequest(route: "/account", method: "GET"),
+              statusCode == 200,
+              let summary = DottieAccountPlan.accountSummary(fromAnswer: answerData) else { return }
+        lastAccountSummaryReadDate = Date()
+        if summary.plan != accountSummary?.plan {
+            DottieLog.notice("The account's plan is \(summary.plan.displayName)")
+            planRefusalMessage = nil
+        }
+        accountSummary = summary
+    }
+
+    /// Opens Stripe's Checkout for a plan in the browser (or the portal for
+    /// someone who already pays).
+    func openCheckout(for upgradePlan: DottieAccountPlan.AccountPlanName, isYearly: Bool) {
+        openStripePage(
+            route: "/billing/checkout",
+            body: DottieAccountPlan.checkoutRequestBody(plan: upgradePlan, isYearly: isYearly)
+        )
+    }
+
+    /// Opens Stripe's page to change plan, card or cancel.
+    func openBillingPortal() {
+        openStripePage(route: "/billing/portal", body: nil)
+    }
+
+    private func openStripePage(route: String, body: [String: String]?) {
+        guard !isOpeningBilling else { return }
+        isOpeningBilling = true
+        lastProblemMessage = nil
+        Task {
+            defer { isOpeningBilling = false }
+            guard let (answerData, statusCode) = await sendWorkerRequest(route: route, method: "POST", jsonBody: body) else {
+                lastProblemMessage = "Couldn't reach Dottie's server. Try again."
+                return
+            }
+            guard statusCode == 200, let stripePageURL = DottieAccountPlan.stripePageURL(fromAnswer: answerData) else {
+                let answer = try? JSONSerialization.jsonObject(with: answerData) as? [String: Any]
+                lastProblemMessage = answer?["error"] as? String ?? "Payments didn't open. Try again."
+                DottieLog.warning("Stripe's page didn't open")
+                return
+            }
+            NSWorkspace.shared.open(stripePageURL)
+        }
+    }
+
+    /// One request to the Worker with the usual headers; nil when it couldn't be sent.
+    private func sendWorkerRequest(route: String, method: String, jsonBody: [String: String]? = nil) async -> (Data, Int)? {
+        var request = URLRequest(url: ClickyWorkerConfiguration.url(forRoute: route))
+        request.httpMethod = method
+        request.timeoutInterval = 20
+        ClickyWorkerConfiguration.applyAuthenticationHeaders(to: &request)
+        if let jsonBody {
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = try? JSONSerialization.data(withJSONObject: jsonBody)
+        }
+        do {
+            let (answerData, response) = try await URLSession.shared.data(for: request)
+            let statusCode = (response as? HTTPURLResponse)?.statusCode ?? 0
+            Self.noteWorkerAnswer(statusCode: statusCode, body: answerData)
+            return (answerData, statusCode)
+        } catch {
+            DottieLog.warning("A request about the account didn't reach the Worker")
+            return nil
         }
     }
 
@@ -166,11 +318,87 @@ final class DottieAccount: ObservableObject {
     /// Called with Worker answers on the busiest paths (beside the version
     /// gate's check). Only the "sign in to keep going" 401 does anything.
     nonisolated static func noteWorkerAnswer(statusCode: Int, body: Data?) {
+        if let planRefusalMessage = DottieAccountPlan.planRefusalMessage(statusCode: statusCode, body: body) {
+            Task { @MainActor in
+                shared.planRefusalMessage = planRefusalMessage
+                DottieLog.notice("The Worker said no because of the plan")
+            }
+            return
+        }
         guard DottieAccountPlan.isSignInRequiredRefusal(statusCode: statusCode, body: body) else { return }
         Task { @MainActor in
             guard !shared.workerAsksForSignIn else { return }
             shared.workerAsksForSignIn = true
             DottieLog.warning("The Worker asks the user to sign in to Dottie")
+            shared.updateSignInRequiredWindow()
         }
+    }
+
+    // MARK: The window that asks for sign-in
+
+    /// Shows the sign-in window while nobody is signed in (once Clerk has
+    /// loaded, so a kept session isn't mistaken for none), and closes it
+    /// once someone is.
+    private func updateSignInRequiredWindow() {
+        let showsWindow = DottieAccountPlan.showsSignInRequiredWindow(
+            canSignIn: canSignIn,
+            isClerkLoaded: isClerkConfigured && Clerk.shared.isLoaded,
+            isSignedIn: isSignedIn,
+            workerAsksForSignIn: workerAsksForSignIn
+        )
+        guard showsWindow else {
+            if isSignedIn { workerAsksForSignIn = false }
+            signInRequiredWindow?.orderOut(nil)
+            signInRequiredWindow = nil
+            return
+        }
+        // The Update Dottie window comes first: an old copy can't sign in anyway.
+        guard DottieMinimumVersionGate.shared.requiredVersion == nil, signInRequiredWindow == nil else { return }
+        NotificationCenter.default.post(name: .clickyDismissPanel, object: nil)
+        // Titled but with no close button: Dottie does nothing until someone signs in.
+        let window = NSWindow(
+            contentRect: CGRect(x: 0, y: 0, width: 400, height: 300),
+            styleMask: [.titled, .fullSizeContentView],
+            backing: .buffered,
+            defer: false
+        )
+        window.titleVisibility = .hidden
+        window.titlebarAppearsTransparent = true
+        window.isMovableByWindowBackground = true
+        window.isReleasedWhenClosed = false
+        window.title = "Sign in to Dottie"
+        window.contentView = NSHostingView(rootView: DottieSignInRequiredView(account: self).fontDesign(.rounded))
+        window.center()
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+        signInRequiredWindow = window
+        DottieLog.notice("Showed the Sign in to Dottie window")
+    }
+}
+
+/// The sign-in window's page: Dottie's face, Sign in and Quit.
+private struct DottieSignInRequiredView: View {
+    @ObservedObject var account: DottieAccount
+
+    var body: some View {
+        VStack(spacing: 16) {
+            DottieEyesBadge(size: 64, cornerRadius: 18)
+            Text("Sign in to Dottie")
+                .dottieTextStyle(.title3)
+                .foregroundColor(DS.Colors.textPrimary)
+            if let lastProblemMessage = account.lastProblemMessage {
+                Text(lastProblemMessage)
+                    .dottieTextStyle(.caption)
+                    .foregroundColor(DS.Colors.textSecondary)
+                    .multilineTextAlignment(.center)
+            }
+            DottieKitButton(title: account.isSigningIn ? "Signing in…" : "Sign in", kind: .primary) {
+                account.signIn()
+            }
+            .disabled(account.isSigningIn)
+            DottieKitButton(title: "Quit Dottie", kind: .plain) { NSApp.terminate(nil) }
+        }
+        .padding(28)
+        .frame(width: 400)
     }
 }

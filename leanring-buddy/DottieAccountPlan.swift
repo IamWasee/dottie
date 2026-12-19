@@ -6,7 +6,8 @@
 //  Wasee 12 Dec: real sign-in): the publishable key a Clerk Frontend API
 //  address stands for, how long a session token can still be sent, the
 //  Authorization header the Worker checks, the name and line shown for the
-//  account, and spotting the Worker's "sign in to keep going" answer.
+//  account, spotting the Worker's "sign in to keep going" answer, the
+//  plan (Free, Pro, Max), paying with Stripe and the Dots' helper keys.
 //  Foundation only, so it can be unit tested. The Clerk side is
 //  DottieAccount.swift; the Worker's is worker/src/clerkAuth.ts.
 //
@@ -106,8 +107,124 @@ nonisolated enum DottieAccountPlan {
     }
 
     /// The short line under the name in the sidebar and Settings.
-    static func accountLine(isSignedIn: Bool) -> String {
-        isSignedIn ? "Free plan" : "Not signed in"
+    static func accountLine(isSignedIn: Bool, plan: AccountPlanName = .free) -> String {
+        isSignedIn ? plan.displayName + " plan" : "Not signed in"
+    }
+
+    // MARK: Plans (worker/src/accounts.ts)
+
+    /// The plans the Worker knows ("free", "pro", "max").
+    enum AccountPlanName: String, CaseIterable {
+        case free
+        case pro
+        case max
+
+        var displayName: String {
+            switch self {
+            case .free: return "Free"
+            case .pro: return "Pro"
+            case .max: return "Max"
+            }
+        }
+    }
+
+    /// What `GET /account` says about the signed-in account.
+    struct AccountSummary: Equatable {
+        var plan: AccountPlanName
+        /// The person pays through Stripe, so Manage plan opens Stripe's portal.
+        var canManageBilling: Bool
+        /// The Worker has Stripe set up, so Upgrade can open Checkout.
+        var paymentsReady: Bool
+        /// When the paid period ends or renews, nil on Free.
+        var periodEndDate: Date?
+    }
+
+    /// Reads `GET /account`'s answer, nil when it isn't one.
+    static func accountSummary(fromAnswer answerData: Data) -> AccountSummary? {
+        guard let answer = try? JSONSerialization.jsonObject(with: answerData) as? [String: Any],
+              let planText = answer["plan"] as? String,
+              let plan = AccountPlanName(rawValue: planText) else { return nil }
+        let subscription = answer["subscription"] as? [String: Any]
+        let periodEndSeconds = subscription?["periodEnd"] as? Double
+        return AccountSummary(
+            plan: plan,
+            canManageBilling: answer["canManageBilling"] as? Bool == true,
+            paymentsReady: answer["paymentsReady"] as? Bool == true,
+            periodEndDate: periodEndSeconds.map { Date(timeIntervalSince1970: $0) }
+        )
+    }
+
+    /// The plans someone on `currentPlan` can move up to.
+    static func upgradeChoices(from currentPlan: AccountPlanName) -> [AccountPlanName] {
+        switch currentPlan {
+        case .free: return [.pro, .max]
+        case .pro: return [.max]
+        case .max: return []
+        }
+    }
+
+    /// The body of `POST /billing/checkout`.
+    static func checkoutRequestBody(plan: AccountPlanName, isYearly: Bool) -> [String: String] {
+        ["plan": plan.rawValue, "period": isYearly ? "yearly" : "monthly"]
+    }
+
+    /// The Stripe page in an answer from /billing/checkout or /billing/portal,
+    /// only when it is Stripe's own https address.
+    static func stripePageURL(fromAnswer answerData: Data) -> URL? {
+        guard let answer = try? JSONSerialization.jsonObject(with: answerData) as? [String: Any],
+              let urlText = answer["url"] as? String,
+              let pageURL = URL(string: urlText),
+              pageURL.scheme == "https",
+              let host = pageURL.host?.lowercased(),
+              host == "stripe.com" || host.hasSuffix(".stripe.com") else { return nil }
+        return pageURL
+    }
+
+    /// The Worker's words when it says no to an ask because of the plan:
+    /// 403 `upgradeRequired` (Free has no helpers) or 429 `planLimitReached`
+    /// (the month is used up). Nil for any other answer.
+    static func planRefusalMessage(statusCode: Int, body: Data?) -> String? {
+        guard statusCode == 403 || statusCode == 429,
+              let body,
+              let answer = try? JSONSerialization.jsonObject(with: body) as? [String: Any],
+              answer["upgradeRequired"] as? Bool == true || answer["planLimitReached"] as? Bool == true else { return nil }
+        return answer["error"] as? String ?? "That needs a bigger plan."
+    }
+
+    // MARK: Helper keys (the Dots can't send a header)
+
+    /// A helper key with less than this left is replaced before a Dot's turn.
+    static let helperKeyRefreshMarginSeconds: TimeInterval = 60 * 60
+
+    /// Whether a new helper key is needed before a Dot's next turn.
+    static func helperKeyNeedsRefresh(expiresAt: Date?, now: Date = Date()) -> Bool {
+        guard let expiresAt else { return true }
+        return expiresAt.timeIntervalSince(now) < helperKeyRefreshMarginSeconds
+    }
+
+    /// What goes after the install id in Gemini CLI's key (":hk=dhk1.…"), or
+    /// "" when there is no key or it has characters the Worker won't read.
+    static func passthroughKeyHelperKeySuffix(helperKey: String?) -> String {
+        guard let helperKey, !helperKey.isEmpty, helperKey.count <= 400,
+              helperKey.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || "._-".contains($0)) }) else { return "" }
+        return ":hk=" + helperKey
+    }
+
+    /// Reads `POST /account/helper-key`'s answer.
+    static func helperKey(fromAnswer answerData: Data) -> (helperKey: String, expiresAt: Date)? {
+        guard let answer = try? JSONSerialization.jsonObject(with: answerData) as? [String: Any],
+              let helperKey = answer["helperKey"] as? String,
+              let expirySeconds = answer["expiresAt"] as? Double,
+              !passthroughKeyHelperKeySuffix(helperKey: helperKey).isEmpty else { return nil }
+        return (helperKey, Date(timeIntervalSince1970: expirySeconds))
+    }
+
+    /// Whether the window that asks the person to sign in shows: only once
+    /// Clerk has loaded (so a kept session isn't mistaken for none) and
+    /// nobody is signed in, or the Worker said so.
+    static func showsSignInRequiredWindow(canSignIn: Bool, isClerkLoaded: Bool, isSignedIn: Bool, workerAsksForSignIn: Bool) -> Bool {
+        guard canSignIn, !isSignedIn else { return false }
+        return isClerkLoaded || workerAsksForSignIn
     }
 
     /// Whether a Worker answer is its "sign in to keep going" refusal

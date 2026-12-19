@@ -373,10 +373,10 @@ struct HomeSpaceRootView: View {
                     .foregroundColor(DS.Colors.textPrimary)
                     .lineLimit(1)
                 HStack(spacing: 6) {
-                    Text(DottieAccountPlan.accountLine(isSignedIn: dottieAccount.isSignedIn))
+                    Text(DottieAccountPlan.accountLine(isSignedIn: dottieAccount.isSignedIn, plan: dottieAccount.plan))
                         .dottieTextStyle(.caption)
                         .foregroundColor(DS.Colors.textTertiary)
-                    if dottieAccount.isSignedIn {
+                    if dottieAccount.isSignedIn, dottieAccount.plan != .max {
                         HomeSidebarUpgradeLink {
                             companionManager.openSettingsWindow(showingGroup: DottieSettingsPage.usageGroupTitle)
                         }

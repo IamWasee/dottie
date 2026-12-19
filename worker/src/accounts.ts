@@ -308,14 +308,16 @@ export class AccountStore {
   async fetch(request: Request): Promise<Response> {
     const storage = this.state.storage;
     const url = new URL(request.url);
+    // The store's own paths, not Worker routes.
+    const storePath = url.pathname;
     const body = request.method === "POST" ? await request.json<Record<string, any>>().catch(() => ({}) as Record<string, any>) : {};
 
-    if (url.pathname === "/owner") {
+    if (storePath === "/owner") {
       if (request.method === "POST" && typeof body.userID === "string") await storage.put("userID", body.userID);
       return jsonResponse({ userID: (await storage.get<string>("userID")) ?? null });
     }
 
-    if (url.pathname === "/billing") {
+    if (storePath === "/billing") {
       if (request.method === "POST") {
         const lastEventAt = (await storage.get<number>("lastEventAt")) ?? 0;
         const eventCreated = Number(body.eventCreated) || 0;
@@ -343,13 +345,13 @@ export class AccountStore {
       await storage.put("month", month);
     }
 
-    if (url.pathname === "/summary") {
+    if (storePath === "/summary") {
       const usedEntries = await storage.list<number>({ prefix: "used:" });
       const used = Object.fromEntries([...usedEntries.entries()].map(([key, value]) => [key.slice("used:".length), value]));
       return jsonResponse({ billing: (await storage.get<AccountBilling>("billing")) ?? { plan: "free" }, used });
     }
 
-    if (url.pathname === "/spend") {
+    if (storePath === "/spend") {
       const dollars = Number(body.dollars);
       if (Number.isFinite(dollars) && dollars > 0) {
         const spentSoFar = (await storage.get<number>("used:dollars")) ?? 0;
@@ -358,7 +360,7 @@ export class AccountStore {
       return jsonResponse({ recorded: true });
     }
 
-    if (url.pathname === "/count") {
+    if (storePath === "/count") {
       const billing = (await storage.get<AccountBilling>("billing")) ?? { plan: "free" };
       const plan: PlanName = isPlanName(body.planOverride) ? body.planOverride : billing.plan;
       const planLimits: PlanLimits = body.limits?.[plan] ?? {};

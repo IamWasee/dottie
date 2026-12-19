@@ -5,8 +5,9 @@
 //  Signing in to Dottie's pure parts (DottieAccountPlan): the publishable
 //  key for a Clerk app, when a session token can still be sent, the header
 //  the Worker reads, the name shown for the account and spotting the
-//  Worker's "sign in to keep going" answer. The Worker's side is tested in
-//  worker/test/clerkAuth.test.ts.
+//  Worker's "sign in to keep going" answer, the plans, Stripe's pages and
+//  the Dots' helper keys. The Worker's side is tested in
+//  worker/test/clerkAuth.test.ts, accountsAndBilling.test.ts and accountJourneys.test.ts.
 //
 
 import Foundation
@@ -112,7 +113,86 @@ struct AccountSignInTests {
 
     @Test func theLineUnderTheNameSaysWhetherSignedIn() {
         #expect(DottieAccountPlan.accountLine(isSignedIn: true) == "Free plan")
-        #expect(DottieAccountPlan.accountLine(isSignedIn: false) == "Not signed in")
+        #expect(DottieAccountPlan.accountLine(isSignedIn: true, plan: .pro) == "Pro plan")
+        #expect(DottieAccountPlan.accountLine(isSignedIn: true, plan: .max) == "Max plan")
+        #expect(DottieAccountPlan.accountLine(isSignedIn: false, plan: .max) == "Not signed in")
+    }
+
+    // MARK: - Plans and paying
+
+    @Test func theAccountAnswerIsRead() {
+        let answer = Data(#"{"plan":"pro","month":"2026-12","used":{"chat":3},"limits":{"helpers":null},"subscription":{"status":"active","periodEnd":1800000000},"canManageBilling":true,"paymentsReady":true}"#.utf8)
+        #expect(DottieAccountPlan.accountSummary(fromAnswer: answer) == DottieAccountPlan.AccountSummary(
+            plan: .pro, canManageBilling: true, paymentsReady: true, periodEndDate: Date(timeIntervalSince1970: 1_800_000_000)
+        ))
+        let freeAnswer = Data(#"{"plan":"free","subscription":null,"canManageBilling":false,"paymentsReady":false}"#.utf8)
+        #expect(DottieAccountPlan.accountSummary(fromAnswer: freeAnswer)?.periodEndDate == nil)
+        #expect(DottieAccountPlan.accountSummary(fromAnswer: Data(#"{"plan":"gold"}"#.utf8)) == nil)
+        #expect(DottieAccountPlan.accountSummary(fromAnswer: Data("not json".utf8)) == nil)
+    }
+
+    @Test func eachPlanCanMoveUpOnly() {
+        #expect(DottieAccountPlan.upgradeChoices(from: .free) == [.pro, .max])
+        #expect(DottieAccountPlan.upgradeChoices(from: .pro) == [.max])
+        #expect(DottieAccountPlan.upgradeChoices(from: .max).isEmpty)
+        #expect(DottieAccountPlan.checkoutRequestBody(plan: .max, isYearly: true) == ["plan": "max", "period": "yearly"])
+        #expect(DottieAccountPlan.checkoutRequestBody(plan: .pro, isYearly: false) == ["plan": "pro", "period": "monthly"])
+    }
+
+    @Test func onlyStripesOwnPagesAreOpened() {
+        #expect(DottieAccountPlan.stripePageURL(fromAnswer: Data(#"{"url":"https://checkout.stripe.com/c/pay/cs_1"}"#.utf8))?.host == "checkout.stripe.com")
+        #expect(DottieAccountPlan.stripePageURL(fromAnswer: Data(#"{"url":"https://billing.stripe.com/p/session/x"}"#.utf8)) != nil)
+        #expect(DottieAccountPlan.stripePageURL(fromAnswer: Data(#"{"url":"https://stripe.com.evil.example/x"}"#.utf8)) == nil)
+        #expect(DottieAccountPlan.stripePageURL(fromAnswer: Data(#"{"url":"http://checkout.stripe.com/x"}"#.utf8)) == nil)
+        #expect(DottieAccountPlan.stripePageURL(fromAnswer: Data(#"{"error":"Payments aren't set up yet."}"#.utf8)) == nil)
+    }
+
+    @Test func thePlansRefusalsAreSpotted() {
+        let upgrade = Data(#"{"error":"Helper work comes with Pro and Max.","upgradeRequired":true}"#.utf8)
+        let limit = Data(#"{"error":"That's this month's questions.","planLimitReached":true}"#.utf8)
+        #expect(DottieAccountPlan.planRefusalMessage(statusCode: 403, body: upgrade) == "Helper work comes with Pro and Max.")
+        #expect(DottieAccountPlan.planRefusalMessage(statusCode: 429, body: limit) == "That's this month's questions.")
+        #expect(DottieAccountPlan.planRefusalMessage(statusCode: 429, body: Data(#"{"planLimitReached":true}"#.utf8)) == "That needs a bigger plan.")
+        #expect(DottieAccountPlan.planRefusalMessage(statusCode: 429, body: Data(#"{"error":"Too many requests."}"#.utf8)) == nil)
+        #expect(DottieAccountPlan.planRefusalMessage(statusCode: 401, body: upgrade) == nil)
+        #expect(DottieAccountPlan.planRefusalMessage(statusCode: 403, body: nil) == nil)
+    }
+
+    // MARK: - The Dots' helper key
+
+    @Test func aHelperKeyIsReplacedWithAnHourLeft() {
+        let now = Date(timeIntervalSince1970: 1_000_000)
+        #expect(DottieAccountPlan.helperKeyNeedsRefresh(expiresAt: nil, now: now))
+        #expect(DottieAccountPlan.helperKeyNeedsRefresh(expiresAt: now.addingTimeInterval(59 * 60), now: now))
+        #expect(!DottieAccountPlan.helperKeyNeedsRefresh(expiresAt: now.addingTimeInterval(61 * 60), now: now))
+    }
+
+    @Test func theHelperKeyGoesInGeminiCLIsKeyOnlyWhenItIsClean() {
+        #expect(DottieAccountPlan.passthroughKeyHelperKeySuffix(helperKey: "dhk1.dXNlcg.1800000000.abc_-") == ":hk=dhk1.dXNlcg.1800000000.abc_-")
+        #expect(DottieAccountPlan.passthroughKeyHelperKeySuffix(helperKey: nil) == "")
+        #expect(DottieAccountPlan.passthroughKeyHelperKeySuffix(helperKey: "") == "")
+        #expect(DottieAccountPlan.passthroughKeyHelperKeySuffix(helperKey: "dhk1:bad") == "")
+        #expect(DottieAccountPlan.passthroughKeyHelperKeySuffix(helperKey: "dhk1.é") == "")
+        #expect(DottieAccountPlan.passthroughKeyHelperKeySuffix(helperKey: String(repeating: "a", count: 401)) == "")
+    }
+
+    @Test func theHelperKeyAnswerIsRead() {
+        let answer = Data(#"{"helperKey":"dhk1.dXNlcg.1800000000.abc","expiresAt":1800000000}"#.utf8)
+        let helperKey = DottieAccountPlan.helperKey(fromAnswer: answer)
+        #expect(helperKey?.helperKey == "dhk1.dXNlcg.1800000000.abc")
+        #expect(helperKey?.expiresAt == Date(timeIntervalSince1970: 1_800_000_000))
+        #expect(DottieAccountPlan.helperKey(fromAnswer: Data(#"{"helperKey":"a:b","expiresAt":1}"#.utf8)) == nil)
+        #expect(DottieAccountPlan.helperKey(fromAnswer: Data(#"{"error":"Helpers can't sign in yet."}"#.utf8)) == nil)
+    }
+
+    // MARK: - The sign-in window
+
+    @Test func theSignInWindowShowsOnlyOnceClerkKnowsNobodyIsSignedIn() {
+        #expect(DottieAccountPlan.showsSignInRequiredWindow(canSignIn: true, isClerkLoaded: true, isSignedIn: false, workerAsksForSignIn: false))
+        #expect(!DottieAccountPlan.showsSignInRequiredWindow(canSignIn: true, isClerkLoaded: false, isSignedIn: false, workerAsksForSignIn: false))
+        #expect(DottieAccountPlan.showsSignInRequiredWindow(canSignIn: true, isClerkLoaded: false, isSignedIn: false, workerAsksForSignIn: true))
+        #expect(!DottieAccountPlan.showsSignInRequiredWindow(canSignIn: true, isClerkLoaded: true, isSignedIn: true, workerAsksForSignIn: true))
+        #expect(!DottieAccountPlan.showsSignInRequiredWindow(canSignIn: false, isClerkLoaded: true, isSignedIn: false, workerAsksForSignIn: true))
     }
 
     // MARK: - The Worker asking for sign-in

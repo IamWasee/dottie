@@ -326,7 +326,7 @@ private struct DottieSettingsAccountRow: View {
                         .dottieTextStyle(.bodyEmphasised)
                         .foregroundColor(DS.Colors.textPrimary)
                         .lineLimit(1)
-                    Text(DottieAccountPlan.accountLine(isSignedIn: dottieAccount.isSignedIn))
+                    Text(DottieAccountPlan.accountLine(isSignedIn: dottieAccount.isSignedIn, plan: dottieAccount.plan))
                         .dottieTextStyle(.caption)
                         .foregroundColor(DS.Colors.textTertiary)
                 }
@@ -502,23 +502,52 @@ private struct DottieSettingsLinkRow: View {
     }
 }
 
-/// Usage and plan's top card: the plan and the way to upgrade. Plans and
-/// payment arrive with Dottie accounts (the accounts plan), so Upgrade
-/// is shown but can't be pressed yet.
+/// Usage and plan's top card: the plan, Get Pro / Get Max (Stripe's
+/// Checkout in the browser, monthly or yearly) and Manage plan (Stripe's
+/// portal) for someone who pays (DottieAccount, worker/src/stripeBilling.ts).
 private struct DottieSettingsPlanCard: View {
+    @ObservedObject private var dottieAccount = DottieAccount.shared
+    @State private var billingPeriodIndex = 0
+
     var body: some View {
         DottieSettingsFormGroup {
             DottieSettingsFormRow(
-                label: "Free plan",
-                detail: "Pro and Max plans open when Dottie accounts arrive.",
+                label: DottieAccountPlan.accountLine(isSignedIn: dottieAccount.isSignedIn, plan: dottieAccount.plan),
+                detail: planDetail,
                 labelStyle: .headline
             ) {
-                DottieKitButton(title: "Upgrade", kind: .primary, action: {})
-                    .disabled(true)
-                    .opacity(0.5)
-                    .help("Plans open when Dottie accounts arrive")
+                if dottieAccount.accountSummary?.canManageBilling == true {
+                    DottieKitButton(title: "Manage plan", kind: .secondary) {
+                        dottieAccount.openBillingPortal()
+                    }
+                    .disabled(dottieAccount.isOpeningBilling)
+                }
+            }
+            let upgradeChoices = DottieAccountPlan.upgradeChoices(from: dottieAccount.plan)
+            if dottieAccount.isSignedIn, !upgradeChoices.isEmpty, dottieAccount.accountSummary?.canManageBilling != true {
+                DottieDivider()
+                DottieSettingsFormRow(label: "Upgrade") {
+                    HStack(spacing: 8) {
+                        DottieSegmentedControl(segmentTitles: ["Monthly", "Yearly"], selectedSegmentIndex: $billingPeriodIndex)
+                        ForEach(upgradeChoices, id: \.self) { upgradePlan in
+                            DottieKitButton(title: "Get " + upgradePlan.displayName, kind: upgradePlan == upgradeChoices.first ? .primary : .secondary) {
+                                dottieAccount.openCheckout(for: upgradePlan, isYearly: billingPeriodIndex == 1)
+                            }
+                            .disabled(dottieAccount.isOpeningBilling || dottieAccount.accountSummary?.paymentsReady != true)
+                        }
+                    }
+                }
             }
         }
+    }
+
+    private var planDetail: String? {
+        if let lastProblemMessage = dottieAccount.lastProblemMessage { return lastProblemMessage }
+        if let planRefusalMessage = dottieAccount.planRefusalMessage { return planRefusalMessage }
+        if let periodEndDate = dottieAccount.accountSummary?.periodEndDate {
+            return "Renews " + periodEndDate.formatted(date: .abbreviated, time: .omitted)
+        }
+        return nil
     }
 }
 
@@ -535,7 +564,7 @@ private struct DottieSettingsAccountHeader: View {
                     Text(dottieAccount.displayName)
                         .dottieTextStyle(.title3)
                         .foregroundColor(DS.Colors.textPrimary)
-                    Text(dottieAccount.isSignedIn ? "Free plan" : "This Mac · Not signed in")
+                    Text(dottieAccount.isSignedIn ? DottieAccountPlan.accountLine(isSignedIn: true, plan: dottieAccount.plan) : "This Mac · Not signed in")
                         .dottieTextStyle(.body)
                         .foregroundColor(DS.Colors.textSecondary)
                 }
@@ -550,7 +579,7 @@ private struct DottieSettingsAccountHeader: View {
                     DottieDivider()
                 }
                 DottieSettingsFormRow(label: "Plan") {
-                    Text("Free")
+                    Text(dottieAccount.plan.displayName)
                         .dottieTextStyle(.body)
                         .foregroundColor(DS.Colors.textSecondary)
                 }

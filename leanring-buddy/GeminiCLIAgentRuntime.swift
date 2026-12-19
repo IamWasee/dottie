@@ -184,6 +184,9 @@ final class GeminiCLIAgentRuntime {
         guard ClickyWorkerConfiguration.isWorkerConfigured else {
             throw GeminiCLIAgentRuntimeError.workerNotConfigured
         }
+        // The Dot signs in with a helper key in its "API key"; a new one is
+        // fetched only when the one in hand has less than an hour left.
+        await DottieAccount.shared.refreshHelperKeyIfNeeded()
 
         let agentProcess = Process()
         agentProcess.executableURL = geminiExecutableURL

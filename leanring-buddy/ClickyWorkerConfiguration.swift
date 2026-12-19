@@ -124,10 +124,12 @@ enum ClickyWorkerConfiguration {
     /// What Gemini CLI and the Gemini passthrough send as their "API key":
     /// the shared secret (any placeholder works without one) with the
     /// install id after it. The Worker checks the first part, counts under
-    /// the second, and swaps in the real key. This copy's version goes on
-    /// the end for the minimum version gate.
+    /// the second, and swaps in the real key. The signed-in user's helper
+    /// key comes next (Gemini CLI can't send a sign-in header), and this
+    /// copy's version goes on the end for the minimum version gate.
     static var passthroughAPIKey: String {
         (appSharedSecret ?? "clicky-worker") + ":" + installIdentifier
+            + DottieAccount.passthroughKeyHelperKeySuffix
             + DottieMinimumVersionPlan.passthroughKeySuffix(versionToSend: DottieMinimumVersionGate.versionToSend)
     }
 
