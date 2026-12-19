@@ -13,7 +13,7 @@
 //  Sign-in is required (Wasee, 19 Dec): while nobody is signed in a window
 //  that can't be closed asks for it. The account's plan (Free, Pro, Max)
 //  comes from the Worker's GET /account; Upgrade and Manage plan open
-//  Stripe's own pages in the browser (worker/src/stripeBilling.ts). The
+//  Paddle's checkout and portal in the browser (worker/src/paddleBilling.ts). The
 //  Dots can't send a header, so they get a helper key from the Worker that
 //  rides in Gemini CLI's key (ClickyWorkerConfiguration.passthroughAPIKey).
 //
@@ -40,7 +40,7 @@ final class DottieAccount: ObservableObject {
     @Published private(set) var workerAsksForSignIn = false
     /// The signed-in account's plan and billing, from the Worker; nil until read.
     @Published private(set) var accountSummary: DottieAccountPlan.AccountSummary?
-    /// Waiting for Stripe's Checkout or portal page.
+    /// Waiting for the checkout or portal page.
     @Published private(set) var isOpeningBilling = false
     /// The last time the Worker said no because of the plan, in its own words.
     @Published private(set) var planRefusalMessage: String?
@@ -280,21 +280,21 @@ final class DottieAccount: ObservableObject {
         DottieFeatureUse.refusalMessage(kind: .pictures, used: Double(picturesKept), limit: useAndLimit(of: .pictures).limit, planName: plan.displayName)
     }
 
-    /// Opens Stripe's Checkout for a plan in the browser (or the portal for
+    /// Opens the checkout for a plan in the browser (or Paddle's portal for
     /// someone who already pays).
     func openCheckout(for upgradePlan: DottieAccountPlan.AccountPlanName, isYearly: Bool) {
-        openStripePage(
+        openPaymentPage(
             route: "/billing/checkout",
             body: DottieAccountPlan.checkoutRequestBody(plan: upgradePlan, isYearly: isYearly)
         )
     }
 
-    /// Opens Stripe's page to change plan, card or cancel.
+    /// Opens Paddle's page to change plan, card or cancel.
     func openBillingPortal() {
-        openStripePage(route: "/billing/portal", body: nil)
+        openPaymentPage(route: "/billing/portal", body: nil)
     }
 
-    private func openStripePage(route: String, body: [String: String]?) {
+    private func openPaymentPage(route: String, body: [String: String]?) {
         guard !isOpeningBilling else { return }
         isOpeningBilling = true
         lastProblemMessage = nil
@@ -304,13 +304,14 @@ final class DottieAccount: ObservableObject {
                 lastProblemMessage = "Couldn't reach Dottie's server. Try again."
                 return
             }
-            guard statusCode == 200, let stripePageURL = DottieAccountPlan.stripePageURL(fromAnswer: answerData) else {
+            let workerHost = ClickyWorkerConfiguration.url(forRoute: "/").host
+            guard statusCode == 200, let paymentPageURL = DottieAccountPlan.paymentPageURL(fromAnswer: answerData, workerHost: workerHost) else {
                 let answer = try? JSONSerialization.jsonObject(with: answerData) as? [String: Any]
                 lastProblemMessage = answer?["error"] as? String ?? "Payments didn't open. Try again."
-                DottieLog.warning("Stripe's page didn't open")
+                DottieLog.warning("The payment page didn't open")
                 return
             }
-            NSWorkspace.shared.open(stripePageURL)
+            NSWorkspace.shared.open(paymentPageURL)
         }
     }
 

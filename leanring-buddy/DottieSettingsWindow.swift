@@ -502,9 +502,9 @@ private struct DottieSettingsLinkRow: View {
     }
 }
 
-/// Usage and plan's top card: the plan, Get Pro / Get Max (Stripe's
-/// Checkout in the browser, monthly or yearly) and Manage plan (Stripe's
-/// portal) for someone who pays (DottieAccount, worker/src/stripeBilling.ts).
+/// Usage and plan's top card: the plan, Get Pro / Get Max (Paddle's
+/// checkout in the browser, monthly or yearly) and Manage plan (Paddle's
+/// customer portal) for someone who pays (DottieAccount, worker/src/paddleBilling.ts).
 private struct DottieSettingsPlanCard: View {
     @ObservedObject private var dottieAccount = DottieAccount.shared
     @State private var billingPeriodIndex = 0

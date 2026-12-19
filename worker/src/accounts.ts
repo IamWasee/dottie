@@ -2,7 +2,7 @@
  * Accounts and plans (Wasee, 19 Dec: "make sign in required and then add
  * account types, free, pro, max"). Each signed-in Clerk user has one
  * AccountStore Durable Object holding their plan (Free, Pro or Max, set by
- * Stripe's webhook, stripeBilling.ts), their Stripe customer and this
+ * Paddle's webhook, paddleBilling.ts), their Paddle customer and this
  * month's use per area. Limits are per month (Wasee, 4 Dec: monthly caps,
  * no daily cap blocking first) and come from PLAN_MONTHLY_LIMITS:
  *
@@ -138,7 +138,7 @@ export interface AccountSettings {
   ACCOUNT_STORE?: DurableObjectNamespace;
   /** "free:helpers=0;pro:chat=20000;max:": limits per plan and month. */
   PLAN_MONTHLY_LIMITS?: string;
-  /** "user_abc=max,user_def=pro": plans set by hand (the owner, testers), over what Stripe says. */
+  /** "user_abc=max,user_def=pro": plans set by hand (the owner, testers), over what Paddle says. */
   ACCOUNT_PLAN_OVERRIDES?: string;
   /** Comma-separated install ids that are never limited (the owner's Macs). */
   UNLIMITED_INSTALL_IDS?: string;
@@ -369,7 +369,7 @@ export async function recordAccountSpend(userID: string, dollars: number, settin
   }
 }
 
-/** What an account's store holds about its plan and Stripe. */
+/** What an account's store holds about its plan and Paddle. */
 export interface AccountBilling {
   plan: PlanName;
   customerID?: string;
@@ -379,14 +379,14 @@ export interface AccountBilling {
   periodEnd?: number;
 }
 
-/** The plan and Stripe details of one user (no counting). */
+/** The plan and Paddle details of one user (no counting). */
 export async function accountBilling(userID: string, settings: AccountSettings): Promise<AccountBilling | undefined> {
   const store = accountStore(settings, `user:${userID}`);
   if (!store) return undefined;
   return (await store.fetch("https://account/billing")).json<AccountBilling>();
 }
 
-/** Writes an account's billing (the Stripe webhook); `eventCreated` keeps an older event from undoing a newer one. */
+/** Writes an account's billing (the Paddle webhook); `eventCreated` keeps an older event from undoing a newer one. */
 export async function updateAccountBilling(userID: string, change: Partial<AccountBilling>, eventCreated: number, settings: AccountSettings): Promise<boolean> {
   const store = accountStore(settings, `user:${userID}`);
   if (!store) return false;
@@ -394,7 +394,7 @@ export async function updateAccountBilling(userID: string, change: Partial<Accou
   return (await answer.json<{ updated: boolean }>()).updated;
 }
 
-/** Remembers which user a Stripe customer belongs to, so an event that names only the customer finds them. */
+/** Remembers which user a Paddle customer belongs to, so an event that names only the customer finds them. */
 export async function rememberCustomer(customerID: string, userID: string, settings: AccountSettings): Promise<void> {
   await accountStore(settings, `customer:${customerID}`)?.fetch("https://account/owner", { method: "POST", body: JSON.stringify({ userID }) });
 }
@@ -432,7 +432,7 @@ export async function accountResponse(request: Request, userID: string, settings
 }
 
 /**
- * One store per account (`user:<clerk id>`) and one per Stripe customer
+ * One store per account (`user:<clerk id>`) and one per Paddle customer
  * (`customer:<id>`, just the user it belongs to).
  */
 export class AccountStore {
@@ -470,7 +470,7 @@ export class AccountStore {
       return jsonResponse((await storage.get<AccountBilling>("billing")) ?? { plan: "free" });
     }
 
-    // A new month starts every count again; the plan and Stripe stay.
+    // A new month starts every count again; the plan and Paddle stay.
     const month = typeof body.month === "string" ? body.month : (url.searchParams.get("month") ?? "");
     if (month && (await storage.get<string>("month")) !== month) {
       const staleKeys = [...(await storage.list({ prefix: "used:" })).keys()];

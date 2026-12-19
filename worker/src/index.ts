@@ -91,19 +91,21 @@ export interface Env {
   CLERK_SECRET_KEY?: string;
   /** The Pre-ship check's key (x-dottie-service-key): counts as signed in, with no plan limits. */
   DOTTIE_SERVICE_KEY?: string;
-  /** Each account's plan, Stripe customer and month (accounts.ts); absent in a setup without it, and then nothing is counted. */
+  /** Each account's plan, Paddle customer and month (accounts.ts); absent in a setup without it, and then nothing is counted. */
   ACCOUNT_STORE?: DurableObjectNamespace;
   /** "free:helpers=0;pro:chat=20000,dollars=15;max:": limits per plan and month. */
   PLAN_MONTHLY_LIMITS?: string;
   /** Secret: comma-separated emails whose accounts are never limited (the owner's). */
   TALK_BUDGET_WEIGHT?: string;
   UNLIMITED_ACCOUNT_EMAILS?: string;
-  /** "user_abc=max": plans set by hand, over what Stripe says. */
+  /** "user_abc=max": plans set by hand, over what Paddle says. */
   ACCOUNT_PLAN_OVERRIDES?: string;
-  /** Stripe (stripeBilling.ts): the secret key, the webhook's signing secret and the price ids. */
-  STRIPE_SECRET_KEY?: string;
-  STRIPE_WEBHOOK_SECRET?: string;
-  STRIPE_PRICES?: string;
+  /** Paddle (paddleBilling.ts): the API key and the webhook's secret key (secrets), Paddle.js's client token, the price ids and an optional website checkout page. */
+  PADDLE_API_KEY?: string;
+  PADDLE_WEBHOOK_SECRET?: string;
+  PADDLE_CLIENT_TOKEN?: string;
+  PADDLE_PRICES?: string;
+  PADDLE_CHECKOUT_PAGE?: string;
 }
 
 /**
@@ -205,7 +207,7 @@ import { type AnswerSpend, JEV_DOLLARS_PER_ANSWER, costCategoryKey, installSpend
 import { configuredMinimumVersion, updateRequiredRefusal } from "./appVersion";
 import { signedInAccount, type ClerkSession } from "./clerkAuth";
 import { accountResponse, helperKeyResponse, planRefusal, recordAccountSpend } from "./accounts";
-import { billingDonePage, billingPortalResponse, checkoutResponse, handleStripeWebhook, paymentsReady } from "./stripeBilling";
+import { billingDonePage, billingPayPage, billingPortalResponse, checkoutResponse, handlePaddleWebhook, paymentsReady } from "./paddleBilling";
 export { PhoneRelay } from "./phoneRelay";
 export { AccountStore } from "./accounts";
 export { InstallUsage } from "./usageLimits";
@@ -247,16 +249,17 @@ export default {
       }
     }
 
-    // Stripe's webhook carries its own signature; the page after paying is for a browser.
-    if (request.method === "POST" && url.pathname === "/stripe/webhook") {
+    // Paddle's webhook carries its own signature; the checkout page and the page after paying are for a browser.
+    if (request.method === "POST" && url.pathname === "/paddle/webhook") {
       try {
-        return await handleStripeWebhook(request, env);
+        return await handlePaddleWebhook(request, env);
       } catch (error) {
-        console.error(`[/stripe/webhook] Unhandled error:`, error);
+        console.error(`[/paddle/webhook] Unhandled error:`, error);
         return jsonResponse({ error: SERVER_ERROR_MESSAGE }, 500);
       }
     }
     if (request.method === "GET" && url.pathname === "/billing/done") return billingDonePage(url);
+    if (request.method === "GET" && url.pathname === "/billing/pay") return billingPayPage(url, env);
 
     // Telegram's webhook for Dottie's phone bot carries its own secret.
     if (url.pathname === "/telegram/webhook") {
@@ -370,7 +373,7 @@ async function limitsRefusal(request: Request, url: URL, env: Env, session: Cler
 
 /**
  * The routes about the signed-in account: its plan and month (GET
- * /account), the Dots' helper key, and paying with Stripe. Undefined for
+ * /account), the Dots' helper key, and paying with Paddle. Undefined for
  * any other route.
  */
 async function answerAccountRoute(request: Request, url: URL, env: Env, session: ClerkSession | undefined): Promise<Response | undefined> {
@@ -384,7 +387,7 @@ async function answerAccountRoute(request: Request, url: URL, env: Env, session:
   if (url.pathname === "/account") return await accountResponse(request, userID, env, paymentsReady(env));
   if (url.pathname === "/account/helper-key") return await helperKeyResponse(userID, env);
   if (url.pathname === "/billing/checkout") return await checkoutResponse(request, url, userID, env);
-  return await billingPortalResponse(url, userID, env);
+  return await billingPortalResponse(userID, env);
 }
 
 /**

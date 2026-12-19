@@ -24,7 +24,7 @@ import {
   spendBar,
   talkBudgetWeight,
 } from "../src/accounts";
-import { billingDonePage, billingPortalResponse, checkoutResponse, handleStripeWebhook, isGenuineStripeEvent, paymentsReady, planForPrice, planForSubscription, stripeForm, stripePrices } from "../src/stripeBilling";
+import { billingDonePage, billingPayPage, billingPortalResponse, checkoutResponse, handlePaddleWebhook, isGenuinePaddleEvent, paddleAPIBase, paddlePrices, paymentsReady, planForPrice, planForSubscription, type BillingSettings } from "../src/paddleBilling";
 import { signedInAccount } from "../src/clerkAuth";
 import { splitPassthroughKey } from "../src/usageLimits";
 import { fakeFetch, jsonAnswer } from "./helpers";
@@ -32,7 +32,9 @@ import { fakeFetch, jsonAnswer } from "./helpers";
 const deployedLimits = (workerBindings as unknown as Env).PLAN_MONTHLY_LIMITS;
 
 const ACCOUNT_STORE = (workerBindings as unknown as Env).ACCOUNT_STORE!;
-const PRICES = "pro_monthly=price_pro_m,pro_yearly=price_pro_y,max_monthly=price_max_m,max_yearly=price_max_y";
+const PRICES = "pro_monthly=pri_pro_m,pro_yearly=pri_pro_y,max_monthly=pri_max_m,max_yearly=pri_max_y";
+const API_KEY = "pdl_sdbx_apikey_unit";
+const CLIENT_TOKEN = "test_unitclienttoken";
 let storeNumber = 0;
 const freshUser = () => `user_unit_${(storeNumber += 1)}_${Date.now()}`;
 
@@ -42,12 +44,12 @@ const brokenStore = {
   get: () => ({ fetch: async () => { throw new Error("store unreachable"); } }),
 } as unknown as DurableObjectNamespace;
 
-async function webhookRequest(event: unknown, secret = "whsec_unit", signedAt = Math.floor(Date.now() / 1000)): Promise<Request> {
+async function webhookRequest(event: unknown, secret = "pdl_ntfset_unit", signedAt = Math.floor(Date.now() / 1000)): Promise<Request> {
   const payload = typeof event === "string" ? event : JSON.stringify(event);
   const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
-  const signature = new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(`${signedAt}.${payload}`)));
+  const signature = new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(`${signedAt}:${payload}`)));
   const hex = [...signature].map((byte) => byte.toString(16).padStart(2, "0")).join("");
-  return new Request("https://worker.test/stripe/webhook", { method: "POST", headers: { "stripe-signature": `t=${signedAt},v1=${hex}` }, body: payload });
+  return new Request("https://worker.test/paddle/webhook", { method: "POST", headers: { "paddle-signature": `ts=${signedAt};h1=${hex}` }, body: payload });
 }
 
 beforeEach(() => {
@@ -182,57 +184,103 @@ describe("each account's month", () => {
   });
 });
 
-describe("Stripe settings", () => {
-  it("reads only Dottie's four prices", () => {
-    expect([...stripePrices("pro_monthly=price_1, max_yearly=price_2, team_monthly=price_3, pro_yearly=prod_4")]).toEqual([["pro_monthly", "price_1"], ["max_yearly", "price_2"]]);
-    expect(planForPrice("price_2", "max_yearly=price_2")).toBe("max");
-    expect(planForPrice("price_9", "max_yearly=price_2")).toBeUndefined();
+describe("Paddle settings", () => {
+  it("reads only Dottie's four prices and picks sandbox or live by the key", () => {
+    expect([...paddlePrices("pro_monthly=pri_1, max_yearly=pri_2, team_monthly=pri_3, pro_yearly=price_4")]).toEqual([["pro_monthly", "pri_1"], ["max_yearly", "pri_2"]]);
+    expect(paddlePrices(undefined).size).toBe(0);
+    expect(planForPrice("pri_2", "max_yearly=pri_2")).toBe("max");
+    expect(planForPrice("pri_9", "max_yearly=pri_2")).toBeUndefined();
     expect(planForPrice(undefined, PRICES)).toBeUndefined();
-    expect(paymentsReady({ STRIPE_SECRET_KEY: "sk", STRIPE_PRICES: PRICES })).toBe(true);
-    expect(paymentsReady({ STRIPE_SECRET_KEY: "sk" })).toBe(false);
-    expect(stripeForm({ a: 1, "b[c]": "d e", skipped: undefined })).toBe("a=1&b%5Bc%5D=d+e");
+    expect(paymentsReady({ PADDLE_API_KEY: API_KEY, PADDLE_CLIENT_TOKEN: CLIENT_TOKEN, PADDLE_PRICES: PRICES })).toBe(true);
+    expect(paymentsReady({ PADDLE_API_KEY: API_KEY, PADDLE_PRICES: PRICES })).toBe(false);
+    expect(paymentsReady({ PADDLE_API_KEY: API_KEY, PADDLE_CLIENT_TOKEN: CLIENT_TOKEN })).toBe(false);
+    expect(paddleAPIBase("pdl_sdbx_apikey_x")).toBe("https://sandbox-api.paddle.com");
+    expect(paddleAPIBase("pdl_live_apikey_x")).toBe("https://api.paddle.com");
   });
 
-  it("gives a plan only to a paid subscription with a known price", () => {
-    const subscription = (status: string, priceID = "price_max_m") => ({ status, items: { data: [{ price: { id: priceID } }] } });
-    expect(planForSubscription(subscription("active"), "customer.subscription.updated", PRICES)).toBe("max");
-    expect(planForSubscription(subscription("past_due"), "customer.subscription.updated", PRICES)).toBe("max");
-    expect(planForSubscription(subscription("unpaid"), "customer.subscription.updated", PRICES)).toBe("free");
-    expect(planForSubscription(subscription("active", "price_other"), "customer.subscription.updated", PRICES)).toBe("free");
-    expect(planForSubscription(subscription("active"), "customer.subscription.deleted", PRICES)).toBe("free");
+  it("gives a plan only to a paid subscription with a known, active price", () => {
+    const subscription = (status: string, items: unknown = [{ status: "active", price: { id: "pri_max_m" } }]) => ({ status, items });
+    expect(planForSubscription(subscription("active"), PRICES)).toBe("max");
+    expect(planForSubscription(subscription("trialing"), PRICES)).toBe("max");
+    expect(planForSubscription(subscription("past_due"), PRICES)).toBe("max");
+    expect(planForSubscription(subscription("paused"), PRICES)).toBe("free");
+    expect(planForSubscription(subscription("canceled"), PRICES)).toBe("free");
+    expect(planForSubscription(subscription("active", [{ status: "active", price: { id: "pri_other" } }]), PRICES)).toBe("free");
+    expect(planForSubscription(subscription("active", [{ status: "inactive", price: { id: "pri_max_m" } }, { status: "active", price_id: "pri_pro_y" }]), PRICES)).toBe("pro");
+    expect(planForSubscription(subscription("active", null), PRICES)).toBe("free");
   });
 });
 
-describe("Checkout and the billing portal", () => {
+describe("Checkout and the customer portal", () => {
   const checkout = (body: unknown) => new Request("https://worker.test/billing/checkout", { method: "POST", body: JSON.stringify(body) });
+  const ready = { ACCOUNT_STORE, PADDLE_API_KEY: API_KEY, PADDLE_CLIENT_TOKEN: CLIENT_TOKEN, PADDLE_PRICES: PRICES };
 
   it("says payments aren't set up, or asks for a real plan", async () => {
     const url = new URL("https://worker.test/billing/checkout");
     expect((await checkoutResponse(checkout({ plan: "pro" }), url, "u", {})).status).toBe(503);
-    expect((await checkoutResponse(checkout({ plan: "pro" }), url, "u", { STRIPE_SECRET_KEY: "sk" })).status).toBe(503);
-    expect((await checkoutResponse(checkout({ plan: "gold" }), url, "u", { STRIPE_SECRET_KEY: "sk", STRIPE_PRICES: PRICES })).status).toBe(400);
-    expect((await billingPortalResponse(url, "u", {})).status).toBe(503);
+    expect((await checkoutResponse(checkout({ plan: "pro" }), url, "u", { PADDLE_API_KEY: API_KEY })).status).toBe(503);
+    expect((await checkoutResponse(checkout({ plan: "pro" }), url, "u", { PADDLE_API_KEY: API_KEY, PADDLE_CLIENT_TOKEN: CLIENT_TOKEN })).status).toBe(503);
+    expect((await checkoutResponse(checkout({ plan: "gold" }), url, "u", ready)).status).toBe(400);
+    expect((await billingPortalResponse("u", {})).status).toBe(503);
   });
 
-  it("asks Stripe for a yearly Max checkout, and says so when Stripe fails", async () => {
-    const settings = { ACCOUNT_STORE, STRIPE_SECRET_KEY: "sk", STRIPE_PRICES: PRICES };
+  it("makes a transaction for a yearly Max and sends the app to the pay page, and says so when Paddle fails", async () => {
     const url = new URL("https://worker.test/billing/checkout");
-    const calls = fakeFetch([["checkout/sessions", jsonAnswer({ url: "https://checkout.stripe.com/x" })]]);
-    expect(await (await checkoutResponse(checkout({ plan: "max", period: "yearly" }), url, freshUser(), settings)).json()).toEqual({ url: "https://checkout.stripe.com/x" });
-    expect(new URLSearchParams(calls[0].bodyText).get("line_items[0][price]")).toBe("price_max_y");
-    fakeFetch([["checkout/sessions", new Response("no", { status: 500 })]]);
-    expect((await checkoutResponse(checkout({ plan: "pro" }), url, freshUser(), settings)).status).toBe(502);
+    const userID = freshUser();
+    const calls = fakeFetch([["sandbox-api.paddle.com/transactions", jsonAnswer({ data: { id: "txn_01abcdefghij" } })]]);
+    expect(await (await checkoutResponse(checkout({ plan: "max", period: "yearly" }), url, userID, ready)).json()).toEqual({ url: "https://worker.test/billing/pay?transaction=txn_01abcdefghij" });
+    expect(JSON.parse(calls[0].bodyText)).toEqual({ items: [{ price_id: "pri_max_y", quantity: 1 }], custom_data: { userID } });
+    expect(calls[0].headers.get("authorization")).toBe(`Bearer ${API_KEY}`);
+    fakeFetch([["/transactions", new Response("no", { status: 500 })]]);
+    expect((await checkoutResponse(checkout({ plan: "pro" }), url, freshUser(), ready)).status).toBe(502);
   });
 
-  it("sends a subscriber to the portal, and says so when there's nothing to manage or Stripe fails", async () => {
-    const settings = { ACCOUNT_STORE, STRIPE_SECRET_KEY: "sk", STRIPE_PRICES: PRICES };
+  it("names a known customer on a new checkout", async () => {
+    const userID = freshUser();
+    await updateAccountBilling(userID, { customerID: "ctm_known" }, 0, ready);
+    const calls = fakeFetch([["/transactions", jsonAnswer({ data: { id: "txn_01abcdefghij" } })]]);
+    await checkoutResponse(checkout({ plan: "pro" }), new URL("https://worker.test/billing/checkout"), userID, ready);
+    expect(JSON.parse(calls[0].bodyText).customer_id).toBe("ctm_known");
+  });
+
+  it("sends a subscriber to the portal, and says so when there's nothing to manage or Paddle fails", async () => {
     const url = new URL("https://worker.test/billing/portal");
-    expect((await billingPortalResponse(url, freshUser(), settings)).status).toBe(404);
+    expect((await billingPortalResponse(freshUser(), ready)).status).toBe(404);
     const subscriber = freshUser();
-    await updateAccountBilling(subscriber, { plan: "pro", customerID: "cus_p", subscriptionStatus: "active" }, 5, settings);
-    fakeFetch([["billing_portal", new Response("no", { status: 500 })]]);
-    expect((await billingPortalResponse(url, subscriber, settings)).status).toBe(502);
-    expect((await checkoutResponse(checkout({ plan: "max" }), url, subscriber, settings)).status).toBe(502);
+    await updateAccountBilling(subscriber, { plan: "pro", customerID: "ctm_p", subscriptionID: "sub_p", subscriptionStatus: "active" }, 5, ready);
+    const calls = fakeFetch([["/customers/ctm_p/portal-sessions", jsonAnswer({ data: { urls: { general: { overview: "https://sandbox-customer-portal.paddle.com/cpl_1" } } } })]]);
+    expect(await (await billingPortalResponse(subscriber, ready)).json()).toEqual({ url: "https://sandbox-customer-portal.paddle.com/cpl_1" });
+    expect(JSON.parse(calls[0].bodyText)).toEqual({ subscription_ids: ["sub_p"] });
+    expect(await (await checkoutResponse(checkout({ plan: "max" }), url, subscriber, ready)).json()).toEqual({ url: "https://sandbox-customer-portal.paddle.com/cpl_1", portal: true });
+    const customerOnly = freshUser();
+    await updateAccountBilling(customerOnly, { customerID: "ctm_c" }, 0, ready);
+    const customerCalls = fakeFetch([["/customers/ctm_c/portal-sessions", jsonAnswer({ data: { urls: { general: {} } } })]]);
+    expect((await billingPortalResponse(customerOnly, ready)).status).toBe(502);
+    expect(JSON.parse(customerCalls[0].bodyText)).toEqual({});
+    fakeFetch([["portal-sessions", new Response("no", { status: 500 })]]);
+    expect((await billingPortalResponse(subscriber, ready)).status).toBe(502);
+    expect((await checkoutResponse(checkout({ plan: "max" }), url, subscriber, ready)).status).toBe(502);
+  });
+
+  it("opens Paddle's checkout on the pay page, only for a real transaction and token", async () => {
+    const pay = (query: string, settings: BillingSettings = ready) => billingPayPage(new URL(`https://worker.test/billing/pay${query}`), settings);
+    const sandboxPage = pay("?transaction=txn_01abcdefghij");
+    expect(sandboxPage.status).toBe(200);
+    expect(sandboxPage.headers.get("x-frame-options")).toBe("DENY");
+    const sandboxText = await sandboxPage.text();
+    expect(sandboxText).toContain("https://cdn.paddle.com/paddle/v2/paddle.js");
+    expect(sandboxText).toContain('"transactionId":"txn_01abcdefghij"');
+    expect(sandboxText).toContain('"sandbox":true');
+    expect(sandboxText).toContain('"successUrl":"https://worker.test/billing/done?result=success"');
+    expect(await pay("?transaction=txn_01abcdefghij", { ...ready, PADDLE_CLIENT_TOKEN: "live_realtoken" }).text()).toContain('"sandbox":false');
+    expect(pay("?transaction=txn_01abcdefghij</script>").status).toBe(400);
+    expect(pay("").status).toBe(400);
+    expect(pay("?transaction=txn_01abcdefghij", { ...ready, PADDLE_CLIENT_TOKEN: "test_bad\"token" }).status).toBe(503);
+    expect(pay("?transaction=txn_01abcdefghij", { ...ready, PADDLE_CLIENT_TOKEN: undefined }).status).toBe(503);
+    const website = pay("?transaction=txn_01abcdefghij", { ...ready, PADDLE_CHECKOUT_PAGE: "https://dottie.example/pay" });
+    expect(website.status).toBe(302);
+    expect(website.headers.get("location")).toBe("https://dottie.example/pay?_ptxn=txn_01abcdefghij");
+    expect(pay("?transaction=txn_01abcdefghij", { ...ready, PADDLE_CHECKOUT_PAGE: "http://dottie.example/pay" }).status).toBe(200);
   });
 
   it("shows a page after paying, cancelling or managing", async () => {
@@ -244,52 +292,85 @@ describe("Checkout and the billing portal", () => {
   });
 });
 
-describe("Stripe's webhook", () => {
-  const settings = { ACCOUNT_STORE, STRIPE_WEBHOOK_SECRET: "whsec_unit", STRIPE_PRICES: PRICES };
+describe("Paddle's webhook", () => {
+  const settings = { ACCOUNT_STORE, PADDLE_WEBHOOK_SECRET: "pdl_ntfset_unit", PADDLE_PRICES: PRICES, PADDLE_API_KEY: API_KEY };
+  const subscription = (userID: string | undefined, overrides: Record<string, unknown> = {}) => ({
+    id: "sub_w", status: "active", customer_id: "ctm_w", custom_data: userID ? { userID } : null,
+    items: [{ status: "active", price: { id: "pri_pro_m" } }], current_billing_period: { ends_at: "2027-01-19T00:00:00Z" }, ...overrides,
+  });
 
   it("checks the signature and its time", async () => {
     const now = 1_800_000_000;
-    const request = await webhookRequest({ type: "x" }, "whsec_unit", now);
-    const signature = request.headers.get("stripe-signature")!;
-    expect(await isGenuineStripeEvent(await request.clone().text(), signature, "whsec_unit", now)).toBe(true);
-    expect(await isGenuineStripeEvent(await request.clone().text(), signature, "whsec_unit", now + 301)).toBe(false);
-    expect(await isGenuineStripeEvent("changed", signature, "whsec_unit", now)).toBe(false);
-    expect(await isGenuineStripeEvent("{}", "t=abc,v1=00", "whsec_unit", now)).toBe(false);
-    expect(await isGenuineStripeEvent("{}", `t=${now}`, "whsec_unit", now)).toBe(false);
-    expect(await isGenuineStripeEvent("{}", `t=${now},v1=short`, "whsec_unit", now)).toBe(false);
+    const request = await webhookRequest({ event_type: "x" }, "pdl_ntfset_unit", now);
+    const signature = request.headers.get("paddle-signature")!;
+    expect(await isGenuinePaddleEvent(await request.clone().text(), signature, "pdl_ntfset_unit", now)).toBe(true);
+    expect(await isGenuinePaddleEvent(await request.clone().text(), `${signature};h1=${"0".repeat(64)}`, "pdl_ntfset_unit", now)).toBe(true);
+    expect(await isGenuinePaddleEvent(await request.clone().text(), signature, "pdl_ntfset_unit", now + 301)).toBe(false);
+    expect(await isGenuinePaddleEvent("changed", signature, "pdl_ntfset_unit", now)).toBe(false);
+    expect(await isGenuinePaddleEvent("{}", "ts=abc;h1=00", "pdl_ntfset_unit", now)).toBe(false);
+    expect(await isGenuinePaddleEvent("{}", `ts=${now}`, "pdl_ntfset_unit", now)).toBe(false);
+    expect(await isGenuinePaddleEvent("{}", `ts=${now};h1=short`, "pdl_ntfset_unit", now)).toBe(false);
+    expect(await isGenuinePaddleEvent("{}", `ts=${now};h1`, "pdl_ntfset_unit", now)).toBe(false);
   });
 
   it("turns away an unsigned, wrongly signed or broken event, and waits for its secret", async () => {
-    expect((await handleStripeWebhook(await webhookRequest({}), {})).status).toBe(503);
-    expect((await handleStripeWebhook(await webhookRequest({}, "whsec_other"), settings)).status).toBe(400);
-    expect((await handleStripeWebhook(await webhookRequest("not json"), settings)).status).toBe(400);
+    expect((await handlePaddleWebhook(await webhookRequest({}), {})).status).toBe(503);
+    expect((await handlePaddleWebhook(await webhookRequest({}, "pdl_ntfset_other"), settings)).status).toBe(400);
+    expect((await handlePaddleWebhook(await webhookRequest("not json"), settings)).status).toBe(400);
   });
 
   it("acknowledges events it doesn't use and subscriptions it can't place", async () => {
-    expect(await (await handleStripeWebhook(await webhookRequest({ type: "invoice.paid", data: { object: {} } }), settings)).json()).toEqual({ received: true });
-    expect(await (await handleStripeWebhook(await webhookRequest({ type: "checkout.session.completed", data: { object: {} } }), settings)).json()).toEqual({ received: true });
-    expect(await (await handleStripeWebhook(await webhookRequest({ type: "customer.subscription.updated", data: { object: { customer: "cus_nobody" } } }), settings)).json()).toEqual({ received: true, matched: false });
-    expect(await (await handleStripeWebhook(await webhookRequest({ type: "customer.subscription.updated", data: { object: {} } }), settings)).json()).toEqual({ received: true, matched: false });
+    expect(await (await handlePaddleWebhook(await webhookRequest({ event_type: "customer.updated", data: {} }), settings)).json()).toEqual({ received: true });
+    expect(await (await handlePaddleWebhook(await webhookRequest({ event_type: "transaction.completed", data: {} }), settings)).json()).toEqual({ received: true });
+    expect(await (await handlePaddleWebhook(await webhookRequest({ data: {} }), settings)).json()).toEqual({ received: true });
+    expect(await (await handlePaddleWebhook(await webhookRequest({ event_type: "subscription.updated", data: { customer_id: "ctm_nobody" } }), settings)).json()).toEqual({ received: true, matched: false });
+    expect(await (await handlePaddleWebhook(await webhookRequest({ event_type: "subscription.updated" }), settings)).json()).toEqual({ received: true, matched: false });
   });
 
-  it("reads the period end from older API versions and a user named in the metadata", async () => {
+  it("sets the plan from a subscription that names the account, and drops it when cancelled", async () => {
     const userID = freshUser();
-    const event = { type: "customer.subscription.updated", created: 100, data: { object: { id: "sub_o", status: "active", current_period_end: 999, metadata: { userID }, items: { data: [{ price: { id: "price_max_y" } }] } } } };
-    expect((await handleStripeWebhook(await webhookRequest(event), settings)).status).toBe(200);
-    expect(await accountBilling(userID, settings)).toMatchObject({ plan: "max", periodEnd: 999, subscriptionID: "sub_o" });
+    const created = { event_type: "subscription.created", occurred_at: "2026-12-19T10:00:00Z", data: subscription(userID) };
+    expect((await handlePaddleWebhook(await webhookRequest(created), settings)).status).toBe(200);
+    expect(await accountBilling(userID, settings)).toMatchObject({ plan: "pro", customerID: "ctm_w", subscriptionID: "sub_w", subscriptionStatus: "active", periodEnd: Date.parse("2027-01-19T00:00:00Z") / 1000 });
+    const canceled = { event_type: "subscription.canceled", occurred_at: "2026-12-20T10:00:00Z", data: subscription(undefined, { status: "canceled", current_billing_period: null }) };
+    expect((await handlePaddleWebhook(await webhookRequest(canceled), settings)).status).toBe(200);
+    expect(await accountBilling(userID, settings)).toMatchObject({ plan: "free", subscriptionStatus: "canceled" });
+    const late = { event_type: "subscription.updated", occurred_at: "2026-12-19T11:00:00Z", data: subscription(userID) };
+    await handlePaddleWebhook(await webhookRequest(late), settings);
+    expect((await accountBilling(userID, settings))?.plan).toBe("free");
   });
 
-  it("asks Stripe to try again when the store fails", async () => {
-    const event = { type: "customer.subscription.updated", created: 1, data: { object: { metadata: { userID: "u" }, status: "active" } } };
-    expect((await handleStripeWebhook(await webhookRequest(event), { ...settings, ACCOUNT_STORE: brokenStore })).status).toBe(500);
+  it("finds the subscription after the payment when its own event came first with no account", async () => {
+    const userID = freshUser();
+    const customerID = `ctm_${userID}`;
+    const early = { event_type: "subscription.created", occurred_at: "2026-12-19T10:00:00Z", data: subscription(undefined, { customer_id: customerID }) };
+    expect(await (await handlePaddleWebhook(await webhookRequest(early), settings)).json()).toEqual({ received: true, matched: false });
+    const calls = fakeFetch([["sandbox-api.paddle.com/subscriptions/sub_t", jsonAnswer({ data: subscription(undefined, { id: "sub_t", customer_id: customerID, items: [{ status: "active", price: { id: "pri_max_y" } }] }) })]]);
+    const paid = { event_type: "transaction.completed", occurred_at: "2026-12-19T10:00:05Z", data: { customer_id: customerID, subscription_id: "sub_t", custom_data: { userID } } };
+    expect((await handlePaddleWebhook(await webhookRequest(paid), settings)).status).toBe(200);
+    expect(calls[0].method).toBe("GET");
+    expect(await accountBilling(userID, settings)).toMatchObject({ plan: "max", customerID, subscriptionID: "sub_t" });
+    const renewal = { event_type: "subscription.updated", occurred_at: "2026-12-19T12:00:00Z", data: subscription(undefined, { id: "sub_t", customer_id: customerID }) };
+    await handlePaddleWebhook(await webhookRequest(renewal), settings);
+    expect((await accountBilling(userID, settings))?.plan).toBe("pro");
+  });
+
+  it("asks Paddle to try again when it can't read the subscription or the store fails", async () => {
+    fakeFetch([["/subscriptions/", new Response("no", { status: 503 })]]);
+    const paid = { event_type: "transaction.completed", occurred_at: "2026-12-19T10:00:05Z", data: { customer_id: "ctm_r", subscription_id: "sub_r", custom_data: { userID: freshUser() } } };
+    expect((await handlePaddleWebhook(await webhookRequest(paid), settings)).status).toBe(500);
+    const noKey = { event_type: "transaction.completed", data: { subscription_id: "sub_r" } };
+    expect((await handlePaddleWebhook(await webhookRequest(noKey), { ...settings, PADDLE_API_KEY: undefined })).status).toBe(200);
+    const event = { event_type: "subscription.updated", occurred_at: "nonsense", data: subscription("u") };
+    expect((await handlePaddleWebhook(await webhookRequest(event), { ...settings, ACCOUNT_STORE: brokenStore })).status).toBe(500);
   });
 
   it("is reached before the shared secret, and its errors don't leak", async () => {
-    const env = { ...(workerBindings as unknown as Env), APP_SHARED_SECRET: "shared", STRIPE_WEBHOOK_SECRET: "whsec_unit", STRIPE_PRICES: PRICES };
-    expect((await worker.fetch(await webhookRequest({ type: "invoice.paid", data: { object: {} } }), env)).status).toBe(200);
-    const broken = { ...env, STRIPE_WEBHOOK_SECRET: undefined };
+    const env = { ...(workerBindings as unknown as Env), APP_SHARED_SECRET: "shared", PADDLE_WEBHOOK_SECRET: "pdl_ntfset_unit", PADDLE_PRICES: PRICES };
+    expect((await worker.fetch(await webhookRequest({ event_type: "customer.updated", data: {} }), env)).status).toBe(200);
     vi.spyOn(Request.prototype, "text").mockRejectedValueOnce(new Error("boom"));
-    expect((await worker.fetch(await webhookRequest({}), { ...broken, STRIPE_WEBHOOK_SECRET: "whsec_unit" })).status).toBe(500);
+    expect((await worker.fetch(await webhookRequest({}), env)).status).toBe(500);
+    expect((await worker.fetch(new Request("https://worker.test/billing/pay?transaction=txn_01abcdefghij"), { ...env, PADDLE_CLIENT_TOKEN: CLIENT_TOKEN })).status).toBe(200);
   });
 });
 

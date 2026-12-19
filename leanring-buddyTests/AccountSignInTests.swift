@@ -5,7 +5,7 @@
 //  Signing in to Dottie's pure parts (DottieAccountPlan): the publishable
 //  key for a Clerk app, when a session token can still be sent, the header
 //  the Worker reads, the name shown for the account and spotting the
-//  Worker's "sign in to keep going" answer, the plans, Stripe's pages and
+//  Worker's "sign in to keep going" answer, the plans, the payment pages and
 //  the Dots' helper keys. The Worker's side is tested in
 //  worker/test/clerkAuth.test.ts, accountsAndBilling.test.ts and accountJourneys.test.ts.
 //
@@ -144,12 +144,21 @@ struct AccountSignInTests {
         #expect(DottieAccountPlan.checkoutRequestBody(plan: .pro, isYearly: false) == ["plan": "pro", "period": "monthly"])
     }
 
-    @Test func onlyStripesOwnPagesAreOpened() {
-        #expect(DottieAccountPlan.stripePageURL(fromAnswer: Data(#"{"url":"https://checkout.stripe.com/c/pay/cs_1"}"#.utf8))?.host == "checkout.stripe.com")
-        #expect(DottieAccountPlan.stripePageURL(fromAnswer: Data(#"{"url":"https://billing.stripe.com/p/session/x"}"#.utf8)) != nil)
-        #expect(DottieAccountPlan.stripePageURL(fromAnswer: Data(#"{"url":"https://stripe.com.evil.example/x"}"#.utf8)) == nil)
-        #expect(DottieAccountPlan.stripePageURL(fromAnswer: Data(#"{"url":"http://checkout.stripe.com/x"}"#.utf8)) == nil)
-        #expect(DottieAccountPlan.stripePageURL(fromAnswer: Data(#"{"error":"Payments aren't set up yet."}"#.utf8)) == nil)
+    @Test func onlyTheWorkersPayPageAndPaddlesOwnPagesAreOpened() {
+        let workerHost = "dottie.example.workers.dev"
+        func page(_ answer: String, workerHost: String? = workerHost) -> URL? {
+            DottieAccountPlan.paymentPageURL(fromAnswer: Data(answer.utf8), workerHost: workerHost)
+        }
+        #expect(page(#"{"url":"https://dottie.example.workers.dev/billing/pay?transaction=txn_01abc"}"#)?.path == "/billing/pay")
+        #expect(page(#"{"url":"https://Dottie.Example.Workers.dev/billing/pay?transaction=txn_01abc"}"#) != nil)
+        #expect(page(#"{"url":"https://customer-portal.paddle.com/cpl_1"}"#)?.host == "customer-portal.paddle.com")
+        #expect(page(#"{"url":"https://sandbox-customer-portal.paddle.com/cpl_1"}"#) != nil)
+        #expect(page(#"{"url":"https://dottie.example.workers.dev/account"}"#) == nil)
+        #expect(page(#"{"url":"https://dottie.example.workers.dev/billing/pay"}"#, workerHost: nil) == nil)
+        #expect(page(#"{"url":"https://paddle.com.evil.example/x"}"#) == nil)
+        #expect(page(#"{"url":"http://customer-portal.paddle.com/x"}"#) == nil)
+        #expect(page(#"{"url":"https://checkout.stripe.com/c/pay/cs_1"}"#) == nil)
+        #expect(page(#"{"error":"Payments aren't set up yet."}"#) == nil)
     }
 
     @Test func thePlansRefusalsAreSpotted() {

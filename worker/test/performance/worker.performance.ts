@@ -3,7 +3,7 @@ import { fittedForProvider, groqProvider, pixelBoxConversion, toChatRequest, toG
 import { fromAnthropicResponse, toAnthropicRequest } from "../../src/anthropicMessages";
 import { sentAppVersion, updateRequiredRefusal } from "../../src/appVersion";
 import { makeHelperKey, planMonthlyLimits, verifyHelperKey } from "../../src/accounts";
-import { isGenuineStripeEvent } from "../../src/stripeBilling";
+import { isGenuinePaddleEvent } from "../../src/paddleBilling";
 import { splitPassthroughKey } from "../../src/usageLimits";
 import { fetchReadableText, htmlToText, meaningfulQueryWords, queryWordCoverage, searchBing } from "../../src/search";
 
@@ -161,8 +161,8 @@ describe("accounts and payments", () => {
     await expectWithinBudget("plan limits: read PLAN_MONTHLY_LIMITS", 0.5, () => planMonthlyLimits("free:helpers=0,chat=500;pro:chat=20000,dollars=15;max:dollars=80"));
   });
 
-  it("checks a Stripe webhook's signature quickly", async () => {
+  it("checks a Paddle webhook's signature quickly", async () => {
     const payload = JSON.stringify({ type: "customer.subscription.updated", data: { object: { id: "sub_1", items: { data: [{ price: { id: "price_1" } }] } } } });
-    await expectWithinBudget("Stripe webhook: check the signature", 2, () => isGenuineStripeEvent(payload, "t=1800000000,v1=" + "0".repeat(64), "whsec_test", 1_800_000_000));
+    await expectWithinBudget("Paddle webhook: check the signature", 2, () => isGenuinePaddleEvent(payload, "ts=1800000000;h1=" + "0".repeat(64), "pdl_ntfset_test", 1_800_000_000));
   });
 });

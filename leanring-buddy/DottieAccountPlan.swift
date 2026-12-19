@@ -7,7 +7,7 @@
 //  address stands for, how long a session token can still be sent, the
 //  Authorization header the Worker checks, the name and line shown for the
 //  account, spotting the Worker's "sign in to keep going" answer, the
-//  plan (Free, Pro, Max), paying with Stripe and the Dots' helper keys.
+//  plan (Free, Pro, Max), paying with Paddle and the Dots' helper keys.
 //  Foundation only, so it can be unit tested. The Clerk side is
 //  DottieAccount.swift; the Worker's is worker/src/clerkAuth.ts.
 //
@@ -131,9 +131,9 @@ nonisolated enum DottieAccountPlan {
     /// What `GET /account` says about the signed-in account.
     struct AccountSummary: Equatable {
         var plan: AccountPlanName
-        /// The person pays through Stripe, so Manage plan opens Stripe's portal.
+        /// The person pays through Paddle, so Manage plan opens Paddle's customer portal.
         var canManageBilling: Bool
-        /// The Worker has Stripe set up, so Upgrade can open Checkout.
+        /// The Worker has Paddle set up, so Upgrade can open a checkout.
         var paymentsReady: Bool
         /// When the paid period ends or renews, nil on Free.
         var periodEndDate: Date?
@@ -180,16 +180,19 @@ nonisolated enum DottieAccountPlan {
         ["plan": plan.rawValue, "period": isYearly ? "yearly" : "monthly"]
     }
 
-    /// The Stripe page in an answer from /billing/checkout or /billing/portal,
-    /// only when it is Stripe's own https address.
-    static func stripePageURL(fromAnswer answerData: Data) -> URL? {
+    /// The payment page in an answer from /billing/checkout or /billing/portal,
+    /// only when it is an https page of Dottie's own Worker (its /billing/pay
+    /// page, which opens Paddle's checkout) or of Paddle itself (the customer
+    /// portal), so a wrong answer can't open any other site.
+    static func paymentPageURL(fromAnswer answerData: Data, workerHost: String?) -> URL? {
         guard let answer = try? JSONSerialization.jsonObject(with: answerData) as? [String: Any],
               let urlText = answer["url"] as? String,
               let pageURL = URL(string: urlText),
               pageURL.scheme == "https",
-              let host = pageURL.host?.lowercased(),
-              host == "stripe.com" || host.hasSuffix(".stripe.com") else { return nil }
-        return pageURL
+              let host = pageURL.host?.lowercased() else { return nil }
+        let isPaddlePage = host == "paddle.com" || host.hasSuffix(".paddle.com")
+        let isWorkerPayPage = host == workerHost?.lowercased() && pageURL.path == "/billing/pay"
+        return isPaddlePage || isWorkerPayPage ? pageURL : nil
     }
 
     /// The Worker's words when it says no to an ask because of the plan:
