@@ -28,18 +28,50 @@ import { usageArea, type UsageArea } from "./usageLimits";
 export type PlanName = "free" | "pro" | "max";
 export const PLAN_NAMES: PlanName[] = ["free", "pro", "max"];
 
-/** What a plan may use in a month: a number per area, plus dollars of model spend. No entry means no limit. */
-export type MonthlyLimitName = UsageArea | "dollars";
+/**
+ * What people count in a plan (Wasee, 19 Dec): a voice ask, a screen job,
+ * a guide or a coding build counts once, on the request that starts it
+ * (the app marks it with `x-dottie-use`), not every model call inside it.
+ * Meeting minutes are added when a meeting's notes are written; pictures
+ * are the picture library's size, kept on the Mac.
+ */
+export type FeatureUseName = "voice_asks" | "screen_jobs" | "guides" | "coding_builds" | "meeting_minutes" | "pictures";
+export const FEATURE_USE_NAMES: FeatureUseName[] = ["voice_asks", "screen_jobs", "guides", "coding_builds", "meeting_minutes", "pictures"];
+
+/** Uses whose amount is added after the fact (the Mac stops a meeting at the limit), so they never refuse the request that reports them. */
+const AMOUNT_USES: FeatureUseName[] = ["meeting_minutes"];
+
+/** What a plan may use in a month: a number per area or feature, plus dollars of model spend. No entry means no limit. */
+export type MonthlyLimitName = UsageArea | FeatureUseName | "dollars";
 export type PlanLimits = Partial<Record<MonthlyLimitName, number>>;
 
-const LIMIT_NAMES: MonthlyLimitName[] = ["voice", "chat", "speech", "dictation", "helpers", "search", "dollars"];
+const LIMIT_NAMES: MonthlyLimitName[] = ["voice", "chat", "speech", "dictation", "helpers", "search", ...FEATURE_USE_NAMES, "dollars"];
 
-/** Free has no helpers; everything else waits for Wasee's numbers. */
+/**
+ * Wasee's limits (19 Dec). Free: 100 voice asks, 25 screen jobs, an hour of
+ * meeting notes, 5 guides, 3 coding builds, 10 pictures, no helpers. Pro:
+ * unlimited voice asks, 100 screen jobs. Max: 300 screen jobs. Pictures on
+ * Pro and Max are 100 (the 9 Nov plan); what Wasee didn't name has no limit.
+ */
 export const DEFAULT_PLAN_LIMITS: Record<PlanName, PlanLimits> = {
-  free: { helpers: 0 },
-  pro: {},
-  max: {},
+  free: { helpers: 0, voice_asks: 100, screen_jobs: 25, meeting_minutes: 60, guides: 5, coding_builds: 3, pictures: 10 },
+  pro: { screen_jobs: 100, pictures: 100 },
+  max: { screen_jobs: 300, pictures: 100 },
 };
+
+/** The header the app puts on the request that starts a voice ask, screen job, guide or coding build ("screen_jobs"), or reports meeting minutes ("meeting_minutes=42"). */
+export const FEATURE_USE_HEADER = "x-dottie-use";
+
+/** The use a request reports, or undefined. Pictures are counted on the Mac, so the header can't name them. */
+export function featureUse(headerValue: string | null): { name: FeatureUseName; amount: number } | undefined {
+  const match = /^([a-z_]{1,40})(?:=(\d{1,4}))?$/.exec((headerValue ?? "").trim());
+  if (!match) return undefined;
+  const name = match[1] as FeatureUseName;
+  if (!FEATURE_USE_NAMES.includes(name) || name === "pictures") return undefined;
+  const amount = match[2] === undefined ? 1 : Number(match[2]);
+  if (!AMOUNT_USES.includes(name)) return { name, amount: 1 };
+  return amount > 0 ? { name, amount } : undefined;
+}
 
 /** What the user is told about an area. */
 const AREA_WORDS: Record<MonthlyLimitName, string> = {
@@ -49,6 +81,12 @@ const AREA_WORDS: Record<MonthlyLimitName, string> = {
   dictation: "dictation",
   helpers: "helper work",
   search: "web searches",
+  voice_asks: "voice asks",
+  screen_jobs: "screen jobs",
+  guides: "guides",
+  coding_builds: "coding builds",
+  meeting_minutes: "meeting notes",
+  pictures: "pictures",
   dollars: "AI use",
 };
 
@@ -242,8 +280,9 @@ function isUnlimitedInstall(request: Request, settings: AccountSettings): boolea
  */
 export async function planRefusal(request: Request, url: URL, userID: string, settings: AccountSettings, now = new Date()): Promise<Response | undefined> {
   const area = usageArea(request.method, url.pathname);
+  const use = featureUse(request.headers.get(FEATURE_USE_HEADER));
   const store = accountStore(settings, `user:${userID}`);
-  if (!area || !store || isUnlimitedInstall(request, settings)) return undefined;
+  if ((!area && !use) || !store || isUnlimitedInstall(request, settings)) return undefined;
 
   const limits = planMonthlyLimits(settings.PLAN_MONTHLY_LIMITS);
   const unlimitedEmails = unlimitedAccountEmails(settings.UNLIMITED_ACCOUNT_EMAILS);
@@ -252,7 +291,7 @@ export async function planRefusal(request: Request, url: URL, userID: string, se
     const count = async (skipEmail: boolean) =>
       (await store.fetch("https://account/count", {
         method: "POST",
-        body: JSON.stringify({ area, month: monthKey(now), limits, planOverride: planOverrides(settings.ACCOUNT_PLAN_OVERRIDES).get(userID), unlimitedEmails, skipEmail }),
+        body: JSON.stringify({ area, use, month: monthKey(now), limits, planOverride: planOverrides(settings.ACCOUNT_PLAN_OVERRIDES).get(userID), unlimitedEmails, skipEmail }),
       })).json<typeof verdict>();
     verdict = await count(false);
     // The first ask of an account, while never-limited emails are set: learn its email once, then count.
@@ -263,9 +302,10 @@ export async function planRefusal(request: Request, url: URL, userID: string, se
   }
   if (verdict.allowed) return undefined;
 
-  const limitName = verdict.limitName ?? area;
+  const limitName = verdict.limitName ?? area ?? use?.name ?? "dollars";
   if (verdict.limit === 0) {
-    return jsonResponse({ error: `${AREA_WORDS[limitName][0].toUpperCase()}${AREA_WORDS[limitName].slice(1)} comes with Pro and Max.`, upgradeRequired: true, plan: verdict.plan, area: limitName }, 403);
+    const verb = (FEATURE_USE_NAMES as string[]).includes(limitName) ? "come" : "comes";
+    return jsonResponse({ error: `${AREA_WORDS[limitName][0].toUpperCase()}${AREA_WORDS[limitName].slice(1)} ${verb} with Pro and Max.`, upgradeRequired: true, plan: verdict.plan, area: limitName }, 403);
   }
   return new Response(
     JSON.stringify({ error: `That's this month's ${AREA_WORDS[limitName]} on the ${PLAN_WORDS[verdict.plan]} plan. Upgrade for more, or it starts over next month.`, planLimitReached: true, plan: verdict.plan, area: limitName }),
@@ -422,16 +462,23 @@ export class AccountStore {
       const isUnlimitedAccount = email !== undefined && unlimitedEmails.includes(email);
       const plan: PlanName = isUnlimitedAccount ? "max" : isPlanName(body.planOverride) ? body.planOverride : billing.plan;
       const planLimits: PlanLimits = isUnlimitedAccount ? {} : (body.limits?.[plan] ?? {});
-      const area = String(body.area ?? "") as MonthlyLimitName;
-      const usedKey = `used:${area}`;
-      const used = (await storage.get<number>(usedKey)) ?? 0;
-      const areaLimit = planLimits[area];
-      if (typeof areaLimit === "number" && used >= areaLimit) return jsonResponse({ allowed: false, plan, limitName: area, limit: areaLimit });
+      const area = typeof body.area === "string" && body.area ? (body.area as MonthlyLimitName) : undefined;
+      const use = (FEATURE_USE_NAMES as unknown[]).includes(body.use?.name) ? { name: body.use.name as FeatureUseName, amount: Math.max(1, Math.floor(Number(body.use.amount) || 1)) } : undefined;
+      const areaUsed = area ? ((await storage.get<number>(`used:${area}`)) ?? 0) : 0;
+      const areaLimit = area ? planLimits[area] : undefined;
+      if (area && typeof areaLimit === "number" && areaUsed >= areaLimit) return jsonResponse({ allowed: false, plan, limitName: area, limit: areaLimit });
+      // A start is refused once the month's are used; minutes reported after a meeting are always added.
+      const useUsed = use ? ((await storage.get<number>(`used:${use.name}`)) ?? 0) : 0;
+      const useLimit = use ? planLimits[use.name] : undefined;
+      if (use && !AMOUNT_USES.includes(use.name) && typeof useLimit === "number" && useUsed >= useLimit) {
+        return jsonResponse({ allowed: false, plan, limitName: use.name, limit: useLimit });
+      }
       const dollarLimit = planLimits.dollars;
       if (typeof dollarLimit === "number" && ((await storage.get<number>("used:dollars")) ?? 0) >= dollarLimit) {
         return jsonResponse({ allowed: false, plan, limitName: "dollars", limit: dollarLimit });
       }
-      await storage.put(usedKey, used + 1);
+      if (area) await storage.put(`used:${area}`, areaUsed + 1);
+      if (use) await storage.put(`used:${use.name}`, useUsed + use.amount);
       return jsonResponse({ allowed: true, plan });
     }
 

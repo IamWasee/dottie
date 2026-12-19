@@ -155,12 +155,13 @@ final class GeminiAPI {
         }
 
         guard (200...299).contains(httpResponse.statusCode) else {
-            DottieMinimumVersionGate.noteWorkerAnswer(statusCode: httpResponse.statusCode, body: nil)
             DottieModelPicker.shared.record(model: requestedModel, seconds: Date().timeIntervalSince(startTime), statusCode: httpResponse.statusCode)
             var errorBodyLines: [String] = []
             for try await line in byteStream.lines {
                 errorBodyLines.append(line)
             }
+            // With the body, so a plan refusal's words reach Settings.
+            DottieMinimumVersionGate.noteWorkerAnswer(statusCode: httpResponse.statusCode, body: errorBodyLines.joined(separator: "\n").data(using: .utf8))
             throw NSError(
                 domain: "GeminiAPI",
                 code: httpResponse.statusCode,

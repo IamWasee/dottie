@@ -19,11 +19,15 @@ import {
   verifyHelperKey,
   clerkPrimaryEmail,
   unlimitedAccountEmails,
+  DEFAULT_PLAN_LIMITS,
+  featureUse,
 } from "../src/accounts";
 import { billingDonePage, billingPortalResponse, checkoutResponse, handleStripeWebhook, isGenuineStripeEvent, paymentsReady, planForPrice, planForSubscription, stripeForm, stripePrices } from "../src/stripeBilling";
 import { signedInAccount } from "../src/clerkAuth";
 import { splitPassthroughKey } from "../src/usageLimits";
 import { fakeFetch, jsonAnswer } from "./helpers";
+
+const deployedLimits = (workerBindings as unknown as Env).PLAN_MONTHLY_LIMITS;
 
 const ACCOUNT_STORE = (workerBindings as unknown as Env).ACCOUNT_STORE!;
 const PRICES = "pro_monthly=price_pro_m,pro_yearly=price_pro_y,max_monthly=price_max_m,max_yearly=price_max_y";
@@ -57,11 +61,11 @@ afterEach(() => {
 
 describe("plan settings", () => {
   it("reads limits per plan, keeps Free's no-helpers default and skips nonsense", () => {
-    expect(planMonthlyLimits(undefined)).toEqual({ free: { helpers: 0 }, pro: {}, max: {} });
-    expect(planMonthlyLimits(" pro: chat=100 , dollars=12.5 ; max:search=5,bogus=3,chat=-1,voice= ; team:chat=1 ; nonsense")).toEqual({
-      free: { helpers: 0 },
+    expect(planMonthlyLimits(undefined)).toEqual(DEFAULT_PLAN_LIMITS);
+    expect(planMonthlyLimits(" pro: chat=100 , dollars=12.5 ; max:search=5,bogus=3,chat=-1,voice=,screen_jobs=300 ; team:chat=1 ; nonsense")).toEqual({
+      free: DEFAULT_PLAN_LIMITS.free,
       pro: { chat: 100, dollars: 12.5 },
-      max: { search: 5 },
+      max: { search: 5, screen_jobs: 300 },
     });
     expect(planMonthlyLimits("free:chat=10").free).toEqual({ chat: 10 });
   });
@@ -309,5 +313,29 @@ describe("the AccountStore class", () => {
   it("is the one the Worker exports", async () => {
     const { AccountStore: exported } = await import("../src/index");
     expect(exported).toBe(AccountStore);
+  });
+});
+
+describe("Wasee's plan limits", () => {
+  it("are the defaults and the deployed setting", () => {
+    expect(DEFAULT_PLAN_LIMITS.free).toEqual({ helpers: 0, voice_asks: 100, screen_jobs: 25, meeting_minutes: 60, guides: 5, coding_builds: 3, pictures: 10 });
+    expect(DEFAULT_PLAN_LIMITS.pro.voice_asks).toBeUndefined();
+    expect(DEFAULT_PLAN_LIMITS.pro.screen_jobs).toBe(100);
+    expect(DEFAULT_PLAN_LIMITS.max.screen_jobs).toBe(300);
+    expect(planMonthlyLimits(deployedLimits)).toEqual(DEFAULT_PLAN_LIMITS);
+  });
+
+  it("reads the use a request reports", () => {
+    expect(featureUse("screen_jobs")).toEqual({ name: "screen_jobs", amount: 1 });
+    expect(featureUse(" voice_asks ")).toEqual({ name: "voice_asks", amount: 1 });
+    expect(featureUse("guides=40")).toEqual({ name: "guides", amount: 1 });
+    expect(featureUse("meeting_minutes=42")).toEqual({ name: "meeting_minutes", amount: 42 });
+    expect(featureUse("meeting_minutes")).toEqual({ name: "meeting_minutes", amount: 1 });
+    expect(featureUse("meeting_minutes=0")).toBeUndefined();
+    expect(featureUse("pictures")).toBeUndefined();
+    expect(featureUse("chat")).toBeUndefined();
+    expect(featureUse("screen_jobs=-1")).toBeUndefined();
+    expect(featureUse(null)).toBeUndefined();
+    expect(featureUse("")).toBeUndefined();
   });
 });

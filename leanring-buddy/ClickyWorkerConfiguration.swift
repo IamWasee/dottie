@@ -176,7 +176,13 @@ enum ClickyWorkerConfiguration {
         }
         request.setValue(installIdentifier, forHTTPHeaderField: "x-dottie-install")
         request.setValue(DottieMinimumVersionGate.versionToSend, forHTTPHeaderField: DottieMinimumVersionPlan.appVersionHeaderName)
-        request.setValue(DottieCostCategory.category(forCallerFile: callerFile), forHTTPHeaderField: DottieCostCategory.headerName)
+        let costCategory = DottieCostCategory.category(forCallerFile: callerFile)
+        request.setValue(costCategory, forHTTPHeaderField: DottieCostCategory.headerName)
+        // The request that starts a voice ask, screen job, guide or coding
+        // build says so once, for the plan's count (DottieFeatureUse).
+        if let featureUseHeaderValue = DottieFeatureUse.takeHeaderValue(forCostCategory: costCategory) {
+            request.setValue(featureUseHeaderValue, forHTTPHeaderField: DottieFeatureUse.headerName)
+        }
         // Signed in to Dottie: the Worker checks this Clerk session token
         // (worker/src/clerkAuth.ts). It's topped up in the background, so
         // adding it never waits.

@@ -123,8 +123,13 @@ struct AccountSignInTests {
     @Test func theAccountAnswerIsRead() {
         let answer = Data(#"{"plan":"pro","month":"2026-12","used":{"chat":3},"limits":{"helpers":null},"subscription":{"status":"active","periodEnd":1800000000},"canManageBilling":true,"paymentsReady":true}"#.utf8)
         #expect(DottieAccountPlan.accountSummary(fromAnswer: answer) == DottieAccountPlan.AccountSummary(
-            plan: .pro, canManageBilling: true, paymentsReady: true, periodEndDate: Date(timeIntervalSince1970: 1_800_000_000)
+            plan: .pro, canManageBilling: true, paymentsReady: true, periodEndDate: Date(timeIntervalSince1970: 1_800_000_000),
+            used: ["chat": 3], limits: [:]
         ))
+        let limitsAnswer = Data(#"{"plan":"free","used":{"screen_jobs":25,"odd":"x","flag":true},"limits":{"screen_jobs":25,"voice_asks":100,"helpers":0,"chat":null}}"#.utf8)
+        let limitsSummary = DottieAccountPlan.accountSummary(fromAnswer: limitsAnswer)
+        #expect(limitsSummary?.used == ["screen_jobs": 25])
+        #expect(limitsSummary?.limits == ["screen_jobs": 25, "voice_asks": 100, "helpers": 0])
         let freeAnswer = Data(#"{"plan":"free","subscription":null,"canManageBilling":false,"paymentsReady":false}"#.utf8)
         #expect(DottieAccountPlan.accountSummary(fromAnswer: freeAnswer)?.periodEndDate == nil)
         #expect(DottieAccountPlan.accountSummary(fromAnswer: Data(#"{"plan":"gold"}"#.utf8)) == nil)

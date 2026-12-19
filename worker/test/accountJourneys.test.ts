@@ -215,6 +215,73 @@ describe("the month's limits", () => {
   });
 });
 
+describe("counting voice asks, screen jobs and meeting minutes", () => {
+  const ask = (person: ReturnType<typeof newPerson>, use?: string) =>
+    person.call("/chat", { body: { provider: "request", contents: [{ role: "user", parts: [{ text: "go" }] }] }, headers: use ? { "x-dottie-use": use } : {} });
+
+  it("counts a screen job once when it starts, not every step, and stops Free at its 25th", async () => {
+    const env = journeyEnv();
+    const person = newPerson(env);
+    stripeAndClerk();
+    for (let job = 0; job < 25; job += 1) {
+      expect((await ask(person, "screen_jobs")).status).toBe(200);
+      // The job's later steps carry no header and aren't counted.
+      expect((await ask(person)).status).toBe(200);
+    }
+    const refused = await ask(person, "screen_jobs");
+    expect(refused.status).toBe(429);
+    expect(await refused.json()).toMatchObject({ planLimitReached: true, plan: "free", area: "screen_jobs", error: expect.stringContaining("screen jobs") });
+    // A job already running carries on, and other features still work.
+    expect((await ask(person)).status).toBe(200);
+    expect((await ask(person, "voice_asks")).status).toBe(200);
+
+    const account = await (await person.call("/account")).json<{ used: Record<string, number>; limits: Record<string, number | null> }>();
+    expect(account.used.screen_jobs).toBe(25);
+    expect(account.used.voice_asks).toBe(1);
+    expect(account.limits).toMatchObject({ voice_asks: 100, screen_jobs: 25, meeting_minutes: 60, guides: 5, coding_builds: 3, pictures: 10, helpers: 0 });
+  });
+
+  it("gives Pro unlimited voice asks and its own screen jobs, and Max more", async () => {
+    const limits = "free:voice_asks=1;pro:screen_jobs=1;max:screen_jobs=2";
+    stripeAndClerk();
+    const proPerson = newPerson(journeyEnv({ PLAN_MONTHLY_LIMITS: limits }));
+    const maxPerson = newPerson(journeyEnv({ PLAN_MONTHLY_LIMITS: limits }));
+    const env = journeyEnv({ PLAN_MONTHLY_LIMITS: limits, ACCOUNT_PLAN_OVERRIDES: `${proPerson.userID}=pro,${maxPerson.userID}=max` });
+    const askAs = async (userID: string, use: string) =>
+      (await worker.fetch(new Request("https://worker.test/chat", { method: "POST", headers: { authorization: `Bearer ${await sessionToken(userID)}`, "x-dottie-app-version": APP_VERSION, "x-dottie-use": use }, body: JSON.stringify({ provider: "request", contents: [] }) }), env)).status;
+
+    for (let turn = 0; turn < 3; turn += 1) expect(await askAs(proPerson.userID, "voice_asks")).toBe(200);
+    expect(await askAs(proPerson.userID, "screen_jobs")).toBe(200);
+    expect(await askAs(proPerson.userID, "screen_jobs")).toBe(429);
+    expect(await askAs(maxPerson.userID, "screen_jobs")).toBe(200);
+    expect(await askAs(maxPerson.userID, "screen_jobs")).toBe(200);
+    expect(await askAs(maxPerson.userID, "screen_jobs")).toBe(429);
+  });
+
+  it("adds a meeting's minutes after it ends, even past the hour, and the account shows them", async () => {
+    const env = journeyEnv();
+    const person = newPerson(env);
+    stripeAndClerk();
+    expect((await ask(person, "meeting_minutes=45")).status).toBe(200);
+    expect((await ask(person, "meeting_minutes=30")).status).toBe(200);
+    const account = await (await person.call("/account")).json<{ used: Record<string, number> }>();
+    expect(account.used.meeting_minutes).toBe(75);
+  });
+
+  it("refuses a voice ask on Free once the month's 100 are used, with words that name it", async () => {
+    const env = journeyEnv({ PLAN_MONTHLY_LIMITS: "free:voice_asks=1,guides=0" });
+    const person = newPerson(env);
+    stripeAndClerk();
+    expect((await ask(person, "voice_asks")).status).toBe(200);
+    const refused = await ask(person, "voice_asks");
+    expect(refused.status).toBe(429);
+    expect(await refused.json()).toMatchObject({ area: "voice_asks", error: expect.stringContaining("voice asks") });
+    const guide = await ask(person, "guides");
+    expect(guide.status).toBe(403);
+    expect(await guide.json()).toMatchObject({ upgradeRequired: true, area: "guides", error: "Guides come with Pro and Max." });
+  });
+});
+
 describe("the Pre-ship check", () => {
   it("signs in with the service key, which is counted against no account", async () => {
     const env = journeyEnv({ DOTTIE_SERVICE_KEY: "service-journey", PLAN_MONTHLY_LIMITS: "free:chat=0" });

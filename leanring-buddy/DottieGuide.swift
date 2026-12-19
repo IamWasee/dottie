@@ -141,6 +141,12 @@ final class DottieGuide {
     func start(goal: String, mode: Mode) {
         stop()
         currentGoal = goal
+        // The plan's guides for the month (Wasee, 19 Dec): once they're used
+        // up, Dottie says so instead of starting.
+        if let guideRefusal = DottieAccount.shared.startFeatureUse(.guides) {
+            guideTask = Task { [weak self] in self?.finish(spokenGoodbye: guideRefusal) }
+            return
+        }
         guideTask = Task { [weak self] in
             guard let self else { return }
             let goodbye: String?

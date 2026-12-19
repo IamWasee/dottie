@@ -137,6 +137,10 @@ nonisolated enum DottieAccountPlan {
         var paymentsReady: Bool
         /// When the paid period ends or renews, nil on Free.
         var periodEndDate: Date?
+        /// This month's use by name ("screen_jobs": 12).
+        var used: [String: Double] = [:]
+        /// The plan's limits by name; a name left out has no limit.
+        var limits: [String: Double] = [:]
     }
 
     /// Reads `GET /account`'s answer, nil when it isn't one.
@@ -150,8 +154,16 @@ nonisolated enum DottieAccountPlan {
             plan: plan,
             canManageBilling: answer["canManageBilling"] as? Bool == true,
             paymentsReady: answer["paymentsReady"] as? Bool == true,
-            periodEndDate: periodEndSeconds.map { Date(timeIntervalSince1970: $0) }
+            periodEndDate: periodEndSeconds.map { Date(timeIntervalSince1970: $0) },
+            used: numbers(in: answer["used"]),
+            limits: numbers(in: answer["limits"])
         )
+    }
+
+    /// The numbers in a JSON object; null (no limit) and anything else left out.
+    private static func numbers(in value: Any?) -> [String: Double] {
+        guard let object = value as? [String: Any] else { return [:] }
+        return object.compactMapValues { ($0 as? NSNumber).flatMap { CFGetTypeID($0) == CFBooleanGetTypeID() ? nil : $0.doubleValue } }
     }
 
     /// The plans someone on `currentPlan` can move up to.

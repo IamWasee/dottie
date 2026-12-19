@@ -220,6 +220,50 @@ final class DottieAccount: ObservableObject {
         accountSummary = summary
     }
 
+    // MARK: What the plan counts (Wasee, 19 Dec)
+
+    /// The month's use and limit of one kind from the last summary.
+    private func useAndLimit(of kind: DottieFeatureUse.Kind) -> (used: Double, limit: Double?) {
+        (accountSummary?.used[kind.rawValue] ?? 0, accountSummary?.limits[kind.rawValue])
+    }
+
+    /// Called as a voice ask, screen job, guide or coding build starts: the
+    /// words to tell the user when the month's are used up (nothing runs),
+    /// or nil after marking the start so the Worker counts it once.
+    func startFeatureUse(_ kind: DottieFeatureUse.Kind) -> String? {
+        let (used, limit) = useAndLimit(of: kind)
+        if let refusal = DottieFeatureUse.refusalMessage(kind: kind, used: used, limit: limit, planName: plan.displayName) {
+            DottieLog.notice("The plan's \(public: kind.rawValue) are used up this month")
+            return refusal
+        }
+        DottieFeatureUse.markStart(kind)
+        accountSummary?.used[kind.rawValue] = used + 1
+        return nil
+    }
+
+    /// Minutes of meeting notes left this month (nil: no limit).
+    var meetingMinutesLeft: Double? {
+        let (used, limit) = useAndLimit(of: .meetingMinutes)
+        return DottieFeatureUse.meetingMinutesLeft(used: used, limit: limit)
+    }
+
+    /// Words for a meeting that can't start because the month's hour is used.
+    var meetingRefusalMessage: String? {
+        let (used, limit) = useAndLimit(of: .meetingMinutes)
+        return DottieFeatureUse.refusalMessage(kind: .meetingMinutes, used: used, limit: limit, planName: plan.displayName)
+    }
+
+    /// Reports a finished meeting's minutes with its notes request.
+    func reportMeetingMinutes(_ minutes: Int) {
+        DottieFeatureUse.markStart(.meetingMinutes, amount: minutes)
+        accountSummary?.used[DottieFeatureUse.Kind.meetingMinutes.rawValue] = useAndLimit(of: .meetingMinutes).used + Double(minutes)
+    }
+
+    /// Words for a picture that won't fit the plan's library, or nil.
+    func pictureRefusalMessage(picturesKept: Int) -> String? {
+        DottieFeatureUse.refusalMessage(kind: .pictures, used: Double(picturesKept), limit: useAndLimit(of: .pictures).limit, planName: plan.displayName)
+    }
+
     /// Opens Stripe's Checkout for a plan in the browser (or the portal for
     /// someone who already pays).
     func openCheckout(for upgradePlan: DottieAccountPlan.AccountPlanName, isYearly: Bool) {

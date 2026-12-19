@@ -195,10 +195,19 @@ extension CompanionManager {
                 let turnAnnotation = inputKind == .voice ? currentTurnAnnotation : nil
                 let personalityLine = selectedPersonality.promptSection
                 let now = Date()
-                let talkDecision: DottieTalkDecision = turnAnnotation != nil
-                    ? .request(needsScreen: true)
-                    : await DottieTalker.decide(transcript: transcript, historyContents: contextWindow.contentsForTalker(), personalityLine: personalityLine,
-                                              lastScreenJobLine: lastScreenJob?.talkerLine(now: now) ?? "")
+                // The plan's voice asks for the month (Wasee, 19 Dec): once
+                // they're used up, Dottie says so instead of asking a model.
+                // Dottie's own turns (a job's result) don't count.
+                let voiceAskRefusal = isDottiesOwnTurn ? nil : DottieAccount.shared.startFeatureUse(.voiceAsks)
+                let talkDecision: DottieTalkDecision
+                if let voiceAskRefusal {
+                    talkDecision = .say(voiceAskRefusal)
+                } else if turnAnnotation != nil {
+                    talkDecision = .request(needsScreen: true)
+                } else {
+                    talkDecision = await DottieTalker.decide(transcript: transcript, historyContents: contextWindow.contentsForTalker(), personalityLine: personalityLine,
+                                                             lastScreenJobLine: lastScreenJob?.talkerLine(now: now) ?? "")
+                }
 
                 guard !Task.isCancelled else { return }
 

@@ -55,6 +55,8 @@ final class DottieMeetingRecorder: ObservableObject {
     private var streamOutput: MeetingStreamOutput?
     private var audioEngine: AVAudioEngine?
     private var chunkTimer: Timer?
+    /// Stops the meeting when the plan's minutes for the month run out.
+    private var planLimitTimer: Timer?
     private var transcriptionChain: Task<Void, Never>?
 
     init() {
@@ -69,6 +71,10 @@ final class DottieMeetingRecorder: ObservableObject {
     func start() async -> String {
         guard !isRecording else { return "meeting notes are already on (\(elapsedText))." }
         guard !isSummarizing else { return "still writing up the last meeting; try again in a moment." }
+        // The plan's meeting notes for the month (Wasee, 19 Dec: an hour on Free).
+        if let meetingRefusal = DottieAccount.shared.meetingRefusalMessage {
+            return "couldn't start: \(meetingRefusal) tell them that in a few words."
+        }
         audioMixer.reset()
         transcriptLines = []
         statusNote = nil
@@ -92,6 +98,16 @@ final class DottieMeetingRecorder: ObservableObject {
         }
         chunkTimer = Timer.scheduledTimer(withTimeInterval: Self.chunkSeconds, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.handleChunkTimer() }
+        }
+        if let minutesLeft = DottieAccount.shared.meetingMinutesLeft {
+            planLimitTimer = Timer.scheduledTimer(withTimeInterval: max(60, minutesLeft * 60), repeats: false) { [weak self] _ in
+                Task { @MainActor in
+                    guard let self, self.isRecording else { return }
+                    DottieLog.notice("Meeting notes stopped at the plan's minutes for the month")
+                    self.statusNote = "Stopped at this month's meeting notes on your plan."
+                    self.stop()
+                }
+            }
         }
         return "meeting notes are on. i'll write everything down and summarize when you say stop." + (statusNote.map { " note: \($0)" } ?? "")
     }
@@ -210,6 +226,8 @@ final class DottieMeetingRecorder: ObservableObject {
     private func stopCapture() {
         chunkTimer?.invalidate()
         chunkTimer = nil
+        planLimitTimer?.invalidate()
+        planLimitTimer = nil
         if let audioEngine {
             audioEngine.inputNode.removeTap(onBus: 0)
             audioEngine.stop()
@@ -304,6 +322,8 @@ final class DottieMeetingRecorder: ObservableObject {
         transcript:
         \(transcript.suffix(120_000))
         """
+        // The meeting's minutes go to the plan's count with its notes request.
+        DottieAccount.shared.reportMeetingMinutes(DottieFeatureUse.meetingMinutes(from: meetingStart, to: Date()))
         let summary = await DottieChat.ask(prompt, model: Self.summaryModel)
             ?? "# Meeting\n## Summary\nDottie couldn't write the summary (the AI was busy), but the full transcript is below."
         let title = summary.split(separator: "\n").first.map { $0.replacingOccurrences(of: "#", with: "").trimmingCharacters(in: .whitespaces) } ?? "Meeting"

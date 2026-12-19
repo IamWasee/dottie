@@ -119,6 +119,10 @@ extension CompanionManager {
                 }
             }
             guard !savedItems.isEmpty else {
+                if let pictureLimitMessage = self.imageMemory.pictureLimitMessage {
+                    self.notchPresenter.showFinishedResponse(pictureLimitMessage)
+                    return
+                }
                 self.notchPresenter.collapse()
                 if !trimmedMessageText.isEmpty { self.sendTypedMessage(trimmedMessageText) }
                 return
