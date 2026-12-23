@@ -21,6 +21,7 @@ struct FirstRunPlanTests {
     // MARK: - Pages
 
     @Test func thePagesGoInTheDesignsOrder() {
+        #expect(DottieFirstRunPlan.page(after: .plans) == .welcome)
         #expect(DottieFirstRunPlan.page(after: .welcome) == .permissions)
         #expect(DottieFirstRunPlan.page(after: .permissions) == .voice)
         #expect(DottieFirstRunPlan.page(after: .reopenNotice) == .permissions)
@@ -29,8 +30,12 @@ struct FirstRunPlanTests {
     }
 
     @Test func firstRunPicksUpWhereItWasButNeverOnTheReopenPage() {
-        #expect(DottieFirstRunPlan.startPage(savedPageName: nil) == .welcome)
-        #expect(DottieFirstRunPlan.startPage(savedPageName: "not-a-page") == .welcome)
+        #expect(DottieFirstRunPlan.startPage(savedPageName: nil) == .plans)
+        #expect(DottieFirstRunPlan.startPage(savedPageName: "not-a-page") == .plans)
+        #expect(DottieFirstRunPlan.startPage(savedPageName: "welcome") == .welcome)
+        #expect(!DottieFirstRunPlan.skipsPlansPage(plan: .free))
+        #expect(DottieFirstRunPlan.skipsPlansPage(plan: .pro))
+        #expect(DottieFirstRunPlan.skipsPlansPage(plan: .control))
         #expect(DottieFirstRunPlan.startPage(savedPageName: "voice") == .voice)
         #expect(DottieFirstRunPlan.startPage(savedPageName: "reopenNotice") == .permissions)
     }

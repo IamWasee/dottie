@@ -3,7 +3,7 @@
 //  leanring-buddy
 //
 //  What each plan counts (Wasee, 19 Dec). People see one bar, the month's
-//  budget as a percentage ($1 / $13 / $65 behind it, never shown), drained
+//  budget as a percentage (dollars behind it, never shown), drained
 //  by work at full cost and by talking at a quarter; plus meeting minutes
 //  and pictures as counts. Voice asks, screen jobs, guides and coding builds
 //  are still counted once each, on the Worker request that starts it
@@ -63,16 +63,37 @@ nonisolated enum DottieFeatureUse {
     /// library is full), or nil when there
     /// is room (no limit, or used under it). A limit of 0 means the plan
     /// doesn't include it.
-    static func refusalMessage(kind: Kind, used: Double, limit: Double?, planName: String) -> String? {
+    static func refusalMessage(kind: Kind, used: Double, limit: Double?, planName: String?) -> String? {
         guard let limit, used >= limit else { return nil }
         if limit <= 0 {
-            return "\(kind.displayWords.prefix(1).uppercased())\(kind.displayWords.dropFirst()) come with Pro and Max."
+            return "\(kind.displayWords.prefix(1).uppercased())\(kind.displayWords.dropFirst()) come with Pro, Max and Control."
         }
         if kind == .pictures {
-            return "Your picture library holds \(Int(limit)) pictures on the \(planName) plan. Upgrade for more room."
+            let roomAdvice: String
+            switch planName {
+            case nil: roomAdvice = "Pick a plan for more room."
+            case DottieAccountPlan.AccountPlanName.control.displayName: roomAdvice = "Delete one to add another."
+            default: roomAdvice = "Upgrade for more room."
+            }
+            return "Your picture library holds \(Int(limit)) pictures\(onPlan(planName)). \(roomAdvice)"
         }
         let limitText = kind == .meetingMinutes ? (limit.truncatingRemainder(dividingBy: 60) == 0 ? "\(Int(limit / 60)) hour\(limit == 60 ? "" : "s")" : "\(Int(limit)) minutes") : "\(Int(limit))"
-        return "That's all \(limitText) of this month's \(kind.displayWords) on the \(planName) plan. Upgrade for more, or it starts over next month."
+        return "That's all \(limitText) of this month's \(kind.displayWords)\(onPlan(planName)). \(nextStep(planName))"
+    }
+
+    /// " on the Pro plan", or nothing without a paid plan ("free" is never
+    /// said to people; Wasee, 23 Dec).
+    private static func onPlan(_ planName: String?) -> String {
+        planName.map { " on the \($0) plan" } ?? ""
+    }
+
+    /// What someone can do once the month is used up. Control is the top plan.
+    private static func nextStep(_ planName: String?) -> String {
+        switch planName {
+        case nil: return "Pick a plan for more, or it starts over next month."
+        case DottieAccountPlan.AccountPlanName.control.displayName: return "It starts over next month."
+        default: return "Upgrade for more, or it starts over next month."
+        }
     }
 
     /// Minutes of meeting notes left this month, nil when there's no limit.
@@ -99,9 +120,9 @@ nonisolated enum DottieFeatureUse {
     }
 
     /// What the user is told when the month's budget is spent, or nil.
-    static func budgetRefusalMessage(used: Double, limit: Double?, planName: String) -> String? {
+    static func budgetRefusalMessage(used: Double, limit: Double?, planName: String?) -> String? {
         guard let limit, used >= limit else { return nil }
-        return "You've used all of this month's Dottie on the \(planName) plan. Upgrade for more, or it starts over next month."
+        return "You've used all of this month's Dottie\(onPlan(planName)). \(nextStep(planName))"
     }
 
     // MARK: - Marks waiting for their first request

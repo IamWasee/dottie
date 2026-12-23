@@ -45,7 +45,7 @@ async function paddleSignature(payload: string, secret = WEBHOOK_SECRET): Promis
 }
 
 function journeyEnv(overrides: Partial<Env> = {}): Env {
-  return { ...deployed, CLERK_SECRET_KEY: CLERK_SECRET, PADDLE_API_KEY: "pdl_sdbx_apikey_journey", PADDLE_CLIENT_TOKEN: "test_journeytoken", PADDLE_WEBHOOK_SECRET: WEBHOOK_SECRET, PADDLE_PRICES: PRICES, ANTHROPIC_API_KEY: "test-claude-key", ZAI_API_KEY: "test-zai-key", ...overrides };
+  return { ...deployed, CLERK_SECRET_KEY: CLERK_SECRET, PADDLE_API_KEY: "pdl_sdbx_apikey_journey", PADDLE_CLIENT_TOKEN: "test_journeytoken", PADDLE_WEBHOOK_SECRET: WEBHOOK_SECRET, PADDLE_PRICES: PRICES, PADDLE_SANDBOX_OPEN_TO: "everyone", ANTHROPIC_API_KEY: "test-claude-key", ZAI_API_KEY: "test-zai-key", ...overrides };
 }
 
 /** A fresh person (their own account store) calling as the app does. */
@@ -306,6 +306,22 @@ describe("counting voice asks, screen jobs and meeting minutes", () => {
     expect(deployed.TALK_BUDGET_WEIGHT).toBe("0.25");
   });
 
+  it("gives Control 25 times Pro's budget and names the plan when it's spent", async () => {
+    paddleAndClerk();
+    const env = journeyEnv();
+    const person = newPerson(env);
+    const budgetOn = async (plan: string) => {
+      env.ACCOUNT_PLAN_OVERRIDES = `${person.userID}=${plan}`;
+      return (await (await person.call("/account")).json<{ limits: { budget: number } }>()).limits.budget;
+    };
+    const proBudget = await budgetOn("pro");
+    expect(await budgetOn("control")).toBe(25 * proBudget);
+    env.PLAN_MONTHLY_LIMITS = "control:voice_asks=1";
+    expect((await ask(person, "voice_asks")).status).toBe(200);
+    const spent = await ask(person, "voice_asks");
+    expect(await spent.json()).toMatchObject({ plan: "control", error: "That's this month's voice asks on the Control plan. It starts over next month." });
+  });
+
   it("adds a meeting's minutes after it ends, even past the hour, and the account shows them", async () => {
     const env = journeyEnv();
     const person = newPerson(env);
@@ -325,8 +341,10 @@ describe("counting voice asks, screen jobs and meeting minutes", () => {
     expect(refused.status).toBe(429);
     expect(await refused.json()).toMatchObject({ area: "voice_asks", error: expect.stringContaining("voice asks") });
     const guide = await ask(person, "guides");
+    // "Free" is never said to people: without a plan, the words point to picking one.
+    expect((await (await ask(person, "voice_asks")).json<{ error: string }>()).error).toBe("That's this month's voice asks. Pick a plan for more, or it starts over next month.");
     expect(guide.status).toBe(403);
-    expect(await guide.json()).toMatchObject({ upgradeRequired: true, area: "guides", error: "Guides come with Pro and Max." });
+    expect(await guide.json()).toMatchObject({ upgradeRequired: true, area: "guides", error: "Guides come with Pro, Max and Control." });
   });
 });
 
@@ -370,6 +388,19 @@ describe("the owner's account", () => {
     // An unverified copy of the same address counts for nothing.
     expect((await ask(stranger)).status).toBe(200);
     expect((await ask(stranger)).status).toBe(429);
+  });
+
+  it("is the only one that can buy with Paddle's test cards while the sandbox keys are set", async () => {
+    const env = journeyEnv({ UNLIMITED_ACCOUNT_EMAILS: "owner@example.com", PADDLE_SANDBOX_OPEN_TO: undefined });
+    const owner = newPerson(env);
+    const stranger = newPerson(env);
+    const clerkUser = (email: string) => jsonAnswer({ primary_email_address_id: "e1", email_addresses: [{ id: "e1", email_address: email, verification: { status: "verified" } }] });
+    paddleAndClerk([[`users/${owner.userID}`, clerkUser("owner@example.com")], [`users/${stranger.userID}`, clerkUser("someone@example.com")]]);
+    expect((await owner.call("/billing/checkout", { body: { plan: "control" } })).status).toBe(503); // no Control price in this test's list
+    expect((await owner.call("/billing/checkout", { body: { plan: "pro" } })).status).toBe(200);
+    const refused = await stranger.call("/billing/checkout", { body: { plan: "pro" } });
+    expect(refused.status).toBe(503);
+    expect(await refused.json()).toEqual({ error: "Payments aren't set up yet." });
   });
 
   it("carries on counting when Clerk can't be asked, and asks again next time", async () => {

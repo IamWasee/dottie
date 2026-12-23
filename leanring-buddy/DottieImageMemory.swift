@@ -27,7 +27,7 @@ final class DottieImageMemory: ObservableObject {
 
     @Published private(set) var items: [Item] = []
     /// Why the last picture the user added wasn't saved: the plan's
-    /// pictures are full (Wasee, 19 Dec: 10 on Free). Nil once one fits.
+    /// pictures are full (Wasee, 19 Dec: 10 without a paid plan). Nil once one fits.
     @Published private(set) var pictureLimitMessage: String?
 
     /// The pictures the user added (Dottie's own screen grabs don't count toward the plan).

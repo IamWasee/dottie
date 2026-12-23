@@ -71,7 +71,7 @@ final class DottieMeetingRecorder: ObservableObject {
     func start() async -> String {
         guard !isRecording else { return "meeting notes are already on (\(elapsedText))." }
         guard !isSummarizing else { return "still writing up the last meeting; try again in a moment." }
-        // The plan's meeting notes for the month (Wasee, 19 Dec: an hour on Free).
+        // The plan's meeting notes for the month (Wasee, 19 Dec: an hour without a paid plan).
         if let meetingRefusal = DottieAccount.shared.meetingRefusalMessage {
             return "couldn't start: \(meetingRefusal) tell them that in a few words."
         }

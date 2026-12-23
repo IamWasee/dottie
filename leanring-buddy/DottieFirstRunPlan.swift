@@ -3,7 +3,7 @@
 //  leanring-buddy
 //
 //  The pure parts of the revamp's first run (design step 8, flow A in
-//  98f-flows.js): the pages in order (Welcome, Let me see and help, Dottie
+//  98f-flows.js): the pages in order (Pick a plan, Welcome, Let me see and help, Dottie
 //  will reopen, Pick a voice, Say hi), the five must-have permissions with
 //  the reason each is asked for, which one the Allow button asks for next,
 //  and where to pick up after macOS reopens Dottie for Screen Recording.
@@ -14,6 +14,7 @@ import Foundation
 
 enum DottieFirstRunPlan {
     enum Page: String, CaseIterable, Sendable {
+        case plans
         case welcome
         case permissions
         case reopenNotice
@@ -73,6 +74,7 @@ enum DottieFirstRunPlan {
     /// The page after this one's main button.
     static func page(after page: Page) -> Page? {
         switch page {
+        case .plans: return .welcome
         case .welcome: return .permissions
         case .permissions: return .voice
         case .reopenNotice: return .permissions
@@ -81,12 +83,18 @@ enum DottieFirstRunPlan {
         }
     }
 
+    /// The plans page goes by itself once the account has a paid plan: just
+    /// paid in the browser, or from before.
+    static func skipsPlansPage(plan: DottieAccountPlan.AccountPlanName) -> Bool {
+        plan != .free
+    }
+
     static let savedPageDefaultsKey = "firstRunSavedPage"
 
     /// Where first run opens: back where the user was (macOS reopens Dottie
     /// mid-way for Screen Recording), but never on the reopen page itself.
     static func startPage(savedPageName: String?) -> Page {
-        guard let savedPageName, let savedPage = Page(rawValue: savedPageName) else { return .welcome }
+        guard let savedPageName, let savedPage = Page(rawValue: savedPageName) else { return .plans }
         return savedPage == .reopenNotice ? .permissions : savedPage
     }
 

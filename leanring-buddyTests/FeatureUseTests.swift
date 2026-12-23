@@ -27,21 +27,21 @@ struct FeatureUseTests {
     }
 
     @Test func thereIsRoomUnderTheLimitOrWithNone() {
-        #expect(DottieFeatureUse.refusalMessage(kind: .screenJobs, used: 24, limit: 25, planName: "Free") == nil)
+        #expect(DottieFeatureUse.refusalMessage(kind: .screenJobs, used: 24, limit: 25, planName: nil) == nil)
         #expect(DottieFeatureUse.refusalMessage(kind: .voiceAsks, used: 5_000, limit: nil, planName: "Pro") == nil)
     }
 
     @Test func theUsedUpMonthIsNamed() {
-        #expect(DottieFeatureUse.refusalMessage(kind: .screenJobs, used: 25, limit: 25, planName: "Free")
-                == "That's all 25 of this month's screen jobs on the Free plan. Upgrade for more, or it starts over next month.")
-        #expect(DottieFeatureUse.refusalMessage(kind: .meetingMinutes, used: 61, limit: 60, planName: "Free")
-                == "That's all 1 hour of this month's meeting notes on the Free plan. Upgrade for more, or it starts over next month.")
-        #expect(DottieFeatureUse.refusalMessage(kind: .meetingMinutes, used: 90, limit: 90, planName: "Free")?.contains("90 minutes") == true)
-        #expect(DottieFeatureUse.refusalMessage(kind: .pictures, used: 10, limit: 10, planName: "Free") == "Your picture library holds 10 pictures on the Free plan. Upgrade for more room.")
+        #expect(DottieFeatureUse.refusalMessage(kind: .screenJobs, used: 25, limit: 25, planName: nil)
+                == "That's all 25 of this month's screen jobs. Pick a plan for more, or it starts over next month.")
+        #expect(DottieFeatureUse.refusalMessage(kind: .meetingMinutes, used: 61, limit: 60, planName: nil)
+                == "That's all 1 hour of this month's meeting notes. Pick a plan for more, or it starts over next month.")
+        #expect(DottieFeatureUse.refusalMessage(kind: .meetingMinutes, used: 90, limit: 90, planName: nil)?.contains("90 minutes") == true)
+        #expect(DottieFeatureUse.refusalMessage(kind: .pictures, used: 10, limit: 10, planName: nil) == "Your picture library holds 10 pictures. Pick a plan for more room.")
     }
 
     @Test func aLimitOfNothingMeansABiggerPlan() {
-        #expect(DottieFeatureUse.refusalMessage(kind: .guides, used: 0, limit: 0, planName: "Free") == "Guides come with Pro and Max.")
+        #expect(DottieFeatureUse.refusalMessage(kind: .guides, used: 0, limit: 0, planName: nil) == "Guides come with Pro, Max and Control.")
     }
 
     @Test func meetingMinutesAreCountedUp() {
@@ -93,11 +93,13 @@ struct FeatureUseTests {
     }
 
     @Test func aSpentBudgetSaysSoWithoutDollars() {
-        #expect(DottieFeatureUse.budgetRefusalMessage(used: 0.99, limit: 1, planName: "Free") == nil)
+        #expect(DottieFeatureUse.budgetRefusalMessage(used: 0.99, limit: 1, planName: nil) == nil)
         #expect(DottieFeatureUse.budgetRefusalMessage(used: 30, limit: nil, planName: "Max") == nil)
-        let message = DottieFeatureUse.budgetRefusalMessage(used: 1, limit: 1, planName: "Free")
-        #expect(message == "You've used all of this month's Dottie on the Free plan. Upgrade for more, or it starts over next month.")
+        let message = DottieFeatureUse.budgetRefusalMessage(used: 1, limit: 1, planName: nil)
+        #expect(message == "You've used all of this month's Dottie. Pick a plan for more, or it starts over next month.")
         #expect(message?.contains("$") == false)
+        #expect(DottieFeatureUse.budgetRefusalMessage(used: 13, limit: 13, planName: "Pro") == "You've used all of this month's Dottie on the Pro plan. Upgrade for more, or it starts over next month.")
+        #expect(DottieFeatureUse.budgetRefusalMessage(used: 325, limit: 325, planName: "Control") == "You've used all of this month's Dottie on the Control plan. It starts over next month.")
         #expect(DottieFeatureUse.budgetName == "budget")
     }
 }

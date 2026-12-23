@@ -70,6 +70,7 @@ describe("plan settings", () => {
       free: DEFAULT_PLAN_LIMITS.free,
       pro: { chat: 100, dollars: 12.5 },
       max: { search: 5, screen_jobs: 300 },
+      control: DEFAULT_PLAN_LIMITS.control,
     });
     expect(planMonthlyLimits("free:chat=10").free).toEqual({ chat: 10 });
   });
@@ -185,10 +186,11 @@ describe("each account's month", () => {
 });
 
 describe("Paddle settings", () => {
-  it("reads only Dottie's four prices and picks sandbox or live by the key", () => {
-    expect([...paddlePrices("pro_monthly=pri_1, max_yearly=pri_2, team_monthly=pri_3, pro_yearly=price_4")]).toEqual([["pro_monthly", "pri_1"], ["max_yearly", "pri_2"]]);
+  it("reads only Dottie's own prices and picks sandbox or live by the key", () => {
+    expect([...paddlePrices("pro_monthly=pri_1, max_yearly=pri_2, team_monthly=pri_3, pro_yearly=price_4, control_monthly=pri_5")]).toEqual([["pro_monthly", "pri_1"], ["max_yearly", "pri_2"], ["control_monthly", "pri_5"]]);
     expect(paddlePrices(undefined).size).toBe(0);
     expect(planForPrice("pri_2", "max_yearly=pri_2")).toBe("max");
+    expect(planForPrice("pri_5", "control_monthly=pri_5")).toBe("control");
     expect(planForPrice("pri_9", "max_yearly=pri_2")).toBeUndefined();
     expect(planForPrice(undefined, PRICES)).toBeUndefined();
     expect(paymentsReady({ PADDLE_API_KEY: API_KEY, PADDLE_CLIENT_TOKEN: CLIENT_TOKEN, PADDLE_PRICES: PRICES })).toBe(true);
@@ -213,7 +215,7 @@ describe("Paddle settings", () => {
 
 describe("Checkout and the customer portal", () => {
   const checkout = (body: unknown) => new Request("https://worker.test/billing/checkout", { method: "POST", body: JSON.stringify(body) });
-  const ready = { ACCOUNT_STORE, PADDLE_API_KEY: API_KEY, PADDLE_CLIENT_TOKEN: CLIENT_TOKEN, PADDLE_PRICES: PRICES };
+  const ready = { ACCOUNT_STORE, PADDLE_SANDBOX_OPEN_TO: "everyone", PADDLE_API_KEY: API_KEY, PADDLE_CLIENT_TOKEN: CLIENT_TOKEN, PADDLE_PRICES: PRICES };
 
   it("says payments aren't set up, or asks for a real plan", async () => {
     const url = new URL("https://worker.test/billing/checkout");
@@ -292,8 +294,19 @@ describe("Checkout and the customer portal", () => {
   });
 });
 
+describe("the deployed Paddle setup", () => {
+  it("names six different prices and a checkout token", () => {
+    const deployed = workerBindings as unknown as Env;
+    const prices = paddlePrices(deployed.PADDLE_PRICES);
+    expect([...prices.keys()].sort()).toEqual(["control_monthly", "control_yearly", "max_monthly", "max_yearly", "pro_monthly", "pro_yearly"]);
+    expect(new Set(prices.values()).size).toBe(6);
+    expect(deployed.PADDLE_CLIENT_TOKEN).toMatch(/^(test|live)_[A-Za-z0-9]+$/);
+    expect(deployed.PADDLE_SANDBOX_OPEN_TO).toBeUndefined();
+  });
+});
+
 describe("Paddle's webhook", () => {
-  const settings = { ACCOUNT_STORE, PADDLE_WEBHOOK_SECRET: "pdl_ntfset_unit", PADDLE_PRICES: PRICES, PADDLE_API_KEY: API_KEY };
+  const settings = { ACCOUNT_STORE, PADDLE_SANDBOX_OPEN_TO: "everyone", PADDLE_WEBHOOK_SECRET: "pdl_ntfset_unit", PADDLE_PRICES: PRICES, PADDLE_API_KEY: API_KEY };
   const subscription = (userID: string | undefined, overrides: Record<string, unknown> = {}) => ({
     id: "sub_w", status: "active", customer_id: "ctm_w", custom_data: userID ? { userID } : null,
     items: [{ status: "active", price: { id: "pri_pro_m" } }], current_billing_period: { ends_at: "2027-01-19T00:00:00Z" }, ...overrides,
@@ -353,6 +366,28 @@ describe("Paddle's webhook", () => {
     const renewal = { event_type: "subscription.updated", occurred_at: "2026-12-19T12:00:00Z", data: subscription(undefined, { id: "sub_t", customer_id: customerID }) };
     await handlePaddleWebhook(await webhookRequest(renewal), settings);
     expect((await accountBilling(userID, settings))?.plan).toBe("pro");
+  });
+
+  it("gives nobody but the owner a plan from the sandbox's test cards", async () => {
+    const closed = { ...settings, PADDLE_SANDBOX_OPEN_TO: undefined };
+    const event = (userID: string) => ({ event_type: "subscription.created", occurred_at: "2026-12-23T10:00:00Z", data: subscription(userID, { customer_id: `ctm_${userID}` }) });
+    const stranger = freshUser();
+    expect(await (await handlePaddleWebhook(await webhookRequest(event(stranger)), closed)).json()).toEqual({ received: true, matched: false });
+    // The payment's own event can't link a stranger either, nor can one when the owner list is set but the email is someone else's.
+    const withOwner = { ...closed, UNLIMITED_ACCOUNT_EMAILS: "owner@example.com" };
+    const tellEmail = (userID: string, email: string) => ACCOUNT_STORE.get(ACCOUNT_STORE.idFromName(`user:${userID}`)).fetch("https://account/email", { method: "POST", body: JSON.stringify({ email }) });
+    await tellEmail(stranger, "someone@example.com");
+    fakeFetch([["/subscriptions/", jsonAnswer({ data: subscription(stranger) })]]);
+    await handlePaddleWebhook(await webhookRequest({ event_type: "transaction.completed", data: { customer_id: "ctm_s", subscription_id: "sub_s", custom_data: { userID: stranger } } }), withOwner);
+    expect((await accountBilling(stranger, settings))?.plan ?? "free").toBe("free");
+    const owner = freshUser();
+    await tellEmail(owner, "owner@example.com");
+    await handlePaddleWebhook(await webhookRequest(event(owner)), withOwner);
+    expect((await accountBilling(owner, settings))?.plan).toBe("pro");
+    // Real keys: anyone who paid gets their plan.
+    const buyer = freshUser();
+    await handlePaddleWebhook(await webhookRequest(event(buyer)), { ...closed, PADDLE_API_KEY: "pdl_live_apikey_unit" });
+    expect((await accountBilling(buyer, settings))?.plan).toBe("pro");
   });
 
   it("asks Paddle to try again when it can't read the subscription or the store fails", async () => {

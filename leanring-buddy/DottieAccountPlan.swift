@@ -7,7 +7,7 @@
 //  address stands for, how long a session token can still be sent, the
 //  Authorization header the Worker checks, the name and line shown for the
 //  account, spotting the Worker's "sign in to keep going" answer, the
-//  plan (Free, Pro, Max), paying with Paddle and the Dots' helper keys.
+//  plan (Pro, Max, Control or none), paying with Paddle and the Dots' helper keys.
 //  Foundation only, so it can be unit tested. The Clerk side is
 //  DottieAccount.swift; the Worker's is worker/src/clerkAuth.ts.
 //
@@ -108,22 +108,57 @@ nonisolated enum DottieAccountPlan {
 
     /// The short line under the name in the sidebar and Settings.
     static func accountLine(isSignedIn: Bool, plan: AccountPlanName = .free) -> String {
-        isSignedIn ? plan.displayName + " plan" : "Not signed in"
+        guard isSignedIn else { return "Not signed in" }
+        return plan.nameToPeople.map { $0 + " plan" } ?? plan.displayName
     }
 
     // MARK: Plans (worker/src/accounts.ts)
 
-    /// The plans the Worker knows ("free", "pro", "max").
+    /// The plans the Worker knows ("free", "pro", "max", "control"). Free
+    /// isn't a plan to people (Wasee, 23 Dec: never mention it), so an
+    /// account without a paid one shows "No plan".
     enum AccountPlanName: String, CaseIterable {
         case free
         case pro
         case max
+        case control
+
+        /// The plans for sale, in the order they're shown.
+        static let plansForSale: [AccountPlanName] = [.pro, .max, .control]
+
+        /// The plan's name in a sentence, nil without a paid plan.
+        var nameToPeople: String? { self == .free ? nil : displayName }
 
         var displayName: String {
             switch self {
-            case .free: return "Free"
+            case .free: return "No plan"
             case .pro: return "Pro"
             case .max: return "Max"
+            case .control: return "Control"
+            }
+        }
+
+        /// US dollars a month, paid monthly (Wasee: $20, $100, and $494 on 23 Dec).
+        var dollarsPerMonth: Int {
+            switch self {
+            case .free: return 0
+            case .pro: return 20
+            case .max: return 100
+            case .control: return 494
+            }
+        }
+
+        /// US dollars a year, paid yearly: two months less than twelve.
+        var dollarsPerYear: Int { dollarsPerMonth * 10 }
+
+        /// How much use the plan gives, measured in Pro's (the Worker's
+        /// budgets in wrangler.toml are 13, 65 and 325).
+        var useComparedToPro: String {
+            switch self {
+            case .free: return ""
+            case .pro: return "Everyday use, all month"
+            case .max: return "5\u{00D7} the use of Pro"
+            case .control: return "25\u{00D7} the use of Pro"
             }
         }
     }
@@ -135,7 +170,7 @@ nonisolated enum DottieAccountPlan {
         var canManageBilling: Bool
         /// The Worker has Paddle set up, so Upgrade can open a checkout.
         var paymentsReady: Bool
-        /// When the paid period ends or renews, nil on Free.
+        /// When the paid period ends or renews, nil without a paid plan.
         var periodEndDate: Date?
         /// This month's use by name ("screen_jobs": 12).
         var used: [String: Double] = [:]
@@ -169,10 +204,18 @@ nonisolated enum DottieAccountPlan {
     /// The plans someone on `currentPlan` can move up to.
     static func upgradeChoices(from currentPlan: AccountPlanName) -> [AccountPlanName] {
         switch currentPlan {
-        case .free: return [.pro, .max]
-        case .pro: return [.max]
-        case .max: return []
+        case .free: return AccountPlanName.plansForSale
+        case .pro: return [.max, .control]
+        case .max: return [.control]
+        case .control: return []
         }
+    }
+
+    /// "$20 a month" or "$200 a year".
+    static func priceText(for plan: AccountPlanName, isYearly: Bool) -> String {
+        let dollars = isYearly ? plan.dollarsPerYear : plan.dollarsPerMonth
+        let dollarsText = dollars.formatted(.number.locale(Locale(identifier: "en_US")))
+        return "$\(dollarsText) a \(isYearly ? "year" : "month")"
     }
 
     /// The body of `POST /billing/checkout`.
@@ -196,7 +239,7 @@ nonisolated enum DottieAccountPlan {
     }
 
     /// The Worker's words when it says no to an ask because of the plan:
-    /// 403 `upgradeRequired` (Free has no helpers) or 429 `planLimitReached`
+    /// 403 `upgradeRequired` (no helpers without a paid plan) or 429 `planLimitReached`
     /// (the month is used up). Nil for any other answer.
     static func planRefusalMessage(statusCode: Int, body: Data?) -> String? {
         guard statusCode == 403 || statusCode == 429,

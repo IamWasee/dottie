@@ -1,7 +1,7 @@
 /**
  * Accounts and plans (Wasee, 19 Dec: "make sign in required and then add
  * account types, free, pro, max"). Each signed-in Clerk user has one
- * AccountStore Durable Object holding their plan (Free, Pro or Max, set by
+ * AccountStore Durable Object holding their plan (none, "free"; or Pro, Max or Control, set by
  * Paddle's webhook, paddleBilling.ts), their Paddle customer and this
  * month's use per area. Limits are per month (Wasee, 4 Dec: monthly caps,
  * no daily cap blocking first) and come from PLAN_MONTHLY_LIMITS:
@@ -25,8 +25,8 @@
 import { isSameSecret, jsonResponse } from "./http";
 import { costCategoryKey, usageArea, type UsageArea } from "./usageLimits";
 
-export type PlanName = "free" | "pro" | "max";
-export const PLAN_NAMES: PlanName[] = ["free", "pro", "max"];
+export type PlanName = "free" | "pro" | "max" | "control";
+export const PLAN_NAMES: PlanName[] = ["free", "pro", "max", "control"];
 
 /**
  * What people count in a plan (Wasee, 19 Dec): a voice ask, a screen job,
@@ -88,13 +88,15 @@ export function talkBudgetWeight(setting: string | undefined): number {
  * drain (talking at a quarter of its cost), $1 on Free, $13 on Pro and $65
  * on Max, shown to people as one percentage bar; Free also gets an hour of
  * meeting notes, 10 pictures and no helpers. Pictures on Pro and Max are
- * 100 (the 9 Nov plan). Real dollars and each side's share are still
+ * 100 (the 9 Nov plan). Control ($494 a month, Wasee 23 Dec) gets 25 times
+ * Pro's budget, about the same share of its price. Real dollars and each side's share are still
  * recorded (dollars, talk_dollars, work_dollars).
  */
 export const DEFAULT_PLAN_LIMITS: Record<PlanName, PlanLimits> = {
   free: { helpers: 0, meeting_minutes: 60, pictures: 10, budget: 1 },
   pro: { pictures: 100, budget: 13 },
   max: { pictures: 100, budget: 65 },
+  control: { pictures: 100, budget: 325 },
 };
 
 /** The header the app puts on the request that starts a voice ask, screen job, guide or coding build ("screen_jobs"), or reports meeting minutes ("meeting_minutes=42"). */
@@ -131,7 +133,8 @@ const AREA_WORDS: Record<MonthlyLimitName, string> = {
   budget: "Dottie use",
 };
 
-const PLAN_WORDS: Record<PlanName, string> = { free: "Free", pro: "Pro", max: "Max" };
+/** How a refusal names the plan. "Free" is never said to people (Wasee, 23 Dec): without a plan there is nothing to name. */
+const PLAN_WORDS: Record<PlanName, string> = { free: "", pro: " on the Pro plan", max: " on the Max plan", control: " on the Control plan" };
 
 /** The slice of the Worker's settings accounts read. */
 export interface AccountSettings {
@@ -189,13 +192,24 @@ async function learnAccountEmail(store: DurableObjectStub, userID: string, setti
   return true;
 }
 
+/** Whether the account's verified email is one of the never-limited ones. False when that can't be told. */
+export async function isUnlimitedAccount(userID: string, settings: AccountSettings): Promise<boolean> {
+  const unlimitedEmails = unlimitedAccountEmails(settings.UNLIMITED_ACCOUNT_EMAILS);
+  const store = accountStore(settings, `user:${userID}`);
+  if (!store || unlimitedEmails.length === 0) return false;
+  const knownEmail = async () => (await (await store.fetch("https://account/email")).json<{ email: string | null }>()).email;
+  let email = await knownEmail();
+  if (email === null && (await learnAccountEmail(store, userID, settings))) email = await knownEmail();
+  return email !== null && unlimitedEmails.includes(email);
+}
+
 export function isPlanName(value: unknown): value is PlanName {
   return typeof value === "string" && (PLAN_NAMES as string[]).includes(value);
 }
 
 /** Each plan's limits: the defaults, with the setting's plans on top. A plan named in the setting replaces its defaults. */
 export function planMonthlyLimits(limitsSetting: string | undefined): Record<PlanName, PlanLimits> {
-  const limits: Record<PlanName, PlanLimits> = { free: { ...DEFAULT_PLAN_LIMITS.free }, pro: { ...DEFAULT_PLAN_LIMITS.pro }, max: { ...DEFAULT_PLAN_LIMITS.max } };
+  const limits: Record<PlanName, PlanLimits> = { free: { ...DEFAULT_PLAN_LIMITS.free }, pro: { ...DEFAULT_PLAN_LIMITS.pro }, max: { ...DEFAULT_PLAN_LIMITS.max }, control: { ...DEFAULT_PLAN_LIMITS.control } };
   for (const planPart of (limitsSetting ?? "").split(";")) {
     const separatorIndex = planPart.indexOf(":");
     if (separatorIndex < 0) continue;
@@ -349,10 +363,12 @@ export async function planRefusal(request: Request, url: URL, userID: string, se
   const limitName = verdict.limitName ?? area ?? use?.name ?? "dollars";
   if (verdict.limit === 0) {
     const verb = (FEATURE_USE_NAMES as string[]).includes(limitName) ? "come" : "comes";
-    return jsonResponse({ error: `${AREA_WORDS[limitName][0].toUpperCase()}${AREA_WORDS[limitName].slice(1)} ${verb} with Pro and Max.`, upgradeRequired: true, plan: verdict.plan, area: limitName }, 403);
+    return jsonResponse({ error: `${AREA_WORDS[limitName][0].toUpperCase()}${AREA_WORDS[limitName].slice(1)} ${verb} with Pro, Max and Control.`, upgradeRequired: true, plan: verdict.plan, area: limitName }, 403);
   }
+  // Control is the top plan, so there's nothing to move up to.
+  const nextStep = verdict.plan === "free" ? "Pick a plan for more, or it starts" : verdict.plan === "control" ? "It starts" : "Upgrade for more, or it starts";
   return new Response(
-    JSON.stringify({ error: `That's this month's ${AREA_WORDS[limitName]} on the ${PLAN_WORDS[verdict.plan]} plan. Upgrade for more, or it starts over next month.`, planLimitReached: true, plan: verdict.plan, area: limitName }),
+    JSON.stringify({ error: `That's this month's ${AREA_WORDS[limitName]}${PLAN_WORDS[verdict.plan]}. ${nextStep} over next month.`, planLimitReached: true, plan: verdict.plan, area: limitName }),
     { status: 429, headers: { "content-type": "application/json", "retry-after": String(secondsUntilNextMonth(now)) } },
   );
 }
