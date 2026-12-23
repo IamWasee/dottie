@@ -33,6 +33,12 @@ enum DottieSettingsPage: String, CaseIterable, Identifiable {
     /// The usage section's title, for "Upgrade" and the daily cost report.
     static let usageGroupTitle = "Usage"
 
+    /// Whether a section shows for this person. What Dottie spent is only for
+    /// her owner; everyone else sees the plan card's percentage (Wasee, 23 Dec).
+    static func showsSection(titled groupTitle: String, isOwner: Bool) -> Bool {
+        groupTitle != usageGroupTitle || isOwner
+    }
+
     /// The ten groups under the account row.
     static var groupPages: [DottieSettingsPage] {
         allCases.filter { $0 != .account }

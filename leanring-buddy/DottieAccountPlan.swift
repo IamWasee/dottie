@@ -183,6 +183,9 @@ nonisolated enum DottieAccountPlan {
         var used: [String: Double] = [:]
         /// The plan's limits by name; a name left out has no limit.
         var limits: [String: Double] = [:]
+        /// The account is Dottie's owner's (the Worker checks its verified
+        /// email). Only the owner sees what Dottie spent (Wasee, 23 Dec).
+        var isOwner = false
     }
 
     /// Reads `GET /account`'s answer, nil when it isn't one.
@@ -198,7 +201,8 @@ nonisolated enum DottieAccountPlan {
             paymentsReady: answer["paymentsReady"] as? Bool == true,
             periodEndDate: periodEndSeconds.map { Date(timeIntervalSince1970: $0) },
             used: numbers(in: answer["used"]),
-            limits: numbers(in: answer["limits"])
+            limits: numbers(in: answer["limits"]),
+            isOwner: answer["unlimitedAccount"] as? Bool == true
         )
     }
 

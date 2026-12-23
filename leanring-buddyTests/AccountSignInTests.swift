@@ -151,6 +151,18 @@ struct AccountSignInTests {
         #expect(DottieAccountPlan.accountSummary(fromAnswer: Data("not json".utf8)) == nil)
     }
 
+    @Test func onlyTheAccountTheWorkerCallsUnlimitedIsTheOwners() {
+        func isOwner(_ answer: String) -> Bool? {
+            DottieAccountPlan.accountSummary(fromAnswer: Data(answer.utf8))?.isOwner
+        }
+        #expect(isOwner(#"{"plan":"max","unlimitedAccount":true}"#) == true)
+        #expect(isOwner(#"{"plan":"max","unlimitedAccount":false}"#) == false)
+        #expect(isOwner(#"{"plan":"control"}"#) == false)
+        #expect(isOwner(#"{"plan":"max","unlimitedAccount":"true"}"#) == false)
+        // A Mac without limits isn't the owner's account.
+        #expect(isOwner(#"{"plan":"max","unlimitedMac":true,"unlimitedAccount":false}"#) == false)
+    }
+
     @Test func eachPlanCanMoveUpOnly() {
         #expect(DottieAccountPlan.upgradeChoices(from: .free) == [.pro, .max, .control])
         #expect(DottieAccountPlan.upgradeChoices(from: .pro) == [.max, .control])
