@@ -361,6 +361,26 @@ enum DottieWatchPlan {
         return sections.joined(separator: "\n\n")
     }
 
+    /// How asking the model about a watch went.
+    enum WorkerAnswer {
+        case understood([String: Any])
+        /// The Worker said no (0 when the request couldn't be made).
+        case refused(statusCode: Int)
+        case noConnection
+        /// It answered, but not with a job Dottie can read.
+        case unreadable
+    }
+
+    /// Whether the same question may work a moment later. Asking again
+    /// can't help an ask that needs a sign-in, a plan or an update.
+    static func isWorthAskingAgain(after answer: WorkerAnswer) -> Bool {
+        switch answer {
+        case .understood: return false
+        case .refused(let statusCode): return statusCode >= 500
+        case .noConnection, .unreadable: return true
+        }
+    }
+
     struct WatchedTask: Equatable {
         let name: String
         let purpose: String
