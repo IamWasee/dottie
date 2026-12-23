@@ -112,9 +112,10 @@ struct AccountSignInTests {
     }
 
     @Test func theLineUnderTheNameSaysWhetherSignedIn() {
-        #expect(DottieAccountPlan.accountLine(isSignedIn: true) == "Free plan")
+        #expect(DottieAccountPlan.accountLine(isSignedIn: true) == "No plan")
         #expect(DottieAccountPlan.accountLine(isSignedIn: true, plan: .pro) == "Pro plan")
         #expect(DottieAccountPlan.accountLine(isSignedIn: true, plan: .max) == "Max plan")
+        #expect(DottieAccountPlan.accountLine(isSignedIn: true, plan: .control) == "Control plan")
         #expect(DottieAccountPlan.accountLine(isSignedIn: false, plan: .max) == "Not signed in")
     }
 
@@ -137,11 +138,33 @@ struct AccountSignInTests {
     }
 
     @Test func eachPlanCanMoveUpOnly() {
-        #expect(DottieAccountPlan.upgradeChoices(from: .free) == [.pro, .max])
-        #expect(DottieAccountPlan.upgradeChoices(from: .pro) == [.max])
-        #expect(DottieAccountPlan.upgradeChoices(from: .max).isEmpty)
+        #expect(DottieAccountPlan.upgradeChoices(from: .free) == [.pro, .max, .control])
+        #expect(DottieAccountPlan.upgradeChoices(from: .pro) == [.max, .control])
+        #expect(DottieAccountPlan.upgradeChoices(from: .max) == [.control])
+        #expect(DottieAccountPlan.upgradeChoices(from: .control).isEmpty)
+        #expect(DottieAccountPlan.checkoutRequestBody(plan: .control, isYearly: false) == ["plan": "control", "period": "monthly"])
         #expect(DottieAccountPlan.checkoutRequestBody(plan: .max, isYearly: true) == ["plan": "max", "period": "yearly"])
         #expect(DottieAccountPlan.checkoutRequestBody(plan: .pro, isYearly: false) == ["plan": "pro", "period": "monthly"])
+    }
+
+    @Test func thePlansForSaleSayTheirPriceAndUse() {
+        typealias Plan = DottieAccountPlan.AccountPlanName
+        #expect(Plan.plansForSale == [.pro, .max, .control])
+        #expect(Plan.plansForSale.map { DottieAccountPlan.priceText(for: $0, isYearly: false) } == ["$20 a month", "$100 a month", "$494 a month"])
+        #expect(Plan.plansForSale.map { DottieAccountPlan.priceText(for: $0, isYearly: true) } == ["$200 a year", "$1,000 a year", "$4,940 a year"])
+        #expect(Plan.max.useComparedToPro == "5\u{00D7} the use of Pro")
+        #expect(Plan.control.useComparedToPro == "25\u{00D7} the use of Pro")
+        #expect(Plan.plansForSale.allSatisfy { !$0.useComparedToPro.isEmpty })
+        #expect(DottieAccountPlan.accountSummary(fromAnswer: Data(#"{"plan":"control"}"#.utf8))?.plan == .control)
+    }
+
+    @Test func freeIsNeverNamedToPeople() {
+        for plan in DottieAccountPlan.AccountPlanName.allCases {
+            #expect(!plan.displayName.lowercased().contains("free"))
+            #expect(!DottieAccountPlan.accountLine(isSignedIn: true, plan: plan).lowercased().contains("free"))
+        }
+        #expect(DottieAccountPlan.AccountPlanName.free.nameToPeople == nil)
+        #expect(DottieAccountPlan.AccountPlanName.control.nameToPeople == "Control")
     }
 
     @Test func onlyTheWorkersPayPageAndPaddlesOwnPagesAreOpened() {

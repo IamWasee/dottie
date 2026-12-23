@@ -3,7 +3,8 @@
 //  leanring-buddy
 //
 //  The revamp's first run (design step 8, flow A in 98f-flows.js): its own
-//  window the first time Dottie opens, one page at a time. Welcome; Let me
+//  window the first time Dottie opens, one page at a time. Pick a
+//  plan first (Pro, Max or Control; Wasee, 23 Dec); Welcome; Let me
 //  see and help, the five must-have permissions with one Allow button that
 //  walks through them as the rows turn green; Dottie will reopen, said
 //  before macOS restarts her for Screen Recording; Pick a voice; and Say
@@ -71,6 +72,7 @@ private struct DottieFirstRunView: View {
     @ObservedObject var companionManager: CompanionManager
     let onFinish: () -> Void
     @ObservedObject private var permissions = DottiePermissions.shared
+    @ObservedObject private var dottieAccount = DottieAccount.shared
     @State private var currentPage = DottieFirstRunPlan.startPage(
         savedPageName: UserDefaults.standard.string(forKey: DottieFirstRunPlan.savedPageDefaultsKey))
     @State private var hasSeenReopenNotice = false
@@ -91,6 +93,7 @@ private struct DottieFirstRunView: View {
     var body: some View {
         VStack(spacing: 14) {
             switch currentPage {
+            case .plans: plansPage
             case .welcome: welcomePage
             case .permissions: permissionsPage
             case .reopenNotice: reopenNoticePage
@@ -130,6 +133,36 @@ private struct DottieFirstRunView: View {
     }
 
     // MARK: - Pages
+
+    /// The first thing a new user sees. It moves on by itself once a plan
+    /// is paid for in the browser.
+    private var plansPage: some View {
+        VStack(spacing: 14) {
+            centredText("Pick your plan", style: .title1)
+            Spacer(minLength: 0)
+            DottiePlanChoicesView(dottieAccount: dottieAccount)
+            if let lastProblemMessage = dottieAccount.lastProblemMessage {
+                centredText(lastProblemMessage, style: .caption, color: DS.Colors.textSecondary)
+            }
+            Spacer(minLength: 0)
+            DottieKitButton(title: "No, I\u{2019}ll use free for now", kind: .plain) { goToPage(after: .plans) }
+        }
+        .onAppear { leavePlansPageIfPaid() }
+        .onChange(of: dottieAccount.plan) { _, _ in leavePlansPageIfPaid() }
+        .task {
+            // Paddle tells the Worker a moment after the payment, so the
+            // plan is read again until it shows.
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 5_000_000_000)
+                if dottieAccount.hasOpenedCheckout { await dottieAccount.refreshAccountSummary() }
+            }
+        }
+    }
+
+    private func leavePlansPageIfPaid() {
+        guard currentPage == .plans, DottieFirstRunPlan.skipsPlansPage(plan: dottieAccount.plan) else { return }
+        goToPage(after: .plans)
+    }
 
     private var welcomePage: some View {
         VStack(spacing: 14) {

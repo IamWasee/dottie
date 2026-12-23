@@ -1,12 +1,12 @@
 /**
- * Paying for Pro and Max with Paddle (Wasee, 19 Dec: Paddle instead of
+ * Paying for Pro, Max and Control with Paddle (Wasee, 19 Dec: Paddle instead of
  * Stripe, which doesn't take sellers in Bangladesh). Paddle sells as the
  * merchant of record, so it also handles sales tax. Card details never touch
  * Dottie: the app asks for a checkout and opens it in the browser, Paddle
  * takes the payment, and Paddle's webhook tells the Worker which plan the
  * account now has (accounts.ts keeps it).
  *
- *   POST /billing/checkout  {plan: "pro"|"max", period: "monthly"|"yearly"}
+ *   POST /billing/checkout  {plan: "pro"|"max"|"control", period: "monthly"|"yearly"}
  *                           → {url}: this Worker's /billing/pay page for a new
  *                           Paddle transaction, or the customer portal for
  *                           someone who already pays.
@@ -20,7 +20,8 @@
  *
  * Off (503 "Payments aren't set up yet") until PADDLE_API_KEY,
  * PADDLE_CLIENT_TOKEN and the prices in PADDLE_PRICES ("pro_monthly=pri_…,
- * pro_yearly=…,max_monthly=…,max_yearly=…") are set. A sandbox API key
+ * pro_yearly=…,max_monthly=…,max_yearly=…,control_monthly=…,
+ * control_yearly=…") are set. A sandbox API key
  * (pdl_sdbx_…) talks to Paddle's sandbox, a live one to the real thing.
  */
 import { accountBilling, rememberCustomer, updateAccountBilling, userForCustomer, type AccountSettings, type PlanName } from "./accounts";
@@ -57,7 +58,7 @@ export function paddlePrices(pricesSetting: string | undefined): Map<string, str
   const prices = new Map<string, string>();
   for (const pair of (pricesSetting ?? "").split(",")) {
     const [name, priceID] = pair.split("=").map((part) => part.trim());
-    if (/^(pro|max)_(monthly|yearly)$/.test(name ?? "") && priceID?.startsWith("pri_")) prices.set(name, priceID);
+    if (/^(pro|max|control)_(monthly|yearly)$/.test(name ?? "") && priceID?.startsWith("pri_")) prices.set(name, priceID);
   }
   return prices;
 }
@@ -103,7 +104,7 @@ export async function checkoutResponse(request: Request, url: URL, userID: strin
   const body = (await readJSONObject(request)) ?? {};
   const plan = body.plan;
   const period: BillingPeriod = body.period === "yearly" ? "yearly" : "monthly";
-  if (plan !== "pro" && plan !== "max") return jsonResponse({ error: "Pick Pro or Max." }, 400);
+  if (plan !== "pro" && plan !== "max" && plan !== "control") return jsonResponse({ error: "Pick Pro, Max or Control." }, 400);
   const priceID = paddlePrices(settings.PADDLE_PRICES).get(`${plan}_${period}`);
   if (!priceID) return notReady();
 
@@ -236,7 +237,7 @@ export async function isGenuinePaddleEvent(payload: string, signatureHeader: str
   return signatures.some((signature) => signature.length === expected.length && timingSafeTextEqual(signature, expected));
 }
 
-/** The plan a subscription gives: its price's plan while it is paid for, else Free. */
+/** The plan a subscription gives: its price's plan while it is paid for, else "free". */
 export function planForSubscription(subscription: Record<string, any>, pricesSetting: string | undefined): PlanName {
   if (!PAID_STATUSES.has(subscription.status)) return "free";
   const items: Array<Record<string, any>> = Array.isArray(subscription.items) ? subscription.items : [];

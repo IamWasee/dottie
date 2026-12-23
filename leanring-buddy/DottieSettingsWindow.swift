@@ -502,12 +502,12 @@ private struct DottieSettingsLinkRow: View {
     }
 }
 
-/// Usage and plan's top card: the plan, Get Pro / Get Max (Paddle's
-/// checkout in the browser, monthly or yearly) and Manage plan (Paddle's
-/// customer portal) for someone who pays (DottieAccount, worker/src/paddleBilling.ts).
+/// Usage and plan's top card: the plan, Pro, Max and Control with their use
+/// and a Get button (DottiePlanChoicesView; Paddle's checkout in the
+/// browser, monthly or yearly), and Manage plan (Paddle's customer portal)
+/// for someone who pays (DottieAccount, worker/src/paddleBilling.ts).
 private struct DottieSettingsPlanCard: View {
     @ObservedObject private var dottieAccount = DottieAccount.shared
-    @State private var billingPeriodIndex = 0
 
     var body: some View {
         DottieSettingsFormGroup {
@@ -542,20 +542,11 @@ private struct DottieSettingsPlanCard: View {
                 DottieDivider()
                 DottieSettingsFormRow(label: "Pictures", detail: "Up to \(Int(pictureLimit))") { EmptyView() }
             }
-            let upgradeChoices = DottieAccountPlan.upgradeChoices(from: dottieAccount.plan)
-            if dottieAccount.isSignedIn, !upgradeChoices.isEmpty, dottieAccount.accountSummary?.canManageBilling != true {
+            // Someone who pays changes plan through Manage plan instead.
+            if dottieAccount.isSignedIn, dottieAccount.accountSummary?.canManageBilling != true, dottieAccount.plan != .control {
                 DottieDivider()
-                DottieSettingsFormRow(label: "Upgrade") {
-                    HStack(spacing: 8) {
-                        DottieSegmentedControl(segmentTitles: ["Monthly", "Yearly"], selectedSegmentIndex: $billingPeriodIndex)
-                        ForEach(upgradeChoices, id: \.self) { upgradePlan in
-                            DottieKitButton(title: "Get " + upgradePlan.displayName, kind: upgradePlan == upgradeChoices.first ? .primary : .secondary) {
-                                dottieAccount.openCheckout(for: upgradePlan, isYearly: billingPeriodIndex == 1)
-                            }
-                            .disabled(dottieAccount.isOpeningBilling || dottieAccount.accountSummary?.paymentsReady != true)
-                        }
-                    }
-                }
+                DottiePlanChoicesView(dottieAccount: dottieAccount)
+                    .padding(12)
             }
         }
         .task { await dottieAccount.refreshAccountSummary() }
@@ -565,9 +556,9 @@ private struct DottieSettingsPlanCard: View {
         if let lastProblemMessage = dottieAccount.lastProblemMessage { return lastProblemMessage }
         if let planRefusalMessage = dottieAccount.planRefusalMessage { return planRefusalMessage }
         if let periodEndDate = dottieAccount.accountSummary?.periodEndDate {
-            return "Renews " + periodEndDate.formatted(date: .abbreviated, time: .omitted)
+            return dottieAccount.plan.useComparedToPro + " \u{00B7} Renews " + periodEndDate.formatted(date: .abbreviated, time: .omitted)
         }
-        return nil
+        return dottieAccount.plan == .free ? nil : dottieAccount.plan.useComparedToPro
     }
 }
 

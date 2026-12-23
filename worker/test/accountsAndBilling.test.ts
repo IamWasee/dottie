@@ -70,6 +70,7 @@ describe("plan settings", () => {
       free: DEFAULT_PLAN_LIMITS.free,
       pro: { chat: 100, dollars: 12.5 },
       max: { search: 5, screen_jobs: 300 },
+      control: DEFAULT_PLAN_LIMITS.control,
     });
     expect(planMonthlyLimits("free:chat=10").free).toEqual({ chat: 10 });
   });
@@ -185,10 +186,11 @@ describe("each account's month", () => {
 });
 
 describe("Paddle settings", () => {
-  it("reads only Dottie's four prices and picks sandbox or live by the key", () => {
-    expect([...paddlePrices("pro_monthly=pri_1, max_yearly=pri_2, team_monthly=pri_3, pro_yearly=price_4")]).toEqual([["pro_monthly", "pri_1"], ["max_yearly", "pri_2"]]);
+  it("reads only Dottie's own prices and picks sandbox or live by the key", () => {
+    expect([...paddlePrices("pro_monthly=pri_1, max_yearly=pri_2, team_monthly=pri_3, pro_yearly=price_4, control_monthly=pri_5")]).toEqual([["pro_monthly", "pri_1"], ["max_yearly", "pri_2"], ["control_monthly", "pri_5"]]);
     expect(paddlePrices(undefined).size).toBe(0);
     expect(planForPrice("pri_2", "max_yearly=pri_2")).toBe("max");
+    expect(planForPrice("pri_5", "control_monthly=pri_5")).toBe("control");
     expect(planForPrice("pri_9", "max_yearly=pri_2")).toBeUndefined();
     expect(planForPrice(undefined, PRICES)).toBeUndefined();
     expect(paymentsReady({ PADDLE_API_KEY: API_KEY, PADDLE_CLIENT_TOKEN: CLIENT_TOKEN, PADDLE_PRICES: PRICES })).toBe(true);

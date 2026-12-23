@@ -11,7 +11,7 @@
 //  checks (worker/src/clerkAuth.ts). The pure parts are in DottieAccountPlan.
 //
 //  Sign-in is required (Wasee, 19 Dec): while nobody is signed in a window
-//  that can't be closed asks for it. The account's plan (Free, Pro, Max)
+//  that can't be closed asks for it. The account's plan (Pro, Max, Control or none)
 //  comes from the Worker's GET /account; Upgrade and Manage plan open
 //  Paddle's checkout and portal in the browser (worker/src/paddleBilling.ts). The
 //  Dots can't send a header, so they get a helper key from the Worker that
@@ -42,6 +42,8 @@ final class DottieAccount: ObservableObject {
     @Published private(set) var accountSummary: DottieAccountPlan.AccountSummary?
     /// Waiting for the checkout or portal page.
     @Published private(set) var isOpeningBilling = false
+    /// A checkout or portal page was opened in the browser since launch.
+    private(set) var hasOpenedCheckout = false
     /// The last time the Worker said no because of the plan, in its own words.
     @Published private(set) var planRefusalMessage: String?
 
@@ -231,12 +233,12 @@ final class DottieAccount: ObservableObject {
     /// words to tell the user when the month's are used up (nothing runs),
     /// or nil after marking the start so the Worker counts it once.
     func startFeatureUse(_ kind: DottieFeatureUse.Kind) -> String? {
-        if let budgetRefusal = DottieFeatureUse.budgetRefusalMessage(used: budgetUsed, limit: budgetLimit, planName: plan.displayName) {
+        if let budgetRefusal = DottieFeatureUse.budgetRefusalMessage(used: budgetUsed, limit: budgetLimit, planName: plan.nameToPeople) {
             DottieLog.notice("The plan's budget is used up this month")
             return budgetRefusal
         }
         let (used, limit) = useAndLimit(of: kind)
-        if let refusal = DottieFeatureUse.refusalMessage(kind: kind, used: used, limit: limit, planName: plan.displayName) {
+        if let refusal = DottieFeatureUse.refusalMessage(kind: kind, used: used, limit: limit, planName: plan.nameToPeople) {
             DottieLog.notice("The plan's \(public: kind.rawValue) are used up this month")
             return refusal
         }
@@ -266,7 +268,7 @@ final class DottieAccount: ObservableObject {
     /// Words for a meeting that can't start because the month's hour is used.
     var meetingRefusalMessage: String? {
         let (used, limit) = useAndLimit(of: .meetingMinutes)
-        return DottieFeatureUse.refusalMessage(kind: .meetingMinutes, used: used, limit: limit, planName: plan.displayName)
+        return DottieFeatureUse.refusalMessage(kind: .meetingMinutes, used: used, limit: limit, planName: plan.nameToPeople)
     }
 
     /// Reports a finished meeting's minutes with its notes request.
@@ -277,7 +279,7 @@ final class DottieAccount: ObservableObject {
 
     /// Words for a picture that won't fit the plan's library, or nil.
     func pictureRefusalMessage(picturesKept: Int) -> String? {
-        DottieFeatureUse.refusalMessage(kind: .pictures, used: Double(picturesKept), limit: useAndLimit(of: .pictures).limit, planName: plan.displayName)
+        DottieFeatureUse.refusalMessage(kind: .pictures, used: Double(picturesKept), limit: useAndLimit(of: .pictures).limit, planName: plan.nameToPeople)
     }
 
     /// Opens the checkout for a plan in the browser (or Paddle's portal for
@@ -311,6 +313,7 @@ final class DottieAccount: ObservableObject {
                 DottieLog.warning("The payment page didn't open")
                 return
             }
+            hasOpenedCheckout = true
             NSWorkspace.shared.open(paymentPageURL)
         }
     }

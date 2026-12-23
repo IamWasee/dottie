@@ -306,6 +306,22 @@ describe("counting voice asks, screen jobs and meeting minutes", () => {
     expect(deployed.TALK_BUDGET_WEIGHT).toBe("0.25");
   });
 
+  it("gives Control 25 times Pro's budget and names the plan when it's spent", async () => {
+    paddleAndClerk();
+    const env = journeyEnv();
+    const person = newPerson(env);
+    const budgetOn = async (plan: string) => {
+      env.ACCOUNT_PLAN_OVERRIDES = `${person.userID}=${plan}`;
+      return (await (await person.call("/account")).json<{ limits: { budget: number } }>()).limits.budget;
+    };
+    const proBudget = await budgetOn("pro");
+    expect(await budgetOn("control")).toBe(25 * proBudget);
+    env.PLAN_MONTHLY_LIMITS = "control:voice_asks=1";
+    expect((await ask(person, "voice_asks")).status).toBe(200);
+    const spent = await ask(person, "voice_asks");
+    expect(await spent.json()).toMatchObject({ plan: "control", error: "That's this month's voice asks on the Control plan. It starts over next month." });
+  });
+
   it("adds a meeting's minutes after it ends, even past the hour, and the account shows them", async () => {
     const env = journeyEnv();
     const person = newPerson(env);
@@ -325,8 +341,10 @@ describe("counting voice asks, screen jobs and meeting minutes", () => {
     expect(refused.status).toBe(429);
     expect(await refused.json()).toMatchObject({ area: "voice_asks", error: expect.stringContaining("voice asks") });
     const guide = await ask(person, "guides");
+    // "Free" is never said to people: without a plan, the words point to picking one.
+    expect((await (await ask(person, "voice_asks")).json<{ error: string }>()).error).toBe("That's this month's voice asks. Pick a plan for more, or it starts over next month.");
     expect(guide.status).toBe(403);
-    expect(await guide.json()).toMatchObject({ upgradeRequired: true, area: "guides", error: "Guides come with Pro and Max." });
+    expect(await guide.json()).toMatchObject({ upgradeRequired: true, area: "guides", error: "Guides come with Pro, Max and Control." });
   });
 });
 
