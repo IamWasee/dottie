@@ -314,13 +314,23 @@ enum DottieScreenActionPerformer {
             let endIndex = min(startIndex + 16, utf16Units.count)
             var chunk = Array(utf16Units[startIndex..<endIndex])
             for isKeyDown in [true, false] {
-                let keyEvent = CGEvent(keyboardEventSource: eventSource, virtualKey: 0, keyDown: isKeyDown)
-                keyEvent?.keyboardSetUnicodeString(stringLength: chunk.count, unicodeString: &chunk)
-                keyEvent?.post(tap: .cghidEventTap)
+                textKeyEvent(source: eventSource, characters: &chunk, isKeyDown: isKeyDown)?.post(tap: .cghidEventTap)
             }
             startIndex = endIndex
             try? await Task.sleep(nanoseconds: 12_000_000)
         }
+    }
+
+    /// One key event that types `characters`, with no modifier keys held.
+    /// A new event starts with the modifiers macOS last saw, so right after
+    /// a "cmd+f" or "cmd+a" the text went out as cmd+letters and the app
+    /// dropped it: the search box stayed empty and the job got stuck
+    /// (23 Dec). DottieAutoTyper clears them the same way.
+    static func textKeyEvent(source: CGEventSource?, characters: inout [UInt16], isKeyDown: Bool) -> CGEvent? {
+        let keyEvent = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: isKeyDown)
+        keyEvent?.flags = []
+        keyEvent?.keyboardSetUnicodeString(stringLength: characters.count, unicodeString: &characters)
+        return keyEvent
     }
 
     /// Presses a combination like "cmd+shift+t". Returns false when the key

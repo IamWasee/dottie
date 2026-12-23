@@ -182,7 +182,7 @@ describe("model prices", () => {
 
   it("skips entries that aren't model=in/out", () => {
     const prices = modelPrices("broken, =1/2, glm=abc/1, glm-x=1, , qwen/qwen3.8-27b=0.1/0.2");
-    expect(Object.keys(prices).sort()).toEqual(["claude-haiku-5-5", "glm-5.3-flash", "qwen/qwen3.8-27b"]);
+    expect(Object.keys(prices).sort()).toEqual(["claude-haiku-5-5", "claude-opus-5-6", "claude-sonnet-5-6", "glm-5.3-flash", "qwen/qwen3.8-27b"]);
   });
 
   it("matches model names whatever their case", () => {

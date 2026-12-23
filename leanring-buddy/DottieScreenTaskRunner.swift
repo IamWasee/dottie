@@ -1352,6 +1352,9 @@ final class DottieScreenTaskRunner {
         if wasBusy {
             return "The AI models are too busy right now, so I stopped. Wait about a minute and ask me again."
         }
+        if statusCode == 401 {
+            return "My sign-in ran out, so I stopped. Ask me again, and if it happens twice, sign in to Dottie again."
+        }
         let whatWentWrong = statusCode == -2 ? "an empty answer" : "error \(statusCode)"
         return "The step model stopped giving me steps (\(whatWentWrong)), so I stopped. Wait a few seconds and try again."
     }

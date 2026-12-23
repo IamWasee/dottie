@@ -65,6 +65,16 @@ const ZAI_API_URL = "https://api.z.ai/api/paas/v4/chat/completions";
 
 /** Claude models for paid asks, best first (Haiku: fast and cheap). */
 export const DEFAULT_ANTHROPIC_MODELS = "claude-haiku-5-5";
+
+/**
+ * The stronger boss, asked only when a screen job is stuck and Haiku had no
+ * move for it; Haiku still answers if Sonnet can't.
+ */
+export const DEFAULT_BOSS_MODELS = "claude-sonnet-5-6,claude-haiku-5-5";
+
+/** Claude models that refuse "thinking off" with a 400: they get low effort instead. */
+const CLAUDE_MODELS_THAT_ALWAYS_THINK = /^claude-(sonnet|opus)-5-[56]/;
+
 /** Z.ai's GLM models, best first; GLM-5.3-Flash takes pictures and tools. */
 export const DEFAULT_ZAI_MODELS = "glm-5.3-flash";
 
@@ -151,7 +161,8 @@ export function anthropicProvider(apiKey: string, models?: string): ChatProvider
     // Claude measures pictures in pixels, so it gets the same pixel boxes as Groq.
     usesPixelBoxes: true,
     // Quick asks and screen steps don't need thinking time.
-    extrasForModel: () => ({ thinking: { type: "disabled" } }),
+    extrasForModel: (model) =>
+      CLAUDE_MODELS_THAT_ALWAYS_THINK.test(model) ? { output_config: { effort: "low" } } : { thinking: { type: "disabled" } },
   };
 }
 
@@ -329,7 +340,7 @@ export const CACHE_WRITE_PRICE_SHARE = 1.25;
  * MODEL_PRICES ("model=input/output,…") from the providers' consoles, and
  * until then their answers say the cost is unknown instead of $0.
  */
-export const DEFAULT_MODEL_PRICES = "claude-haiku-5-5=0.10/0.50,glm-5.3-flash=0.15/0.50";
+export const DEFAULT_MODEL_PRICES = "claude-haiku-5-5=0.10/0.50,claude-sonnet-5-6=2/10,claude-opus-5-6=4/20,glm-5.3-flash=0.15/0.50";
 
 export interface ModelPrice {
   inputDollarsPerMillion: number;

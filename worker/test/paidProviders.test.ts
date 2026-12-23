@@ -640,6 +640,51 @@ describe("talking and requests", () => {
     expect(glmChosen.map((recorded) => new URL(recorded.url).host)).toEqual(["api.z.ai"]);
   });
 
+  it("asks the stronger model for a stuck job's boss, without turning thinking off", async () => {
+    const calls = fakeFetch([["api.anthropic.com", claudeAnswer([{ type: "text", text: "{\"do\":\"done\"}" }])]]);
+    const answered = await call("/chat", { provider: "boss", contents: [userText("what now?")] }, { ANTHROPIC_API_KEY: "a", ZAI_API_KEY: "z" });
+    expect((await sseJSON(answered)).candidates[0].content.parts[0].text).toContain("done");
+    expect(calls.length).toBe(1);
+    const sent = calls[0].json as any;
+    expect(sent.model).toBe("claude-sonnet-5-6");
+    expect(sent.thinking).toBeUndefined();
+    expect(sent.output_config).toEqual({ effort: "low" });
+  });
+
+  it("follows BOSS_MODELS, and leaves the advisor on Haiku with thinking off", async () => {
+    const chosen = fakeFetch([["api.anthropic.com", claudeAnswer([{ type: "text", text: "{}" }])]]);
+    const env = { ANTHROPIC_API_KEY: "a", BOSS_MODELS: "claude-opus-5-6" };
+    await call("/chat", { provider: "boss", contents: [userText("what now?")] }, env);
+    expect((chosen[0].json as any).model).toBe("claude-opus-5-6");
+
+    const advisor = fakeFetch([["api.anthropic.com", claudeAnswer([{ type: "text", text: "{}" }])]]);
+    await call("/chat", { provider: "advisor", contents: [userText("which?")] }, env);
+    expect(advisor[0].json as any).toMatchObject({ model: "claude-haiku-5-5", thinking: { type: "disabled" } });
+    expect((advisor[0].json as any).output_config).toBeUndefined();
+  });
+
+  it("lets Haiku answer when the stronger model can't, and never another company's model", async () => {
+    const sonnetBusy = fakeFetch([
+      ["api.anthropic.com", (asked) => (asked.json as any).model === "claude-sonnet-5-6" ? new Response("busy", { status: 529 }) : claudeAnswer([{ type: "text", text: "from haiku" }])],
+    ]);
+    const answered = await call("/chat", { provider: "boss", contents: [userText("what now?")] }, { ANTHROPIC_API_KEY: "a", ZAI_API_KEY: "z" });
+    expect((await sseJSON(answered)).candidates[0].content.parts[0].text).toBe("from haiku");
+    expect(sonnetBusy.map((asked) => (asked.json as any).model)).toEqual(["claude-sonnet-5-6", "claude-haiku-5-5"]);
+
+    const allBusy = fakeFetch([["api.anthropic.com", new Response("busy", { status: 529 })], ["api.z.ai", chatAnswer({ content: "glm" })]]);
+    const failed = await call("/chat", { provider: "boss", contents: [userText("what now?")] }, { ANTHROPIC_API_KEY: "a", ZAI_API_KEY: "z", GROQ_API_KEY: "g" });
+    expect(failed.status).toBe(503);
+    expect(allBusy.every((asked) => asked.url.includes("api.anthropic.com"))).toBe(true);
+  });
+
+  it("uses low effort for every Claude model that refuses thinking off", () => {
+    const { extrasForModel } = anthropicProvider("a");
+    for (const model of ["claude-sonnet-5-5", "claude-sonnet-5-6", "claude-opus-5-5", "claude-opus-5-6"]) {
+      expect(extrasForModel(model)).toEqual({ output_config: { effort: "low" } });
+    }
+    for (const model of ["claude-haiku-5-5", "claude-opus-5"]) expect(extrasForModel(model)).toEqual({ thinking: { type: "disabled" } });
+  });
+
   it("keeps Claude first for other text asks", async () => {
     const calls = fakeFetch([["api.anthropic.com", claudeAnswer([{ type: "text", text: "hi" }])]]);
     await call("/chat", { provider: "groq", contents: [userText("write a note")] }, { ANTHROPIC_API_KEY: "a", ZAI_API_KEY: "z" });
