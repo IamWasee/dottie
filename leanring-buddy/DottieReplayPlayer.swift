@@ -117,8 +117,9 @@ final class DottieReplayPlayer {
             }
             if DottieScreenActionPerformer.isFocusedFieldSecure { return "that's a password field" }
             onProgress?(progressPrefix + "typing \"\(typedText.prefix(40))\"")
-            if flag("select_all_first") { DottieScreenActionPerformer.press(keyCombination: "cmd+a") }
-            await DottieScreenActionPerformer.type(typedText)
+            guard await DottieTypingCheck.type(typedText, selectsAllFirst: flag("select_all_first")) != .didNotLand else {
+                return "the typed text didn't land in the box"
+            }
             if flag("press_enter") {
                 try? await Task.sleep(nanoseconds: 150_000_000)
                 DottieScreenActionPerformer.press(keyCombination: "enter")

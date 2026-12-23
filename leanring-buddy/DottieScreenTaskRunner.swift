@@ -1370,7 +1370,9 @@ final class DottieScreenTaskRunner {
             return await performOpenURL(address: address, browserName: nil, stepNumber: stepNumber)
         }
         try? await Task.sleep(nanoseconds: 250_000_000)
-        await DottieScreenActionPerformer.type(fullAddress)
+        guard await DottieTypingCheck.type(fullAddress) != .didNotLand else {
+            return await performOpenURL(address: address, browserName: nil, stepNumber: stepNumber)
+        }
         _ = DottieScreenActionPerformer.press(keyCombination: "return")
         try? await Task.sleep(nanoseconds: 1_500_000_000)
         return "opened \(fullAddress) in the same tab"
@@ -1476,10 +1478,9 @@ final class DottieScreenTaskRunner {
             lastTypedIntoSecureField = true
         }
         onProgress?(stepNumber, isUserSecret || lastTypedIntoSecureField ? "typing what you gave me" : "typing \"\(typedText.prefix(40))\"")
-        if selectsAllFirst {
-            DottieScreenActionPerformer.press(keyCombination: "cmd+a")
+        guard await DottieTypingCheck.type(typedText, selectsAllFirst: selectsAllFirst) != .didNotLand else {
+            return "error: typed it twice and the text box still holds what it did before\(pressesEnter ? ", so return wasn't pressed" : ""). click the box again or use another way."
         }
-        await DottieScreenActionPerformer.type(typedText)
         if pressesEnter {
             try? await Task.sleep(nanoseconds: 150_000_000)
             DottieScreenActionPerformer.press(keyCombination: "enter")
