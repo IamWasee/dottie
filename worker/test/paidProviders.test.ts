@@ -674,7 +674,7 @@ describe("talking and requests", () => {
     const allBusy = fakeFetch([["api.anthropic.com", new Response("busy", { status: 529 })], ["api.z.ai", chatAnswer({ content: "glm" })]]);
     const failed = await call("/chat", { provider: "boss", contents: [userText("what now?")] }, { ANTHROPIC_API_KEY: "a", ZAI_API_KEY: "z", GROQ_API_KEY: "g" });
     expect(failed.status).toBe(503);
-    expect(allBusy.every((asked) => asked.url.includes("api.anthropic.com"))).toBe(true);
+    expect(new Set(allBusy.map((asked) => new URL(asked.url).host))).toEqual(new Set(["api.anthropic.com"]));
   });
 
   it("uses low effort for every Claude model that refuses thinking off", () => {
