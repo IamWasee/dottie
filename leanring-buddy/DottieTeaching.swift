@@ -469,7 +469,7 @@ enum DottieTeaching {
     /// on the board. Leaves the text where it was when nothing is free.
     static func nudgedClearOfText(_ drawn: DrawnStep, occupiedTextRects: [CGRect],
                                   occupiedStrokeSegments: [(start: CGPoint, end: CGPoint)] = [],
-                                  boardRect: CGRect? = nil) -> DrawnStep {
+                                  boardRect: CGRect? = nil, maximumLineShift: Int = 6) -> DrawnStep {
         let ownTextRects = textRects(of: drawn.figures)
         guard !ownTextRects.isEmpty else { return drawn }
         let blockingSegments = occupiedStrokeSegments + strokeSegments(of: drawn.figures)
@@ -484,12 +484,46 @@ enum DottieTeaching {
         }
         guard !isFree(afterDownwardShift: 0) else { return drawn }
         var candidateShifts: [CGFloat] = []
-        for lineCount in 1...6 {
+        for lineCount in 1...max(1, maximumLineShift) {
             candidateShifts.append(CGFloat(lineCount) * lineStep)
             candidateShifts.append(-CGFloat(lineCount) * lineStep)
         }
         guard let downwardShift = candidateShifts.first(where: { isFree(afterDownwardShift: $0) }) else { return drawn }
-        return shiftingText(of: drawn, by: CGPoint(x: 0, y: -downwardShift))
+        var shifted = shiftingText(of: drawn, by: CGPoint(x: 0, y: -downwardShift))
+        // A mark's label moved three lines or more away gets a thin line back
+        // to the mark, so it still reads as that mark's label.
+        if abs(downwardShift) >= lineStep * 2.5, let leader = leaderLineForMovedLabel(in: drawn, downwardShift: downwardShift) {
+            shifted.add(.stroke(points: [leader.start, leader.end], closed: false, smooth: false, dashed: false, arrowAtStart: false, arrowAtEnd: false),
+                        ink: leader.ink, lineWidth: 1.5, pen: [leader.start, leader.end], duration: 0.2)
+        }
+        return shifted
+    }
+
+    /// The line from a moved label to the nearest point of its own mark,
+    /// or nil for a step with no mark (plain text).
+    static func leaderLineForMovedLabel(in drawn: DrawnStep, downwardShift: CGFloat) -> (start: CGPoint, end: CGPoint, ink: DottieInk)? {
+        guard let labelFigure = drawn.figures.first(where: { if case .text = $0.shape { return true } else { return false } }),
+              case .text(let text, let origin, let fontSize) = labelFigure.shape else { return nil }
+        let labelRect = textLineRect(text, origin: origin, fontSize: fontSize)
+        let labelCenter = CGPoint(x: labelRect.midX, y: labelRect.midY)
+        // The nearest point on the mark's lines, not only its corners.
+        let markPoints = strokeSegments(of: drawn.figures).map { nearestPoint(on: $0, to: labelCenter) }
+        guard let nearestMarkPoint = markPoints.min(by: { distance($0, labelCenter) < distance($1, labelCenter) }),
+              let leader = DottieMarkFit.leaderLine(fromLabel: labelRect.offsetBy(dx: 0, dy: -downwardShift), toSpot: nearestMarkPoint) else {
+            return nil
+        }
+        return (start: leader.start, end: leader.end, ink: labelFigure.ink)
+    }
+
+    /// The point of a straight piece of line nearest a point.
+    static func nearestPoint(on segment: (start: CGPoint, end: CGPoint), to point: CGPoint) -> CGPoint {
+        let segmentX = segment.end.x - segment.start.x
+        let segmentY = segment.end.y - segment.start.y
+        let lengthSquared = segmentX * segmentX + segmentY * segmentY
+        guard lengthSquared > 0 else { return segment.start }
+        let along = ((point.x - segment.start.x) * segmentX + (point.y - segment.start.y) * segmentY) / lengthSquared
+        let clampedAlong = min(max(along, 0), 1)
+        return CGPoint(x: segment.start.x + segmentX * clampedAlong, y: segment.start.y + segmentY * clampedAlong)
     }
 
     /// The step with only its written text moved; strokes stay put.
@@ -675,18 +709,12 @@ enum DottieTeaching {
 
     // MARK: - Finding anchors
 
-    /// One sharp screenshot of the display, and GLM finds every anchor on
-    /// it at once. Returns each found anchor's frame in global
-    /// AppKit coordinates, keyed by lowercased name.
+    /// Every anchor's frame in global AppKit coordinates, keyed by
+    /// lowercased name: measured from the words and controls on screen
+    /// where it can be, else the model's box (DottieAnchorFinder).
     @MainActor
     static func locateAnchors(_ anchors: [Anchor], displayFrame: CGRect, userQuestion: String) async -> [String: CGRect] {
-        guard !anchors.isEmpty,
-              let image = await DottieDisplayCapture.captureImage(displayFrame: displayFrame, maximumDimension: 1920),
-              let jpegData = NSBitmapImageRep(cgImage: image).representation(using: .jpeg, properties: [.compressionFactor: 0.85]) else {
-            return [:]
-        }
-        // GLM finds them (celly: drawings stay off Jev).
-        return await modelAnchorFrames(anchors, jpegData: jpegData, displayFrame: displayFrame, userQuestion: userQuestion)
+        await DottieAnchorFinder.locate(anchors, displayFrame: displayFrame, userQuestion: userQuestion).frames
     }
 
     /// A 0-1000 [ymin, xmin, ymax, xmax] box on the display's picture as a
@@ -700,8 +728,10 @@ enum DottieTeaching {
         )
     }
 
+    /// The model's boxes for the anchors on a screenshot (drawings stay
+    /// off Jev, celly's call), keyed by lowercased name.
     @MainActor
-    private static func modelAnchorFrames(_ anchors: [Anchor], jpegData: Data, displayFrame: CGRect, userQuestion: String) async -> [String: CGRect] {
+    static func modelAnchorFrames(_ anchors: [Anchor], jpegData: Data, displayFrame: CGRect, userQuestion: String) async -> [String: CGRect] {
         let itemList = anchors.map { "- \($0.name): \($0.description)" }.joined(separator: "\n")
         let prompt = """
         This is the user's screen. The user asked: "\(userQuestion)".
@@ -1061,7 +1091,8 @@ enum DottieTeaching {
     private static func drawCircle(_ step: Step, in space: Space, points: [CGPoint], label: String?, ink: DottieInk, fontSize: CGFloat, into drawn: inout DrawnStep) -> Bool {
         let ring: [CGPoint]
         if let firstReference = step.points.first, let frame = space.wholeAnchor(firstReference), step.points.count == 1 {
-            ring = ellipsePoints(in: frame.insetBy(dx: -10, dy: -8))
+            // Sized so the ring clears the thing's corners, not cuts them.
+            ring = ellipsePoints(in: DottieMarkFit.enclosingEllipseRect(around: frame, margin: 4))
         } else if points.count >= 2 {
             let radius = distance(points[0], points[1])
             ring = ellipsePoints(in: CGRect(x: points[0].x - radius, y: points[0].y - radius, width: radius * 2, height: radius * 2))

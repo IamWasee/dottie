@@ -1534,14 +1534,22 @@ final class CompanionManager: ObservableObject {
         // Finding the anchors starts now and only holds up the first step
         // that needs them.
         let anchorNames = plan.anchorNames
-        var anchorLookup: Task<[String: CGRect], Never>?
+        var anchorLookup: Task<DottieAnchorFinder.Found, Never>?
         if !plan.anchors.isEmpty {
             let anchors = plan.anchors
             anchorLookup = Task {
-                await DottieTeaching.locateAnchors(anchors, displayFrame: displayFrame, userQuestion: userQuestion)
+                await DottieAnchorFinder.locate(anchors, displayFrame: displayFrame, userQuestion: userQuestion)
             }
         }
         var anchorFrames: [String: CGRect]?
+        // Measured anchors (with the words that find them again) and the
+        // text read on screen, once the lookup is in.
+        var measuredAnchors: [String: DottieAnchorMeasurePlan.MeasuredAnchor] = [:]
+        var screenTextFrames: [CGRect] = []
+        // Marks drawn on things on screen, and the anchors they hang on,
+        // so they follow a scroll once drawn.
+        var pinnedFigureIDs: Set<UUID> = []
+        var pinnedAnchorNames: Set<String> = []
 
         if drawsBoard, let boardRect {
             drawingOverlayManager.addFigures([DottieFigure(shape: .board(rect: boardRect), drawDuration: 0.35)])
@@ -1605,10 +1613,23 @@ final class CompanionManager: ObservableObject {
                 usesAnchors = false
                 DottieLog.notice("✏️ Text tied to the screen written on the board instead")
             }
+            let stepAnchorNames = Set(step.points.map { DottieTeaching.anchorName(of: $0).lowercased() })
             if usesPlanAnchors && usesAnchors && anchorFrames == nil {
                 notchPresenter.showScreenTaskStep("finding it on your screen", title: "drawing")
-                anchorFrames = await anchorLookup?.value ?? [:]
+                let found = await anchorLookup?.value ?? DottieAnchorFinder.Found()
+                measuredAnchors = found.anchors
+                screenTextFrames = found.screenTextFrames
+                anchorFrames = found.frames
                 notchPresenter.endScreenTask()
+                if Task.isCancelled { break }
+            }
+            // Right before drawing on them, the anchors' words are found
+            // again, so a page that scrolled while Dottie was thinking or
+            // drawing the last step doesn't leave the mark behind.
+            if usesPlanAnchors && usesAnchors && !measuredAnchors.isEmpty {
+                let followedAnchors = await DottieAnchorFinder.followed(measuredAnchors, names: stepAnchorNames, displayFrame: displayFrame)
+                measuredAnchors = followedAnchors.anchors
+                anchorFrames = measuredAnchors.mapValues(\.frame)
                 if Task.isCancelled { break }
             }
             let space = Self.teachingSpace(
@@ -1626,10 +1647,19 @@ final class CompanionManager: ObservableObject {
             if var drawn = DottieTeaching.draw(step, in: space) {
                 // Text and the labels of curves, arrows and shapes keep off
                 // earlier text and lines, not only text steps.
+                // On the screen, labels keep off the page's own words too,
+                // moving at most a few lines from their mark.
+                let drawsOnScreen = space.boardRect == nil
                 if DottieTeaching.movesLabelsClearOfLines(step.kind) {
-                    drawn = DottieTeaching.nudgedClearOfText(drawn, occupiedTextRects: occupiedTextRects,
+                    drawn = DottieTeaching.nudgedClearOfText(drawn, occupiedTextRects: occupiedTextRects + (drawsOnScreen ? screenTextFrames : []),
                                                              occupiedStrokeSegments: occupiedStrokeSegments,
-                                                             boardRect: space.boardRect ?? space.screenBounds)
+                                                             boardRect: space.boardRect ?? space.screenBounds,
+                                                             maximumLineShift: drawsOnScreen && !screenTextFrames.isEmpty ? 3 : 6)
+                }
+                let followableNames = stepAnchorNames.filter { measuredAnchors[$0]?.wantedText != nil }
+                if drawsOnScreen, usesPlanAnchors, !followableNames.isEmpty {
+                    pinnedFigureIDs.formUnion(drawn.figures.map(\.id))
+                    pinnedAnchorNames.formUnion(followableNames)
                 }
                 occupiedTextRects += DottieTeaching.textRects(of: drawn.figures)
                 occupiedStrokeSegments += DottieTeaching.strokeSegments(of: drawn.figures)
@@ -1653,6 +1683,57 @@ final class CompanionManager: ObservableObject {
         // under way.
         guard !Task.isCancelled else { return }
         tidyUpAfterTeaching(plan: plan, generation: generation, missedSteps: missedSteps)
+        followPinnedMarks(figureIDs: pinnedFigureIDs, anchorNames: pinnedAnchorNames, anchors: measuredAnchors,
+                          displayFrame: displayFrame, generation: generation)
+    }
+
+    /// How long marks on screen keep following what they mark.
+    private static let pinnedMarksFollowSeconds: TimeInterval = 180
+    private static let pinnedMarksLookSeconds: TimeInterval = 1.5
+
+    /// Marks drawn on things on screen stay on them: every second and a
+    /// half their anchors' words are found again, and when the page
+    /// scrolled or the window moved (every anchor moved the same way) the
+    /// marks move too. When the words are gone twice in a row (scrolled
+    /// off, another window in front) the marks are taken away instead of
+    /// sitting over the wrong thing. Stops after three minutes, when the
+    /// drawing is cleared or a new one starts.
+    private func followPinnedMarks(figureIDs: Set<UUID>, anchorNames: Set<String>,
+                                   anchors: [String: DottieAnchorMeasurePlan.MeasuredAnchor],
+                                   displayFrame: CGRect, generation: Int) {
+        guard !figureIDs.isEmpty, !anchorNames.isEmpty else { return }
+        Task { [weak self] in
+            var followedAnchors = anchors
+            var lookCount = 0
+            var missedLooksInARow = 0
+            let lookLimit = Int(Self.pinnedMarksFollowSeconds / Self.pinnedMarksLookSeconds)
+            while lookCount < lookLimit {
+                lookCount += 1
+                try? await Task.sleep(nanoseconds: UInt64(Self.pinnedMarksLookSeconds * 1_000_000_000))
+                guard let self, generation == self.teachingGeneration,
+                      self.drawingOverlayManager.hasFigures(withIDs: figureIDs) else { return }
+                let result = await DottieAnchorFinder.followed(followedAnchors, names: anchorNames, displayFrame: displayFrame)
+                let foundNames = anchorNames.subtracting(result.missing).sorted()
+                guard !foundNames.isEmpty else {
+                    missedLooksInARow += 1
+                    if missedLooksInARow >= 2 {
+                        self.drawingOverlayManager.removeFigures(withIDs: figureIDs)
+                        DottieLog.notice("✏️ What the drawing marked left the screen; took its marks away")
+                        return
+                    }
+                    continue
+                }
+                missedLooksInARow = 0
+                let previousFrames = foundNames.compactMap { followedAnchors[$0]?.frame }
+                let currentFrames = foundNames.compactMap { result.anchors[$0]?.frame }
+                guard let move = DottieAnchorMeasurePlan.sharedMove(from: previousFrames, to: currentFrames) else { continue }
+                followedAnchors = result.anchors
+                if DottieAnchorMeasurePlan.isWorthFollowing(move) {
+                    self.drawingOverlayManager.moveFigures(withIDs: figureIDs, by: move)
+                    DottieLog.notice("✏️ Marks followed the page by \(Int(move.dx)), \(Int(move.dy)) pt")
+                }
+            }
+        }
     }
 
     /// Where a teaching step's 0-1000 numbers land: on the turn's screen

@@ -89,6 +89,10 @@ enum DottieJevAdvisorPlan {
     }
 
     static let maximumSteps = 8
+    /// Room for the whole answer. At 500 and 200 a list job's plan and the
+    /// boss's look back were cut off mid-JSON and read as no answer (23 Dec).
+    static let briefAnswerTokenLimit = 1200
+    static let adviceAnswerTokenLimit = 700
     static let maximumCheckpoints = 6
     /// Advice calls a job may make: this many, plus one per round of a
     /// repeated job, so a 1,000-round job can't run up a bill.
@@ -189,7 +193,7 @@ enum DottieJevAdvisorPlan {
         \(shownLines.joined(separator: "\n"))
         Jev's options:
         \(shownOptions.joined(separator: "\n"))
-        Answer JSON only, one of:
+        Answer with the JSON object only, nothing before or after it, one of:
         {"do":"pick","option":N,"note":"why, short"} to do one of Jev's options now;
         {"do":"wait","seconds":N} when the screen is busy (loading, exporting, a timer);
         {"do":"note","note":"..."} a short instruction for Jev's next moves when no option fits yet;
@@ -471,7 +475,7 @@ enum DottieJevAdvisor {
         let requestBody: [String: Any] = [
             "provider": "advisor",
             "contents": [["role": "user", "parts": [["text": DottieJevAdvisorPlan.briefPrompt(taskText: taskText, appKnowledge: appKnowledge)]]]],
-            "generationConfig": ["maxOutputTokens": 500]
+            "generationConfig": ["maxOutputTokens": DottieJevAdvisorPlan.briefAnswerTokenLimit]
         ]
         guard let answerText = await DottieChat.send(requestBody, timeout: 12) else { return nil }
         let brief = DottieJevAdvisorPlan.brief(fromAnswer: answerText)
@@ -489,7 +493,7 @@ enum DottieJevAdvisor {
         let requestBody: [String: Any] = [
             "provider": "advisor",
             "contents": [["role": "user", "parts": parts]],
-            "generationConfig": ["maxOutputTokens": 200]
+            "generationConfig": ["maxOutputTokens": DottieJevAdvisorPlan.adviceAnswerTokenLimit]
         ]
         guard let answerText = await DottieChat.send(requestBody, timeout: 10) else { return nil }
         return DottieJevAdvisorPlan.advice(fromAnswer: answerText, optionCount: optionCount)

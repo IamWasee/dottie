@@ -44,7 +44,7 @@ final class DottieScreenJobGuesser {
         /// Every step landed and the done text showed: nothing to look at.
         case finished(answer: String, steps: [String])
         /// Some steps were done blind; screenshots take it from here.
-        case handedOver(note: String)
+        case handedOver(note: String, steps: [DottieListJobPlan.GuessedStep], didWholePlan: Bool)
         /// No guess (unknown app, or the job needs looking from the start).
         case notTried
     }
@@ -80,16 +80,27 @@ final class DottieScreenJobGuesser {
         guard (plan["can_guess"] as? Bool) == true,
               let rawSteps = plan["steps"] as? [[String: Any]], !rawSteps.isEmpty else { return .notTried }
 
+        // A plan that's too long isn't started: cut off, it stopped halfway
+        // through the third of four deals (23 Dec).
+        let stepLimit = DottieListJobPlan.guessedStepLimit(rounds: DottieJobMemory.roundCount(in: taskText))
+        guard rawSteps.count <= stepLimit else {
+            DottieLog.notice("🔮 The guessed plan has \(public: rawSteps.count) steps, over the \(public: stepLimit) allowed; looking at the screen instead")
+            return .notTried
+        }
+
         var doneStepDescriptions: [String] = []
-        for (stepIndex, rawStep) in rawSteps.prefix(25).enumerated() {
+        var doneSteps: [DottieListJobPlan.GuessedStep] = []
+        for (stepIndex, rawStep) in rawSteps.enumerated() {
             if Task.isCancelled { return .notTried }
             let stepDescription = Self.describe(rawStep)
             onProgress("guessing step \(stepIndex + 1): \(stepDescription)")
             if let problem = await perform(rawStep) {
                 DottieLog.notice("🔮 Guess missed at step \(stepIndex + 1) (\(stepDescription)): \(problem)")
-                return .handedOver(note: Self.handOverNote(doneSteps: doneStepDescriptions, missedStep: stepDescription, problem: problem))
+                return .handedOver(note: Self.handOverNote(doneSteps: doneStepDescriptions, missedStep: stepDescription, problem: problem),
+                                   steps: doneSteps, didWholePlan: false)
             }
             doneStepDescriptions.append(stepDescription)
+            doneSteps.append(DottieListJobPlan.GuessedStep(kind: Self.kind(of: rawStep), summary: stepDescription))
             // Menus and windows take a moment to open.
             try? await Task.sleep(nanoseconds: 450_000_000)
         }
@@ -111,7 +122,8 @@ final class DottieScreenJobGuesser {
                 return .finished(answer: answer, steps: doneStepDescriptions)
             }
         }
-        return .handedOver(note: Self.handOverNote(doneSteps: doneStepDescriptions, missedStep: nil, problem: nil))
+        return .handedOver(note: Self.handOverNote(doneSteps: doneStepDescriptions, missedStep: nil, problem: nil),
+                           steps: doneSteps, didWholePlan: true)
     }
 
     private static func handOverNote(doneSteps: [String], missedStep: String?, problem: String?) -> String {
@@ -181,10 +193,20 @@ final class DottieScreenJobGuesser {
     - Prefer, in order: a direct link (a site's search or page URL), a menu path, a keyboard shortcut, then clicking by name. Typing goes into whatever is focused, so focus the field first (a shortcut like cmd+l or a click on the field by name). To visit a site in a browser, use open_url (it opens a new tab) or press cmd+t first; never type an address over the tab the user already has open.
     - needs_look is true when the user wants something read off the screen or the result can't be checked by visible text.
     - Never plan a step that pays, sends, posts or deletes unless the task asks for exactly that, and never type a password.
-    - Keep it short: at most 15 steps.
+    - Keep it short: at most 15 steps, or for a list of items at most 15 steps per item. Plan every item in the list; if that is too long to write out, can_guess is false.
     """
 
     // MARK: - Doing a step without looking
+
+    private static func kind(of rawStep: [String: Any]) -> DottieListJobPlan.GuessedStep.Kind {
+        switch rawStep["do"] as? String ?? "" {
+        case "type": return .type(rawStep["text"] as? String ?? "")
+        case "click": return .click(rawStep["label"] as? String ?? "")
+        case "keys": return .keys(rawStep["keys"] as? String ?? "")
+        case "wait": return .wait
+        default: return .other
+        }
+    }
 
     private static func describe(_ rawStep: [String: Any]) -> String {
         let action = rawStep["do"] as? String ?? "?"

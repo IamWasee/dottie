@@ -32,6 +32,8 @@ struct DottieJobMemory: Equatable {
     static let movesShownInFull = 14
 
     let totalRounds: Int
+    /// Each round's own details ("88 Harbor St, Omar Reyes…"), when the request lists them.
+    private(set) var roundItems: [String] = []
     private(set) var currentRound = 1
     /// Round 1's moves: the recipe every later round follows.
     private(set) var recipe: [String] = []
@@ -53,11 +55,13 @@ struct DottieJobMemory: Equatable {
 
     init(taskText: String) {
         self.init(totalRounds: Self.roundCount(in: taskText))
+        roundItems = DottieRoundReplayPlan.roundItems(in: taskText, totalRounds: totalRounds)?.items ?? []
     }
 
     /// Rebuilt from a saved page: nothing that isn't in the page comes back.
-    init(ledgerPage: DottieJobLedger.Page) {
+    init(ledgerPage: DottieJobLedger.Page, roundItems: [String] = []) {
         self.init(totalRounds: ledgerPage.totalRounds)
+        self.roundItems = roundItems
         currentRound = min(max(ledgerPage.currentRound, 1), totalRounds)
         recipe = ledgerPage.recipe
         recentRounds = Array(ledgerPage.recentRounds.suffix(Self.recentRoundsKept))
@@ -155,18 +159,10 @@ struct DottieJobMemory: Equatable {
         return 1
     }
 
-    /// How many items a numbered list in the request has: "(1) … (2) …" or
-    /// "1) … 2) …", counted from 1 while the numbers follow on.
+    /// How many items the list in the request has: "(1) … (2) …", "1) …
+    /// 2) …" or "Deal 1: … Deal 2: …" (DottieListJobPlan); 0 without a list.
     static func numberedListLength(in taskText: String) -> Int {
-        guard let expression = try? NSRegularExpression(pattern: #"(?:^|[\s:;,])\(?(\d{1,2})\)\s"#) else { return 0 }
-        var numbersSeen = Set<Int>()
-        for match in expression.matches(in: taskText, range: NSRange(taskText.startIndex..., in: taskText)) {
-            guard let range = Range(match.range(at: 1), in: taskText), let number = Int(taskText[range]) else { continue }
-            numbersSeen.insert(number)
-        }
-        var listLength = 0
-        while numbersSeen.contains(listLength + 1) { listLength += 1 }
-        return listLength
+        DottieListJobPlan.markers(in: taskText).count
     }
 
     /// A list of moves, short: all of them when few, else the first few,
@@ -189,6 +185,10 @@ struct DottieJobMemory: Equatable {
         var tailLines: [String] = []
         if isRepeatedJob {
             headLines.append("This job is the same task \(totalRounds) times in a row. Now on round \(currentRound) of \(totalRounds).")
+            // The request's own numbers can differ ("(2) … (3) …" is rounds 1 and 2).
+            if roundItems.indices.contains(currentRound - 1) {
+                headLines.append("This round is only for: \(Self.clipped(roundItems[currentRound - 1], to: 200)).")
+            }
             if currentRound > 1 {
                 recipeLine = "Round 1 is done and worked (\(recipe.count) moves): \(Self.compactList(recipe)). Do the same steps again for the next one."
                 if currentRound > 2 {
