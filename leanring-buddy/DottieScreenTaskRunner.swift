@@ -360,6 +360,7 @@ final class DottieScreenTaskRunner {
         let namesAWebsite = !DottieJevDriverPlan.siteAddresses(from: taskText).isEmpty
         // A task Dottie has done before here goes to Jev, which does its
         // saved steps again, so it skips the guess.
+        var guessDidSteps = false
         if referenceImageParts.isEmpty, replayUsed == nil, jobSize != .short, !namesAWebsite, !hasSavedTaskToReplay {
             let guessKnownHowTo = appKnowledgeText.isEmpty ? lessonsText : lessonsText + "\n" + appKnowledgeText
             let guessOutcome = await DottieScreenJobGuesser.shared.guessAndRun(taskText: taskText, knownHowTo: guessKnownHowTo) { [weak self] progressLine in
@@ -371,8 +372,12 @@ final class DottieScreenTaskRunner {
                 DottieScreenLessons.shared.recordOutcome(lessonIDs: lessonSelection.lessonIDs, succeeded: true)
                 lastReplayReport = "🔮 done from memory of the app in \(steps.count) step\(steps.count == 1 ? "" : "s"), no screenshots"
                 return .finished(answer: answer)
-            case .handedOver(let note):
+            case .handedOver(let note, let guessedSteps, let didWholePlan):
                 lessonsText += "\n" + note
+                // What the guess did counts: the job goes on with the next item.
+                jobMemory = DottieJobMemory.afterGuess(taskText: taskText, steps: guessedSteps, didWholePlan: didWholePlan)
+                isRepeatedJobRunning = jobMemory.isRepeatedJob
+                guessDidSteps = !guessedSteps.isEmpty
             case .notTried:
                 break
             }
@@ -381,7 +386,8 @@ final class DottieScreenTaskRunner {
         // is kept as a named task with Jev's moves and its own.
         var jevRecording = DottieAppTaskRecording()
         var jevPathProblem: DottieAppTaskProblem?
-        var taskKeptThisJob = false
+        // Steps the guess did aren't recorded, so what's left isn't the whole task.
+        var taskKeptThisJob = guessDidSteps
         // Jev drives: every step it picks the next move from everything
         // Dottie could do now (screen texts, the request's words, sites,
         // apps). The step model below only carries on where Jev got unsure.
@@ -406,12 +412,14 @@ final class DottieScreenTaskRunner {
                 }
             )
             let jevOutcome = await DottieJevDriver.run(taskText: taskText, knownHowTo: lessonsText, startKnowledge: startKnowledge,
-                                                       usesAppMemory: usesAppMemory, actions: jevActions)
+                                                       usesAppMemory: usesAppMemory, startMemory: jobMemory, actions: jevActions)
             jobReport.addJevRun(DottieJevDriver.lastRunStats)
             lastJobJevStats = DottieJevDriver.lastRunStats
             jevRecording = DottieJevDriver.lastRecording
             jevPathProblem = DottieJevDriver.lastPathProblem
-            taskKeptThisJob = DottieJevDriver.lastRunKeptItsTask
+            taskKeptThisJob = guessDidSteps || DottieJevDriver.lastRunKeptItsTask
+            // The step model goes on from the round Jev got to.
+            jobMemory = DottieJevDriver.lastJobMemory
             if Task.isCancelled { return .stopped }
             switch jevOutcome {
             case .finished(let stepCount):
@@ -704,7 +712,7 @@ final class DottieScreenTaskRunner {
                         taskKeptThisJob = keepJobAsTask(taskText: taskText, jevRecording: jevRecording, stepModelSteps: recordedSteps,
                                                         matchedTaskID: startKnowledge.task?.id, pathProblem: jevPathProblem)
                     }
-                    if didSucceed, referenceImageParts.isEmpty, !recordedSteps.isEmpty {
+                    if didSucceed, referenceImageParts.isEmpty, !recordedSteps.isEmpty, !guessDidSteps {
                         saveReplay(taskText: taskText, context: jobContext, steps: recordedSteps, answer: finalAnswer, replacing: replayUsed)
                         if replayedStepCount > 0 {
                             lastReplayReport = "⚡ \(replayedStepCount) of \(recordedSteps.count) steps from memory"

@@ -148,7 +148,7 @@ struct DottieAppTaskRecording: Equatable {
 
 /// A saved task being done again inside a Jev job, step by step.
 struct DottieAppTaskPathReplay: Equatable {
-    let task: DottieAppTask
+    private(set) var task: DottieAppTask
     private(set) var nextStepIndex = 0
     /// The step's target wasn't on the last look; one more look first.
     var missedOnce = false
@@ -167,6 +167,25 @@ struct DottieAppTaskPathReplay: Equatable {
         nextStepIndex += 1
         missedOnce = false
         jevIsDoingStep = false
+    }
+
+    /// Whether this round types something whose words couldn't be placed.
+    var hasTypingWithoutWords: Bool {
+        task.steps.contains { ($0.kind == .typeIntoField || $0.kind == .typeText) && $0.text == nil }
+    }
+
+    /// Gives those boxes the values written for this round, by box name.
+    mutating func fillBoxesWithoutWords(from formBoxes: [DottieFormFillPlan.FormBox]) {
+        task.steps = task.steps.map { step in
+            guard step.kind == .typeIntoField, step.text == nil else { return step }
+            let closestBox = formBoxes
+                .map { (box: $0, score: DottieLooseLabels.similarity($0.label, step.label)) }
+                .filter { $0.score >= DottieLooseLabels.sameControlScore }
+                .max { $0.score < $1.score }
+            guard let closestBox else { return step }
+            return DottieAppTaskStep(kind: step.kind, label: step.label, role: step.role, centerX: step.centerX, centerY: step.centerY,
+                                     text: closestBox.box.value, textCameFromRequest: false, pressesReturn: step.pressesReturn, pageTitle: step.pageTitle)
+        }
     }
 
     /// A problem with the step about to be done.
