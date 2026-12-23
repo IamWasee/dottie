@@ -371,17 +371,36 @@ struct TalkerTests {
     }
 
     @Test func claudeSayingItsOnItWithoutAToolIsSentBack() {
-        #expect(DottieTalkerProtocol.claimsAnActionItNeverTook(answerText: Self.deskDealsClaim, calledAnyTool: false))
-        #expect(DottieTalkerProtocol.claimsAnActionItNeverTook(answerText: "on it, typing them in now", calledAnyTool: false))
-        #expect(DottieTalkerProtocol.claimsAnActionItNeverTook(answerText: "sure, i'll enter them one by one", calledAnyTool: false))
-        #expect(DottieTalkerProtocol.claimsAnActionItNeverTook(answerText: "[did: Screen job]", calledAnyTool: false))
+        #expect(DottieTalkerProtocol.claimsAnActionItNeverTook(answerText: Self.deskDealsClaim, calledToolNames: []))
+        #expect(DottieTalkerProtocol.claimsAnActionItNeverTook(answerText: "on it, typing them in now", calledToolNames: []))
+        #expect(DottieTalkerProtocol.claimsAnActionItNeverTook(answerText: "sure, i'll enter them one by one", calledToolNames: []))
+        #expect(DottieTalkerProtocol.claimsAnActionItNeverTook(answerText: "[did: Screen job]", calledToolNames: []))
         // A tool really ran this ask: "done" is the truth.
-        #expect(!DottieTalkerProtocol.claimsAnActionItNeverTook(answerText: "on it, the screen job is running", calledAnyTool: true))
+        #expect(!DottieTalkerProtocol.claimsAnActionItNeverTook(answerText: "on it, the screen job is running", calledToolNames: ["do_task_on_screen"]))
         // Plain answers and questions are left alone.
         for answer in ["i'm not sure what the 3 new deals are, which ones?", "your rank is 312th", "i'll need the addresses first",
                        "i don't remember that", "it's 4"] {
-            #expect(!DottieTalkerProtocol.claimsAnActionItNeverTook(answerText: answer, calledAnyTool: false), "\(answer)")
+            #expect(!DottieTalkerProtocol.claimsAnActionItNeverTook(answerText: answer, calledToolNames: []), "\(answer)")
         }
+    }
+
+    @Test func onlyLookingUpAToolIsNotDoingIt() {
+        #expect(DottieTalkerProtocol.claimsAnActionItNeverTook(answerText: "turning on focus mode", calledToolNames: ["find_tool"]))
+        #expect(!DottieTalkerProtocol.claimsAnActionItNeverTook(answerText: "turning on focus mode", calledToolNames: ["find_tool", "use_tool"]))
+    }
+
+    @Test func aClaimRepeatedAfterBeingSentBackIsNeverSaid() {
+        let screenAsk = "on my screen, enter all 3 deals"
+        #expect(DottieTalkerProtocol.finalAnswer(answerText: Self.deskDealsClaim, transcript: screenAsk, calledToolNames: [])
+            == DottieTalkerProtocol.nothingStartedText)
+        #expect(DottieTalkerProtocol.finalAnswer(answerText: "[did: Screen job]", transcript: "thanks", calledToolNames: [])
+            == DottieTalkerProtocol.nothingStartedText)
+        // The job really started: Claude's words stay, without the marker.
+        #expect(DottieTalkerProtocol.finalAnswer(answerText: "on it [did: Screen job]", transcript: screenAsk, calledToolNames: ["do_task_on_screen"]) == "on it")
+        // A question about earlier keeps its answer.
+        #expect(DottieTalkerProtocol.finalAnswer(answerText: "yes, i've added it", transcript: "did you add the reminder", calledToolNames: []) == "yes, i've added it")
+        // The honest line isn't itself read as a claim.
+        #expect(!DottieTalkerProtocol.claimsToHaveDoneSomething(DottieTalkerProtocol.nothingStartedText))
     }
 
     @Test func theNudgeKeepsClaudesWordsThenAsksForTheTool() throws {

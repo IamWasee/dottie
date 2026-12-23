@@ -354,9 +354,23 @@ enum DottieTalkerProtocol {
     /// True when Claude's answer says it's doing (or did) something while no
     /// tool ran during this ask, so the words are a promise nothing keeps.
     /// It gets one more round, told to call the tool now.
-    static func claimsAnActionItNeverTook(answerText: String, calledAnyTool: Bool) -> Bool {
-        guard !calledAnyTool else { return false }
+    /// Looking a tool up with find_tool does nothing yet, so it doesn't count.
+    static func claimsAnActionItNeverTook(answerText: String, calledToolNames: Set<String>) -> Bool {
+        guard calledToolNames.subtracting(["find_tool"]).isEmpty else { return false }
         return containsDidMarker(answerText) || claimsToHaveDoneSomething(answerText)
+    }
+
+    /// Said when Claude still only claims it after being sent back, so
+    /// Dottie never says a job is running when nothing started.
+    static let nothingStartedText = "sorry, i didn't manage to start that. nothing has happened yet, try asking me again."
+
+    /// What Dottie says at the end of a request. A question about earlier
+    /// ("did you add it?") keeps Claude's words; an ask to do something that
+    /// is still only claimed gets the honest line instead.
+    static func finalAnswer(answerText: String, transcript: String, calledToolNames: Set<String>) -> String {
+        let cleanedAnswer = withoutDidMarkers(answerText)
+        guard claimsAnActionItNeverTook(answerText: answerText, calledToolNames: calledToolNames) else { return cleanedAnswer }
+        return cleanedAnswer.isEmpty || isClearlyAnAskToDoSomething(transcript) ? nothingStartedText : cleanedAnswer
     }
 
     static let callTheToolNowText = """
@@ -589,7 +603,7 @@ enum DottieTalker {
         // The context window: recent exchanges word for word, older ones summarized.
         var conversation = historyContents
         conversation.append(DottieTalkerProtocol.requestUserTurn(transcript: transcript, labeledImages: labeledImages))
-        var calledAnyTool = false
+        var calledToolNames: Set<String> = []
         var wasToldToCallTheTool = false
         for toolRound in 0...DottieTalkerProtocol.maximumToolRounds {
             try Task.checkCancellation()
@@ -604,16 +618,16 @@ enum DottieTalker {
             // "On it, I'm entering the deals" with no tool call means nothing
             // started: once per ask, Claude is sent back to call the tool.
             if answer.functionCalls.isEmpty, !isLastRound, !wasToldToCallTheTool,
-               DottieTalkerProtocol.claimsAnActionItNeverTook(answerText: answer.text, calledAnyTool: calledAnyTool) {
+               DottieTalkerProtocol.claimsAnActionItNeverTook(answerText: answer.text, calledToolNames: calledToolNames) {
                 DottieLog.warning("⚠️ Claude said it was doing something but called no tool, asking it to call the tool")
                 wasToldToCallTheTool = true
                 conversation += DottieTalkerProtocol.callTheToolNowTurns(modelContent: answer.modelContent, answerText: answer.text)
                 continue
             }
             guard !answer.functionCalls.isEmpty, let modelContent = answer.modelContent, !isLastRound else {
-                return DottieTalkerProtocol.withoutDidMarkers(answer.text)
+                return DottieTalkerProtocol.finalAnswer(answerText: answer.text, transcript: transcript, calledToolNames: calledToolNames)
             }
-            calledAnyTool = true
+            calledToolNames.formUnion(answer.functionCalls.map(\.name))
             conversation.append(modelContent)
             var toolResults: [(name: String, response: [String: Any])] = []
             for functionCall in answer.functionCalls {
