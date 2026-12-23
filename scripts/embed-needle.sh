@@ -53,7 +53,9 @@ warn() {
 # download_checked <url> <destination> <expected sha256>
 download_checked() {
     local source_url="$1" destination_path="$2" expected_sha="$3" actual_sha
-    curl -fsSL --retry 2 -o "$destination_path" "$source_url" || warn "couldn't download ${source_url}"
+    # Hugging Face sometimes answers 504 for a while. The Mac's curl can end
+    # that with code 56, which plain --retry gives up on, so retry any error.
+    curl -fsSL --retry 5 --retry-all-errors -o "$destination_path" "$source_url" || warn "couldn't download ${source_url}"
     actual_sha="$(shasum -a 256 "$destination_path" | awk '{print $1}')"
     [[ "$actual_sha" == "$expected_sha" ]] \
         || warn "$(basename "$destination_path") doesn't match its checksum (expected ${expected_sha}, got ${actual_sha})"
