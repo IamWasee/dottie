@@ -90,7 +90,7 @@ final class DottieWatchAndLearn: ObservableObject {
     private var frameNumber = 0
     private var screenReadings: [ScreenReading] = []
     private var frameTask: Task<Void, Never>?
-    private var stopTask: Task<Void, Never>?
+    private let countdown = DottieWatchCountdown()
     private var startedAt: Date?
     private var userNote = ""
     private var isTour = false
@@ -150,10 +150,8 @@ final class DottieWatchAndLearn: ObservableObject {
         frameTask = Task { [weak self] in
             await self?.keepTakingFrames()
         }
-        stopTask = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: UInt64(length.seconds) * 1_000_000_000)
-            guard !Task.isCancelled, let self, self.isWatching else { return }
-            _ = await self.stopAndLearn()
+        countdown.start(seconds: Double(length.seconds)) { [weak self] in
+            await self?.learnWhenTimeIsUp()
         }
         DottieLog.notice("🎓 Watching started (\(public: isTour ? "tour" : "one job"), \(public: length.seconds) s, actions \(public: startedActionRecorder ? "on" : "off"))")
         return DottieWatchPlan.startLine(length: length, isTour: isTour, onlyFramesReason: onlyFramesReason, looksMedical: looksMedical)
@@ -224,12 +222,35 @@ final class DottieWatchAndLearn: ObservableObject {
         return folderURL
     }
 
+    /// The watch ran out its time, so nobody is waiting for an answer:
+    /// what was learned shows in the notch, and so does learning nothing.
+    private func learnWhenTimeIsUp() async {
+        guard isWatching else { return }
+        DottieLog.notice("🎓 Watching stopped: its time was up")
+        let outcome = await stopAndWorkOut()
+        guard !outcome.learnedSomething else { return }
+        onStatus?("I didn't learn that one", outcome.problemForUser)
+    }
+
     /// Stops watching and works out what the user did. Returns a line to say.
     func stopAndLearn() async -> String {
         guard isWatching else { return "not watching right now." }
+        DottieLog.notice("🎓 Watching stopped by the user")
+        return await stopAndWorkOut().line
+    }
+
+    private struct LearningOutcome {
+        /// What the voice is told.
+        let line: String
+        /// Why nothing was learned, in the user's words; "" when something was.
+        var problemForUser = ""
+        var learnedSomething: Bool { problemForUser.isEmpty }
+    }
+
+    private func stopAndWorkOut() async -> LearningOutcome {
         isWatching = false
         frameTask?.cancel()
-        stopTask?.cancel()
+        countdown.cancel()
         var actions: [DottieWatchedAction] = []
         var droppedActionCount = 0
         if startedActionRecorder {
@@ -252,7 +273,9 @@ final class DottieWatchAndLearn: ObservableObject {
         }
         guard !watchedFrames.isEmpty else {
             statusLine = ""
-            return "nothing was seen (no screen frames). say so."
+            DottieLog.warning("🎓 Nothing learned: no screen frames were kept")
+            return LearningOutcome(line: "nothing was seen (no screen frames). say so.",
+                                   problemForUser: "I couldn't see your screen while I was watching. Check Screen Recording in Settings → Permissions, then show me again.")
         }
         statusLine = "Working out what you did…"
         onStatus?("Got it", isTour ? "Working out what your tour showed…" : "Working out what you were doing…")
@@ -260,9 +283,11 @@ final class DottieWatchAndLearn: ObservableObject {
         guard let understanding = await understand(frames: watchedFrames, readings: readings, actions: actions,
                                                    droppedActionCount: droppedActionCount) else {
             statusLine = ""
-            return "couldn't work out what the user was doing (the AI models didn't answer). say so and offer to watch again."
+            DottieLog.warning("🎓 Nothing learned: no usable answer (\(public: watchedFrames.count) frame(s), \(public: actions.count) action(s))")
+            return LearningOutcome(line: "couldn't work out what the user was doing (the AI models didn't answer). say so and offer to watch again.",
+                                   problemForUser: "I watched, but couldn't work out what you did, so nothing was saved. Say “watch me” to show me again.")
         }
-        return keepWhatWasLearned(understanding, actions: actions, frontContext: frontContext)
+        return LearningOutcome(line: keepWhatWasLearned(understanding, actions: actions, frontContext: frontContext))
     }
 
     // MARK: - Understanding
@@ -309,11 +334,18 @@ final class DottieWatchAndLearn: ObservableObject {
         return texts
     }
 
+    /// Asked once more when the first try fails for a passing reason: the
+    /// frames are deleted after this, so a miss loses the whole watch.
     private func askForUnderstanding(frames pickedFrames: [Data], prompt: String) async -> [String: Any]? {
-        await askWorker(frames: pickedFrames, prompt: prompt)
+        let firstAnswer = await askWorker(frames: pickedFrames, prompt: prompt)
+        if case .understood(let reply) = firstAnswer { return reply }
+        guard DottieWatchPlan.isWorthAskingAgain(after: firstAnswer) else { return nil }
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        guard case .understood(let reply) = await askWorker(frames: pickedFrames, prompt: prompt) else { return nil }
+        return reply
     }
 
-    private func askWorker(frames pickedFrames: [Data], prompt: String) async -> [String: Any]? {
+    private func askWorker(frames pickedFrames: [Data], prompt: String) async -> DottieWatchPlan.WorkerAnswer {
         var parts: [[String: Any]] = pickedFrames.map { frameData in
             ["inlineData": ["mimeType": "image/jpeg", "data": frameData.base64EncodedString()]]
         }
@@ -330,15 +362,27 @@ final class DottieWatchAndLearn: ObservableObject {
             "contents": [["role": "user", "parts": parts]],
             "generationConfig": ["responseMimeType": "application/json"]
         ]
-        guard let requestData = try? JSONSerialization.data(withJSONObject: requestBody) else { return nil }
+        guard let requestData = try? JSONSerialization.data(withJSONObject: requestBody) else { return .refused(statusCode: 0) }
         request.httpBody = requestData
-        guard let (responseData, response) = try? await DottieModelPicker.shared.data(for: request, model: model, totalSeconds: 75),
-              (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
-        let replyText = GeminiServerSentEvents.parts(from: responseData)
-            .filter { ($0["thought"] as? Bool) != true }
-            .compactMap { $0["text"] as? String }
-            .joined()
-        return DottieReplyJSON.object(in: replyText)
+        let responseData: Data
+        do {
+            let (answerData, response) = try await DottieModelPicker.shared.data(for: request, model: model, totalSeconds: 75)
+            let statusCode = (response as? HTTPURLResponse)?.statusCode ?? 0
+            guard statusCode == 200 else {
+                DottieLog.warning("🎓 The Worker answered a watch with \(public: statusCode)")
+                return .refused(statusCode: statusCode)
+            }
+            responseData = answerData
+        } catch {
+            DottieLog.warning("🎓 A watch's request failed (code \(public: (error as NSError).code))")
+            return .noConnection
+        }
+        let replyText = GeminiServerSentEvents.text(from: responseData)
+        guard let reply = DottieReplyJSON.object(in: replyText), DottieWatchPlan.understanding(from: reply) != nil else {
+            DottieLog.warning("🎓 A watch's answer couldn't be read (\(public: replyText.count) characters)")
+            return .unreadable
+        }
+        return .understood(reply)
     }
 
     /// Saves the how-to (and its skill) and the tasks it showed. Returns
