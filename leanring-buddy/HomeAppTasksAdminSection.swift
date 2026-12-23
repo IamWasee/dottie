@@ -17,6 +17,7 @@ import SwiftUI
 struct HomeAppTasksAdminSection: View {
     @ObservedObject private var appTasks = DottieAppTasks.shared
     @ObservedObject private var jobReports = DottieJobReports.shared
+    @ObservedObject private var dottieAccount = DottieAccount.shared
     @ObservedObject private var appNotes = DottieAppNotes.shared
     @ObservedObject private var watchAndLearn = DottieWatchAndLearn.shared
     /// App memory's places, read from disk when the section shows.
@@ -49,13 +50,13 @@ struct HomeAppTasksAdminSection: View {
                 .labelsHidden()
                 .pointerCursor()
                 hintText("Random runs each screen job with app memory (saved tasks, remembered clicks, app cards) or without it, so the two can be compared on the same jobs.")
-                Text(DottieAppMemoryTrial.comparisonText(DottieAppMemoryTrial.summaries(of: jobReports.reports)))
+                Text(DottieAppMemoryTrial.comparisonText(DottieAppMemoryTrial.summaries(of: jobReports.reports), showsDollars: dottieAccount.isOwner))
                     .font(.system(size: 12))
                     .foregroundColor(DS.Colors.textPrimary)
                     .fixedSize(horizontal: false, vertical: true)
                     .textSelection(.enabled)
                 if let lastReport = jobReports.reports.last {
-                    hintText("Last job: " + DottieAppMemoryTrial.logLine(lastReport))
+                    hintText("Last job: " + DottieAppMemoryTrial.logLine(lastReport, showsDollars: dottieAccount.isOwner))
                 }
                 if !jobReports.reports.isEmpty {
                     Button("Clear the job reports") { jobReports.forgetAll() }

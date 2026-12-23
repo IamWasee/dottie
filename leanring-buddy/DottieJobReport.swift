@@ -135,11 +135,12 @@ enum DottieAppMemoryTrial {
         return "nothing"
     }
 
-    static func logLine(_ report: DottieJobReport) -> String {
+    /// The dollars are left out on screen for anyone but Dottie's owner.
+    static func logLine(_ report: DottieJobReport, showsDollars: Bool = true) -> String {
         "📊 job report: app \(report.appName), memory \(report.memoryArm) (\(memoryUseText(report))), "
             + "\(report.jevMoves + report.stepModelSteps) moves, \(report.jevCalls) Jev, \(report.advisorCalls) advisor, "
-            + "\(report.stepModelSteps) step-model, \(String(format: "%.1f", report.seconds)) s, \(report.outcome), "
-            + DottieAskUsage.dollarsText(report.dollars)
+            + "\(report.stepModelSteps) step-model, \(String(format: "%.1f", report.seconds)) s, \(report.outcome)"
+            + (showsDollars ? ", " + DottieAskUsage.dollarsText(report.dollars) : "")
             + (report.handOverReason.flatMap(DottieJevStuckReason.init(rawValue:)).map { ", handed over: \($0.title)" } ?? "")
     }
 
@@ -166,12 +167,12 @@ enum DottieAppMemoryTrial {
     }
 
     /// The comparison for Home → Admin.
-    static func comparisonText(_ summaries: [ArmSummary]) -> String {
+    static func comparisonText(_ summaries: [ArmSummary], showsDollars: Bool = true) -> String {
         guard !summaries.isEmpty else { return "No screen jobs reported yet." }
         var lines = summaries.map { summary -> String in
             let secondsText = summary.averageSecondsWhenFinished.map { String(format: "%.1f s", $0) } ?? "no finished jobs"
-            return "Memory \(summary.arm): \(summary.jobs) jobs, \(summary.finished) finished, \(secondsText) when finished, "
-                + DottieAskUsage.dollarsText(summary.averageDollars) + " each"
+            return "Memory \(summary.arm): \(summary.jobs) jobs, \(summary.finished) finished, \(secondsText) when finished"
+                + (showsDollars ? ", " + DottieAskUsage.dollarsText(summary.averageDollars) + " each" : "")
         }
         if let onSummary = summaries.first(where: { $0.arm == "on" }), let offSummary = summaries.first(where: { $0.arm == "off" }),
            let onSeconds = onSummary.averageSecondsWhenFinished, let offSeconds = offSummary.averageSecondsWhenFinished, offSeconds > 0 {

@@ -110,9 +110,11 @@ struct DottieDailyCostReport: Equatable {
 
     // MARK: When
 
-    /// The report shows once per day: for yesterday, unless already shown.
-    static func shouldShow(reportDayKey: String, lastShownDayKey: String?) -> Bool {
-        reportDayKey != lastShownDayKey
+    /// The report shows once per day, for yesterday, and only to Dottie's
+    /// owner (Wasee, 23 Dec). Nothing is marked as shown for anyone else, so
+    /// it still comes once the owner's account has been read.
+    static func shouldShow(reportDayKey: String, lastShownDayKey: String?, isOwner: Bool) -> Bool {
+        isOwner && reportDayKey != lastShownDayKey
     }
 }
 
@@ -138,7 +140,7 @@ enum DottieDailyCostReporter {
         guard let yesterday = Calendar.current.date(byAdding: .day, value: -1, to: Date()) else { return }
         let yesterdayKey = DottieUsage.dayKey(for: yesterday)
         let lastShownDayKey = UserDefaults.standard.string(forKey: lastShownDayDefaultsKey)
-        guard DottieDailyCostReport.shouldShow(reportDayKey: yesterdayKey, lastShownDayKey: lastShownDayKey) else { return }
+        guard DottieDailyCostReport.shouldShow(reportDayKey: yesterdayKey, lastShownDayKey: lastShownDayKey, isOwner: DottieAccount.shared.isOwner) else { return }
         UserDefaults.standard.set(yesterdayKey, forKey: lastShownDayDefaultsKey)
         guard let report = DottieUsage.shared.dailyCostReport(forDayKey: yesterdayKey) else { return }
         DottieLog.notice("💵 Daily cost report for \(public: yesterdayKey): \(public: DottieAskUsage.dollarsText(report.totalDollars)) over \(public: report.answers) answers")
