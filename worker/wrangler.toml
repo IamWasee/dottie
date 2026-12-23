@@ -104,10 +104,12 @@ ACCOUNT_PLAN_OVERRIDES = ""
 # Paddle (paddleBilling.ts). Payments stay off until these and the two secrets are set.
 # Price ids for each plan ("pro_monthly=pri_…,pro_yearly=pri_…,max_monthly=pri_…,
 # max_yearly=pri_…,control_monthly=pri_…,control_yearly=pri_…"),
-# not secret; sandbox prices go with a sandbox API key.
-PADDLE_PRICES = ""
+# not secret; sandbox prices go with a sandbox API key. These are the sandbox's:
+# it takes test cards, so only UNLIMITED_ACCOUNT_EMAILS accounts can pay with them
+# (PADDLE_SANDBOX_OPEN_TO = "everyone" opens it, never on the real Worker).
+PADDLE_PRICES = "pro_monthly=pri_01maha8pc4mqmvb8cypy19d8de,pro_yearly=pri_01maha8taykt2pmf56w5rz6fry,max_monthly=pri_01maha9cz0qdse4zc2338e504q,max_yearly=pri_01maha9fmadbnhazegkhrsq9f9,control_monthly=pri_01maha9qvkvqhr6e8bk46c0rge,control_yearly=pri_01maha9tjxtrc61d2cbabsdc8d"
 # Paddle.js's client-side token (test_… or live_…), not secret.
-PADDLE_CLIENT_TOKEN = ""
+PADDLE_CLIENT_TOKEN = "test_465854a2cde939cd7c557c78e3b"
 # Optional: a page on Dottie's website that opens the checkout (it gets ?_ptxn=txn_…).
 # Empty: the Worker's own /billing/pay page opens it.
 PADDLE_CHECKOUT_PAGE = ""

@@ -24,7 +24,7 @@
  * control_yearly=…") are set. A sandbox API key
  * (pdl_sdbx_…) talks to Paddle's sandbox, a live one to the real thing.
  */
-import { accountBilling, rememberCustomer, updateAccountBilling, userForCustomer, type AccountSettings, type PlanName } from "./accounts";
+import { accountBilling, isUnlimitedAccount, rememberCustomer, updateAccountBilling, userForCustomer, type AccountSettings, type PlanName } from "./accounts";
 import { jsonResponse, readJSONObject } from "./http";
 
 export interface BillingSettings extends AccountSettings {
@@ -38,6 +38,8 @@ export interface BillingSettings extends AccountSettings {
   PADDLE_PRICES?: string;
   /** Optional: a page on Dottie's website that opens the checkout instead of /billing/pay. */
   PADDLE_CHECKOUT_PAGE?: string;
+  /** "everyone" lets any account use Paddle's sandbox (a test Worker). Otherwise only the owner's accounts can. */
+  PADDLE_SANDBOX_OPEN_TO?: string;
 }
 
 export type BillingPeriod = "monthly" | "yearly";
@@ -51,6 +53,17 @@ const PAID_STATUSES = new Set(["active", "trialing", "past_due"]);
 
 export function paddleAPIBase(apiKey: string): string {
   return apiKey.startsWith("pdl_sdbx_") ? SANDBOX_API : LIVE_API;
+}
+
+/**
+ * Whether this account may pay with the keys that are set. Paddle's sandbox
+ * takes made-up cards, so with sandbox keys anyone could "buy" a plan for
+ * nothing: only the owner's accounts (UNLIMITED_ACCOUNT_EMAILS) may, and for
+ * everyone else payments aren't set up yet.
+ */
+async function mayUsePayments(userID: string, settings: BillingSettings): Promise<boolean> {
+  const usesSandbox = Boolean(settings.PADDLE_API_KEY?.startsWith("pdl_sdbx_") || settings.PADDLE_CLIENT_TOKEN?.startsWith("test_"));
+  return !usesSandbox || settings.PADDLE_SANDBOX_OPEN_TO === "everyone" || (await isUnlimitedAccount(userID, settings));
 }
 
 /** Price ids by "plan_period". */
@@ -106,7 +119,7 @@ export async function checkoutResponse(request: Request, url: URL, userID: strin
   const period: BillingPeriod = body.period === "yearly" ? "yearly" : "monthly";
   if (plan !== "pro" && plan !== "max" && plan !== "control") return jsonResponse({ error: "Pick Pro, Max or Control." }, 400);
   const priceID = paddlePrices(settings.PADDLE_PRICES).get(`${plan}_${period}`);
-  if (!priceID) return notReady();
+  if (!priceID || !(await mayUsePayments(userID, settings))) return notReady();
 
   // Someone who already pays changes plan in Paddle's portal, so they never get two subscriptions.
   const billing = await accountBilling(userID, settings);
@@ -264,6 +277,10 @@ async function applySubscription(subscription: Record<string, any>, eventTime: n
     console.warn(`[billing] a subscription (${eventType}) named no Dottie account`);
     return false;
   }
+  if (!(await mayUsePayments(userID, settings))) {
+    console.warn(`[billing] ${eventType}: a sandbox subscription for an account that may not test payments was ignored`);
+    return false;
+  }
   if (customerID) await rememberCustomer(customerID, userID, settings);
   const plan = planForSubscription(subscription, settings.PADDLE_PRICES);
   await updateAccountBilling(
@@ -297,7 +314,7 @@ export async function handlePaddleWebhook(request: Request, settings: BillingSet
   try {
     if (eventType === "transaction.completed") {
       const userID = data.custom_data?.userID;
-      if (typeof userID === "string" && typeof data.customer_id === "string") {
+      if (typeof userID === "string" && typeof data.customer_id === "string" && (await mayUsePayments(userID, settings))) {
         await rememberCustomer(data.customer_id, userID, settings);
         // Links the customer with time 0, so it never undoes a subscription event.
         await updateAccountBilling(userID, { customerID: data.customer_id }, 0, settings);

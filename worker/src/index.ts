@@ -106,6 +106,8 @@ export interface Env {
   PADDLE_CLIENT_TOKEN?: string;
   PADDLE_PRICES?: string;
   PADDLE_CHECKOUT_PAGE?: string;
+  /** "everyone" opens Paddle's sandbox to any account; otherwise only the owner's can test payments. */
+  PADDLE_SANDBOX_OPEN_TO?: string;
 }
 
 /**

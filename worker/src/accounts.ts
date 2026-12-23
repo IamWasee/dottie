@@ -192,6 +192,17 @@ async function learnAccountEmail(store: DurableObjectStub, userID: string, setti
   return true;
 }
 
+/** Whether the account's verified email is one of the never-limited ones. False when that can't be told. */
+export async function isUnlimitedAccount(userID: string, settings: AccountSettings): Promise<boolean> {
+  const unlimitedEmails = unlimitedAccountEmails(settings.UNLIMITED_ACCOUNT_EMAILS);
+  const store = accountStore(settings, `user:${userID}`);
+  if (!store || unlimitedEmails.length === 0) return false;
+  const knownEmail = async () => (await (await store.fetch("https://account/email")).json<{ email: string | null }>()).email;
+  let email = await knownEmail();
+  if (email === null && (await learnAccountEmail(store, userID, settings))) email = await knownEmail();
+  return email !== null && unlimitedEmails.includes(email);
+}
+
 export function isPlanName(value: unknown): value is PlanName {
   return typeof value === "string" && (PLAN_NAMES as string[]).includes(value);
 }

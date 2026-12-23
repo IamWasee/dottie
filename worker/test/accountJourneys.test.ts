@@ -45,7 +45,7 @@ async function paddleSignature(payload: string, secret = WEBHOOK_SECRET): Promis
 }
 
 function journeyEnv(overrides: Partial<Env> = {}): Env {
-  return { ...deployed, CLERK_SECRET_KEY: CLERK_SECRET, PADDLE_API_KEY: "pdl_sdbx_apikey_journey", PADDLE_CLIENT_TOKEN: "test_journeytoken", PADDLE_WEBHOOK_SECRET: WEBHOOK_SECRET, PADDLE_PRICES: PRICES, ANTHROPIC_API_KEY: "test-claude-key", ZAI_API_KEY: "test-zai-key", ...overrides };
+  return { ...deployed, CLERK_SECRET_KEY: CLERK_SECRET, PADDLE_API_KEY: "pdl_sdbx_apikey_journey", PADDLE_CLIENT_TOKEN: "test_journeytoken", PADDLE_WEBHOOK_SECRET: WEBHOOK_SECRET, PADDLE_PRICES: PRICES, PADDLE_SANDBOX_OPEN_TO: "everyone", ANTHROPIC_API_KEY: "test-claude-key", ZAI_API_KEY: "test-zai-key", ...overrides };
 }
 
 /** A fresh person (their own account store) calling as the app does. */
@@ -388,6 +388,19 @@ describe("the owner's account", () => {
     // An unverified copy of the same address counts for nothing.
     expect((await ask(stranger)).status).toBe(200);
     expect((await ask(stranger)).status).toBe(429);
+  });
+
+  it("is the only one that can buy with Paddle's test cards while the sandbox keys are set", async () => {
+    const env = journeyEnv({ UNLIMITED_ACCOUNT_EMAILS: "owner@example.com", PADDLE_SANDBOX_OPEN_TO: undefined });
+    const owner = newPerson(env);
+    const stranger = newPerson(env);
+    const clerkUser = (email: string) => jsonAnswer({ primary_email_address_id: "e1", email_addresses: [{ id: "e1", email_address: email, verification: { status: "verified" } }] });
+    paddleAndClerk([[`users/${owner.userID}`, clerkUser("owner@example.com")], [`users/${stranger.userID}`, clerkUser("someone@example.com")]]);
+    expect((await owner.call("/billing/checkout", { body: { plan: "control" } })).status).toBe(503); // no Control price in this test's list
+    expect((await owner.call("/billing/checkout", { body: { plan: "pro" } })).status).toBe(200);
+    const refused = await stranger.call("/billing/checkout", { body: { plan: "pro" } });
+    expect(refused.status).toBe(503);
+    expect(await refused.json()).toEqual({ error: "Payments aren't set up yet." });
   });
 
   it("carries on counting when Clerk can't be asked, and asks again next time", async () => {
