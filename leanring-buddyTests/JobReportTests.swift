@@ -54,6 +54,9 @@ struct JobReportTests {
         #expect(line.hasPrefix("📊 job report: app youtube.com, memory on"))
         #expect(line.contains("9 moves, 5 Jev, 1 advisor, 2 step-model, 12.3 s, finished"))
         #expect(line.contains("$"))
+        let lineWithoutDollars = Trial.logLine(jobReport, showsDollars: false)
+        #expect(lineWithoutDollars.hasSuffix("12.3 s, finished"))
+        #expect(!lineWithoutDollars.contains("$"))
     }
 
     @Test func armsAreComparedOverFinishedJobsAndStoppedOnesAreLeftOut() {
@@ -66,6 +69,8 @@ struct JobReportTests {
         #expect(summaries[0] == Trial.ArmSummary(arm: "on", jobs: 2, finished: 2, averageSecondsWhenFinished: 6, averageDollars: 0.002))
         #expect(summaries[1].jobs == 2 && summaries[1].finished == 1 && summaries[1].averageSecondsWhenFinished == 10)
         let text = Trial.comparisonText(summaries)
+        #expect(text.contains("$"))
+        #expect(!Trial.comparisonText(summaries, showsDollars: false).contains("$"))
         #expect(text.contains("Memory on is 40% faster, and finishes as often: it passes the bar."))
     }
 
