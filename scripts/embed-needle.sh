@@ -14,12 +14,15 @@
 # DottieNeedleEngine opens them with dlopen when first needed.
 #
 # The downloads are cached in ~/Library/Caches/Dottie-build, so only the
-# first build after a version bump touches the network. If a download fails
-# (offline, Hugging Face down) the build still succeeds with a warning and
-# the app works as before, just without Needle.
+# first build after a version bump touches the network. When Hugging Face
+# doesn't answer, the same files are taken out of a Dottie release that
+# shipped them (pinned by its checksum). If that fails too (offline) the
+# build still succeeds with a warning and the app works as before, just
+# without Needle.
 #
 # To update: change the commits, the engine version and the checksums
-# below together (the Needle lab workflow prints all of them).
+# below together (the Needle lab workflow prints all of them), and empty
+# BACKUP_DMG_URL until a release with the new files is out.
 # =============================================================================
 set -euo pipefail
 
@@ -34,6 +37,10 @@ WHISTLE_WEIGHTS_SHA256="b6e02f048568ac5d01a2042556c658061e699acbc0aa2a1439f52f3d
 
 NEEDLE_BASE_URL="https://huggingface.co/Cactus-Compute/needle3/resolve/${NEEDLE_REPOSITORY_COMMIT}"
 WHISTLE_BASE_URL="https://huggingface.co/Cactus-Compute/whistle/resolve/${WHISTLE_REPOSITORY_COMMIT}"
+
+# A release of Dottie holding exactly the files pinned above.
+BACKUP_DMG_URL="https://github.com/IamWasee/dottie-releases/releases/download/v1.0.97/Dottie.dmg"
+BACKUP_DMG_SHA256="110fbb33b6f8b98ed8615577f3d22c4a4efd987a682e643ede3a9d5b7cfef971"
 
 CACHE_DIR="${HOME}/Library/Caches/Dottie-build/needle/${NEEDLE_ENGINE_VERSION}-${NEEDLE_REPOSITORY_COMMIT:0:8}-${WHISTLE_REPOSITORY_COMMIT:0:8}"
 CACHED_LIBRARY="${CACHE_DIR}/libneedle3.dylib"
@@ -50,15 +57,67 @@ warn() {
     exit 0
 }
 
+has_checksum() {
+    [[ "$(shasum -a 256 "$1" | awk '{print $1}')" == "$2" ]]
+}
+
 # download_checked <url> <destination> <expected sha256>
+# Fails, saying why, when the file can't be had or isn't the pinned one.
 download_checked() {
-    local source_url="$1" destination_path="$2" expected_sha="$3" actual_sha
-    # Hugging Face sometimes answers 504 for a while. The Mac's curl can end
-    # that with code 56, which plain --retry gives up on, so retry any error.
-    curl -fsSL --retry 5 --retry-all-errors -o "$destination_path" "$source_url" || warn "couldn't download ${source_url}"
-    actual_sha="$(shasum -a 256 "$destination_path" | awk '{print $1}')"
-    [[ "$actual_sha" == "$expected_sha" ]] \
-        || warn "$(basename "$destination_path") doesn't match its checksum (expected ${expected_sha}, got ${actual_sha})"
+    local source_url="$1" destination_path="$2" expected_sha="$3"
+    # The Mac's curl can end a 504 with code 56, which plain --retry gives up
+    # on, so retry any error.
+    if ! curl -fsSL --retry 2 --retry-all-errors -o "$destination_path" "$source_url"; then
+        echo "couldn't download ${source_url}"
+        return 1
+    fi
+    if ! has_checksum "$destination_path" "$expected_sha"; then
+        echo "$(basename "$destination_path") doesn't match its checksum (expected ${expected_sha})"
+        return 1
+    fi
+}
+
+# Puts libneedle3.dylib, needle3.cact and whistle.cact in the folder $1.
+fetch_from_hugging_face() {
+    local download_dir="$1" architecture
+    local wheel_prefix="${NEEDLE_BASE_URL}/python/cactus_needle-${NEEDLE_ENGINE_VERSION}-py3-none-macosx_11_0"
+    download_checked "${wheel_prefix}_arm64.whl" "${download_dir}/arm64.whl" "$ARM64_WHEEL_SHA256" || return 1
+    download_checked "${wheel_prefix}_x86_64.whl" "${download_dir}/x86_64.whl" "$X86_64_WHEEL_SHA256" || return 1
+    download_checked "${NEEDLE_BASE_URL}/needle3.cact" "${download_dir}/needle3.cact" "$NEEDLE_WEIGHTS_SHA256" || return 1
+    download_checked "${WHISTLE_BASE_URL}/whistle.cact" "${download_dir}/whistle.cact" "$WHISTLE_WEIGHTS_SHA256" || return 1
+    # The Apache-2.0 license travels with the files; it's text, so no pin.
+    curl -fsSL --retry 2 -o "${download_dir}/LICENSE" "${NEEDLE_BASE_URL}/LICENSE" || rm -f "${download_dir}/LICENSE"
+
+    # A wheel is a zip; the engine is needle/libneedle3.dylib inside it.
+    for architecture in arm64 x86_64; do
+        mkdir -p "${download_dir}/${architecture}"
+        if ! unzip -q -o -j "${download_dir}/${architecture}.whl" "needle/libneedle3.dylib" -d "${download_dir}/${architecture}"; then
+            echo "the ${architecture} wheel has no needle/libneedle3.dylib"
+            return 1
+        fi
+    done
+    lipo -create "${download_dir}/arm64/libneedle3.dylib" "${download_dir}/x86_64/libneedle3.dylib" \
+        -output "${download_dir}/libneedle3.dylib" || return 1
+}
+
+# The same files out of the pinned Dottie release, also into the folder $1.
+fetch_from_dottie_release() {
+    local download_dir="$1" copied=0
+    [[ -n "$BACKUP_DMG_URL" ]] || return 1
+    local mount_point="${download_dir}/dottie-release"
+    local released_contents="${mount_point}/Dottie.app/Contents"
+    download_checked "$BACKUP_DMG_URL" "${download_dir}/Dottie.dmg" "$BACKUP_DMG_SHA256" || return 1
+    mkdir -p "$mount_point"
+    hdiutil attach -quiet -nobrowse -readonly -mountpoint "$mount_point" "${download_dir}/Dottie.dmg" || return 1
+    cp "${released_contents}/Frameworks/libneedle3.dylib" \
+        "${released_contents}/Resources/Needle/needle3.cact" \
+        "${released_contents}/Resources/Needle/whistle.cact" "$download_dir/" || copied=1
+    cp "${released_contents}/Resources/Needle/LICENSE" "$download_dir/" 2>/dev/null || true
+    hdiutil detach -quiet "$mount_point" || hdiutil detach -quiet -force "$mount_point" || true
+    [[ "$copied" == 0 ]] || return 1
+    # The weights carry no signature, so they must still be the pinned ones.
+    has_checksum "${download_dir}/needle3.cact" "$NEEDLE_WEIGHTS_SHA256" \
+        && has_checksum "${download_dir}/whistle.cact" "$WHISTLE_WEIGHTS_SHA256"
 }
 
 download_needle() {
@@ -67,26 +126,14 @@ download_needle() {
     trap 'rm -rf "$download_dir"' RETURN
 
     echo "Downloading Needle ${NEEDLE_ENGINE_VERSION} and Whistle"
-    local wheel_prefix="${NEEDLE_BASE_URL}/python/cactus_needle-${NEEDLE_ENGINE_VERSION}-py3-none-macosx_11_0"
-    download_checked "${wheel_prefix}_arm64.whl" "${download_dir}/arm64.whl" "$ARM64_WHEEL_SHA256"
-    download_checked "${wheel_prefix}_x86_64.whl" "${download_dir}/x86_64.whl" "$X86_64_WHEEL_SHA256"
-    download_checked "${NEEDLE_BASE_URL}/needle3.cact" "${download_dir}/needle3.cact" "$NEEDLE_WEIGHTS_SHA256"
-    download_checked "${WHISTLE_BASE_URL}/whistle.cact" "${download_dir}/whistle.cact" "$WHISTLE_WEIGHTS_SHA256"
-    # The Apache-2.0 license travels with the files; it's text, so no pin.
-    curl -fsSL --retry 2 -o "${download_dir}/LICENSE" "${NEEDLE_BASE_URL}/LICENSE" || rm -f "${download_dir}/LICENSE"
-
-    # A wheel is a zip; the engine is needle/libneedle3.dylib inside it.
-    mkdir -p "${download_dir}/arm64" "${download_dir}/x86_64"
-    unzip -q -o -j "${download_dir}/arm64.whl" "needle/libneedle3.dylib" -d "${download_dir}/arm64" \
-        || warn "the arm64 wheel has no needle/libneedle3.dylib"
-    unzip -q -o -j "${download_dir}/x86_64.whl" "needle/libneedle3.dylib" -d "${download_dir}/x86_64" \
-        || warn "the x86_64 wheel has no needle/libneedle3.dylib"
+    if ! fetch_from_hugging_face "$download_dir"; then
+        echo "Taking Needle from a Dottie release instead"
+        fetch_from_dottie_release "$download_dir" || warn "neither Hugging Face nor the Dottie release had the files"
+    fi
 
     rm -rf "$CACHE_DIR"
     mkdir -p "$CACHE_DIR"
-    lipo -create "${download_dir}/arm64/libneedle3.dylib" "${download_dir}/x86_64/libneedle3.dylib" -output "$CACHED_LIBRARY" \
-        || warn "couldn't join the arm64 and x86_64 engines"
-    mv "${download_dir}/needle3.cact" "${download_dir}/whistle.cact" "$CACHE_DIR/"
+    mv "${download_dir}/libneedle3.dylib" "${download_dir}/needle3.cact" "${download_dir}/whistle.cact" "$CACHE_DIR/"
     [[ -f "${download_dir}/LICENSE" ]] && mv "${download_dir}/LICENSE" "$CACHE_DIR/LICENSE"
     return 0
 }
