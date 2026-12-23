@@ -517,6 +517,7 @@ struct HomeSettingsView: View {
     @AppStorage(DictationLiveTranscriber.enabledDefaultsKey) private var showsDictationLiveText = true
     @AppStorage(DictationLanguageCatalog.languageCodeDefaultsKey) private var dictationLanguageCode = DictationLanguageCatalog.defaultLanguageCode
     @ObservedObject private var dictationDictionary = DictationDictionary.shared
+    @ObservedObject private var dottieAccount = DottieAccount.shared
 
     var body: some View {
         ScrollViewReader { scrollProxy in
@@ -540,7 +541,7 @@ struct HomeSettingsView: View {
                     HomeUpdateSettings()
                 }
 
-                settingsGroup(title: "Usage") {
+                settingsGroup(title: DottieSettingsPage.usageGroupTitle) {
                     HomeUsageSettings()
                 }
 
@@ -764,7 +765,8 @@ struct HomeSettingsView: View {
     }
 
     private func isGroupOnThisPage(title: String) -> Bool {
-        visibleGroupTitles?.contains(title) ?? true
+        guard DottieSettingsPage.showsSection(titled: title, isOwner: dottieAccount.isOwner) else { return false }
+        return visibleGroupTitles?.contains(title) ?? true
     }
 
     @ViewBuilder
