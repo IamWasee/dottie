@@ -70,7 +70,8 @@ struct WatchCountdownTests {
         countdown.start(seconds: 0.01) {
             countdown.cancel()
             countdown.start(seconds: 0.01) { notes.lines.append("second watch") }
-            try? await Task.sleep(nanoseconds: 100_000_000)
+            // Still learning until the second watch is done, however slow the Mac is.
+            await wait { notes.lines.contains("second watch") }
             notes.lines.append(Task.isCancelled ? "first was cancelled" : "first learned")
         }
         await wait { notes.lines.count == 2 }
