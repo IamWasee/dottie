@@ -646,7 +646,7 @@ final class DottiePhoneBridge: ObservableObject {
         if logsRequestFailure {
             dataAndResponse = await DottieLoggedRequest.send(request)
         } else {
-            dataAndResponse = try? await URLSession.shared.data(for: request)
+            dataAndResponse = try? await DottieSignInRetry.data(for: request)
         }
         guard let (data, _) = dataAndResponse,
               let response = try? JSONSerialization.jsonObject(with: data) as? [String: Any],

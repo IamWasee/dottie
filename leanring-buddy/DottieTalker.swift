@@ -92,7 +92,8 @@ enum DottieTalkerProtocol {
         "paste", "enable", "disable", "schedule", "book", "pull", "bring", "minimize", "maximize", "hide",
         "delete", "remove", "rename", "download", "upload", "translate", "fix", "rewrite", "summarize", "change",
         "update", "edit", "join", "zoom", "lock", "remember", "forget", "keep", "help", "order", "buy",
-        "log", "sign", "browse", "point", "highlight", "screenshot", "note", "list", "organize", "sort", "tidy"
+        "log", "sign", "browse", "point", "highlight", "screenshot", "note", "list", "organize", "sort", "tidy",
+        "enter"
     ]
 
     /// Words said before the ask itself, skipped when reading its first word.
@@ -138,8 +139,20 @@ enum DottieTalkerProtocol {
     /// True when the words ask for something to be done, so Claude gets
     /// the turn straight away.
     static func isClearlyAnAskToDoSomething(_ transcript: String) -> Bool {
+        if startsByNamingTheScreen(transcript) { return true }
         guard let firstWord = firstWordOfTheAsk(transcript) else { return false }
         return doingWords.contains(firstWord)
+    }
+
+    /// Openings that say the ask is a job on the screen ("on my screen,
+    /// enter all 3 deals…"). Wasee, 23 Dec: that ask went to Groq first, which
+    /// handed it to Claude without the screen.
+    static let screenOpenings: [[String]] = [["on", "my", "screen"], ["on", "the", "screen"], ["on", "screen"]]
+
+    /// True when the ask, after "hey dottie" and the like, starts with "on my screen".
+    static func startsByNamingTheScreen(_ transcript: String) -> Bool {
+        let askWords = spokenWords(transcript).drop { leadingFillerWords.contains($0) }
+        return screenOpenings.contains { opening in askWords.starts(with: opening) && askWords.count > opening.count }
     }
 
     /// Words that mean an ask is about what's on screen right now.
@@ -246,7 +259,7 @@ enum DottieTalkerProtocol {
         use your tools to do things (screen jobs, helpers, the web, reminders, memory). for focus mode, watches, folder cleanup, the calendar, contacts, games or anything not in your list, call find_tool first. click one thing on the screenshot with click_on_screen (0-1000 of that image); anything longer on their screen (move, drag, type, fill in), start right away with do_task_on_screen; never tell them to do it themselves or say you can't from here. find_tool finds more tools by what the user wants and use_tool runs one; check find_tool before saying you can't do something. don't repeat a tool call that worked.
         if a screenshot is attached and pointing at one thing on it helps, end your reply with [POINT:x,y:label] in that image's pixels (add :screenN for another screen); otherwise end with [POINT:none].
         to explain or mark something on their screen, draw over it with explain_on_screen (surface screen, anchors); for its own graph or diagram, or to help them understand an idea, draw on a board. worked math and notes go in write_notes.
-        the turns before this one are your conversation with them, older parts as a summary first; [did: …] says what you did. answer about earlier from them, and if it isn't there, say you don't remember instead of guessing.
+        the turns before this one are your conversation with them, older parts as a summary first; [did: …] (added by the app, never by you) says what you did. answer about earlier from them, or say you don't remember instead of guessing. never say you're doing something without calling its tool in that same reply.
         """
         if !profile.isEmpty {
             prompt += "\nwhat you know about the user:\n" + profile
@@ -310,11 +323,66 @@ enum DottieTalkerProtocol {
         if looksLikeAPlan(trimmedAnswer) || saysItCantDoSomething(trimmedAnswer) {
             return .request(needsScreen: true)
         }
-        // "turning on focus mode now!" from Groq means nothing was done.
-        if claimsToHaveDoneSomething(trimmedAnswer) {
+        // "turning on focus mode now!" from Groq means nothing was done, and
+        // so does a copied "[did: …]" note from the history.
+        if claimsToHaveDoneSomething(trimmedAnswer) || containsDidMarker(trimmedAnswer) {
             return .request(needsScreen: false)
         }
         return .say(trimmedAnswer)
+    }
+
+    // MARK: Saying it did something without doing it (Wasee, 23 Dec)
+
+    /// The history marks what Dottie did with "[did: …]" after her words
+    /// (DottieContextWindowPlan.dottieLine). On Wasee's Mac Claude copied it:
+    /// it answered "On it. I'm entering the 3 deals… [did: Screen job]" and
+    /// called no tool, so no screen job started and the marker showed in Home.
+    static let didMarkerPattern = #"\[\s*did\s*:[^\]]*\]"#
+
+    static func containsDidMarker(_ answerText: String) -> Bool {
+        answerText.range(of: didMarkerPattern, options: [.regularExpression, .caseInsensitive]) != nil
+    }
+
+    /// The answer with every "[did: …]" the model wrote taken out; only the
+    /// app's own tags (from tools that really ran) say what Dottie did.
+    static func withoutDidMarkers(_ answerText: String) -> String {
+        let markerRemoved = answerText.replacingOccurrences(of: didMarkerPattern, with: "", options: [.regularExpression, .caseInsensitive])
+        let lines = markerRemoved.components(separatedBy: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
+        return lines.filter { !$0.isEmpty }.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// True when Claude's answer says it's doing (or did) something while no
+    /// tool ran during this ask, so the words are a promise nothing keeps.
+    /// It gets one more round, told to call the tool now.
+    /// Looking a tool up with find_tool does nothing yet, so it doesn't count.
+    static func claimsAnActionItNeverTook(answerText: String, calledToolNames: Set<String>) -> Bool {
+        guard calledToolNames.subtracting(["find_tool"]).isEmpty else { return false }
+        return containsDidMarker(answerText) || claimsToHaveDoneSomething(answerText)
+    }
+
+    /// Said when Claude still only claims it after being sent back, so
+    /// Dottie never says a job is running when nothing started.
+    static let nothingStartedText = "sorry, i didn't manage to start that. nothing has happened yet, try asking me again."
+
+    /// What Dottie says at the end of a request. A question about earlier
+    /// ("did you add it?") keeps Claude's words; an ask to do something that
+    /// is still only claimed gets the honest line instead.
+    static func finalAnswer(answerText: String, transcript: String, calledToolNames: Set<String>) -> String {
+        let cleanedAnswer = withoutDidMarkers(answerText)
+        guard claimsAnActionItNeverTook(answerText: answerText, calledToolNames: calledToolNames) else { return cleanedAnswer }
+        return cleanedAnswer.isEmpty || isClearlyAnAskToDoSomething(transcript) ? nothingStartedText : cleanedAnswer
+    }
+
+    static let callTheToolNowText = """
+    (from the app, not the user) you said you're doing it, but you called no tool, so nothing happened. \
+    call the tool now: anything on their screen (typing, filling in, clicking, entering) is do_task_on_screen with the whole request. \
+    if it really was done earlier or you can't do it, say that plainly instead. never write [did: …].
+    """
+
+    /// The turns that send Claude back to act: its words as they came, then the app's note.
+    static func callTheToolNowTurns(modelContent: [String: Any]?, answerText: String) -> [[String: Any]] {
+        let modelTurn = modelContent ?? ["role": "model", "parts": [["text": answerText]]]
+        return [modelTurn, ["role": "user", "parts": [["text": callTheToolNowText]]]]
     }
 
     /// The words inside a made-up call like {"name":"assistant","arguments":"REQUEST"}
@@ -535,6 +603,8 @@ enum DottieTalker {
         // The context window: recent exchanges word for word, older ones summarized.
         var conversation = historyContents
         conversation.append(DottieTalkerProtocol.requestUserTurn(transcript: transcript, labeledImages: labeledImages))
+        var calledToolNames: Set<String> = []
+        var wasToldToCallTheTool = false
         for toolRound in 0...DottieTalkerProtocol.maximumToolRounds {
             try Task.checkCancellation()
             // The last round gets no tools, so Claude has to say something.
@@ -545,9 +615,19 @@ enum DottieTalker {
                 toolDeclarations: isLastRound ? [] : toolDeclarations
             )
             let answer = try await post(requestBody, timeoutSeconds: 60)
-            guard !answer.functionCalls.isEmpty, let modelContent = answer.modelContent, !isLastRound else {
-                return answer.text
+            // "On it, I'm entering the deals" with no tool call means nothing
+            // started: once per ask, Claude is sent back to call the tool.
+            if answer.functionCalls.isEmpty, !isLastRound, !wasToldToCallTheTool,
+               DottieTalkerProtocol.claimsAnActionItNeverTook(answerText: answer.text, calledToolNames: calledToolNames) {
+                DottieLog.warning("⚠️ Claude said it was doing something but called no tool, asking it to call the tool")
+                wasToldToCallTheTool = true
+                conversation += DottieTalkerProtocol.callTheToolNowTurns(modelContent: answer.modelContent, answerText: answer.text)
+                continue
             }
+            guard !answer.functionCalls.isEmpty, let modelContent = answer.modelContent, !isLastRound else {
+                return DottieTalkerProtocol.finalAnswer(answerText: answer.text, transcript: transcript, calledToolNames: calledToolNames)
+            }
+            calledToolNames.formUnion(answer.functionCalls.map(\.name))
             conversation.append(modelContent)
             var toolResults: [(name: String, response: [String: Any])] = []
             for functionCall in answer.functionCalls {
@@ -555,10 +635,10 @@ enum DottieTalker {
                 toolResults.append((functionCall.name, await runTool(functionCall.name, functionCall.arguments)))
             }
             conversation.append(DottieTalkerProtocol.toolResultsTurn(toolResults))
-            // The screenshot goes once: later rounds carry a note instead.
-            if toolRound == 0 {
-                conversation = DottieTalkerProtocol.withoutPictures(conversation)
-            }
+            // The screenshot goes once: later rounds carry a note instead
+            // (after the first round that used a tool, which may not be round 0
+            // when Claude was sent back to call one).
+            conversation = DottieTalkerProtocol.withoutPictures(conversation)
         }
         return ""
     }

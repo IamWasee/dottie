@@ -234,8 +234,8 @@ final class DottieAccount: ObservableObject {
         }
         do {
             // Clerk keeps its own copy and only asks its server when that
-            // copy is within 20 seconds of running out.
-            let sessionToken = try await Clerk.shared.auth.getToken(.init(expirationBuffer: 20))
+            // copy wouldn't last until the next top-up.
+            let sessionToken = try await Clerk.shared.auth.getToken(.init(expirationBuffer: DottieAccountPlan.tokenRenewalBufferSeconds))
             Self.storeSessionToken(sessionToken)
         } catch {
             // Offline for a moment: the next round tries again.
