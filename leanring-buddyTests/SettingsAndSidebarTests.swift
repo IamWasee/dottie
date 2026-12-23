@@ -40,6 +40,14 @@ struct SettingsAndSidebarTests {
         #expect(DottieSettingsPage.page(containingGroupTitle: "Something else") == nil)
     }
 
+    @Test func onlyTheOwnerSeesWhatDottieSpent() {
+        #expect(DottieSettingsPage.showsSection(titled: DottieSettingsPage.usageGroupTitle, isOwner: true))
+        #expect(!DottieSettingsPage.showsSection(titled: DottieSettingsPage.usageGroupTitle, isOwner: false))
+        for groupTitle in DottieSelfKnowledge.settingsGroupTitles {
+            #expect(DottieSettingsPage.showsSection(titled: groupTitle, isOwner: false), "\(groupTitle) is for everyone")
+        }
+    }
+
     @Test func thereAreTenGroupsUnderTheAccount() {
         #expect(DottieSettingsPage.groupPages.count == 10)
         #expect(!DottieSettingsPage.groupPages.contains(.account))
