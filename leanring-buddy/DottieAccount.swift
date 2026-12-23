@@ -222,6 +222,10 @@ final class DottieAccount: ObservableObject {
         accountSummary = summary
     }
 
+    /// Dottie's owner is signed in, so dollars, tokens and the daily cost
+    /// report show. False until the Worker has said so.
+    var isOwner: Bool { isSignedIn && accountSummary?.isOwner == true }
+
     // MARK: What the plan counts (Wasee, 19 Dec)
 
     /// The month's use and limit of one kind from the last summary.

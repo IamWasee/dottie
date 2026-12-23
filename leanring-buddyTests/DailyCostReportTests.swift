@@ -82,9 +82,11 @@ struct DailyCostReportTests {
     }
 
     @Test func itShowsOnceADay() {
-        #expect(Report.shouldShow(reportDayKey: "2026-11-26", lastShownDayKey: nil))
-        #expect(Report.shouldShow(reportDayKey: "2026-11-26", lastShownDayKey: "2026-11-25"))
-        #expect(!Report.shouldShow(reportDayKey: "2026-11-26", lastShownDayKey: "2026-11-26"))
+        #expect(Report.shouldShow(reportDayKey: "2026-11-26", lastShownDayKey: nil, isOwner: true))
+        #expect(Report.shouldShow(reportDayKey: "2026-11-26", lastShownDayKey: "2026-11-25", isOwner: true))
+        #expect(!Report.shouldShow(reportDayKey: "2026-11-26", lastShownDayKey: "2026-11-26", isOwner: true))
+        // Only Dottie's owner is told what she spent.
+        #expect(!Report.shouldShow(reportDayKey: "2026-11-26", lastShownDayKey: nil, isOwner: false))
     }
 
     @Test func dayKeysAreDates() {
