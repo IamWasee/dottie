@@ -23,7 +23,7 @@ nonisolated enum DottieLoggedRequest {
         callerFile: String = #fileID
     ) async -> (Data, URLResponse)? {
         do {
-            return try await session.data(for: request)
+            return try await DottieSignInRetry.data(for: request, session: session)
         } catch {
             if !isCancellation(error) {
                 let serverName = request.url?.host ?? "an unknown server"
