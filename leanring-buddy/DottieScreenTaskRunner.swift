@@ -2013,7 +2013,7 @@ final class DottieScreenTaskRunner {
         let byteStream: URLSession.AsyncBytes
         let response: URLResponse
         do {
-            (byteStream, response) = try await URLSession.shared.bytes(for: request)
+            (byteStream, response) = try await DottieSignInRetry.bytes(for: request)
         } catch {
             if (error as? URLError)?.code == .timedOut {
                 let waitedSeconds = Date().timeIntervalSince(startedAt)

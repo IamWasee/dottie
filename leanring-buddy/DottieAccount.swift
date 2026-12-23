@@ -58,6 +58,10 @@ final class DottieAccount: ObservableObject {
     private var isClerkConfigured = false
     private var tokenRefreshTask: Task<Void, Never>?
     private var authEventsTask: Task<Void, Never>?
+    /// The renewal under way after a refused request; requests refused at the same time share it.
+    private var tokenRenewalTask: Task<String?, Never>?
+    /// The user is waiting on the refused request, so a renewal gets this long.
+    nonisolated private static let tokenRenewalTimeoutSeconds: TimeInterval = 4
 
     /// Whether this copy has a Clerk app to sign in to (the publishable key in Info.plist).
     var canSignIn: Bool { Self.publishableKey != nil }
@@ -86,6 +90,46 @@ final class DottieAccount: ObservableObject {
         sessionTokenLock.lock()
         latestSessionToken = sessionToken
         sessionTokenLock.unlock()
+    }
+
+    /// A token to send a refused request again with (DottieSignInRetry): the
+    /// one in hand if it was topped up meanwhile, else a new one from Clerk.
+    /// Nil when nobody is signed in or Clerk didn't give one in time.
+    func sessionToken(afterRefusalOf refusedToken: String?) async -> String? {
+        if let sessionTokenInHand = Self.usableSessionToken, sessionTokenInHand != refusedToken {
+            return sessionTokenInHand
+        }
+        guard isClerkConfigured, Clerk.shared.session?.status == .active else { return nil }
+        if let tokenRenewalTask { return await tokenRenewalTask.value }
+        let newTokenRenewalTask = Task { await Self.renewedSessionToken() }
+        tokenRenewalTask = newTokenRenewalTask
+        let renewedToken = await newTokenRenewalTask.value
+        tokenRenewalTask = nil
+        return renewedToken
+    }
+
+    private static func renewedSessionToken() async -> String? {
+        do {
+            let renewedToken = try await withThrowingTaskGroup(of: String?.self) { renewalGroup in
+                renewalGroup.addTask { @MainActor in
+                    // Past Clerk's own copy: the Worker just refused that one.
+                    try await Clerk.shared.auth.getToken(.init(skipCache: true))
+                }
+                renewalGroup.addTask {
+                    try await Task.sleep(nanoseconds: UInt64(tokenRenewalTimeoutSeconds * 1_000_000_000))
+                    throw URLError(.timedOut)
+                }
+                defer { renewalGroup.cancelAll() }
+                return try await renewalGroup.next() ?? nil
+            }
+            // Signed out while waiting: the token is no longer theirs to use.
+            guard let renewedToken, Clerk.shared.session?.status == .active else { return nil }
+            storeSessionToken(renewedToken)
+            return renewedToken
+        } catch {
+            DottieLog.warning("Couldn't renew the sign-in after the Worker refused a request")
+            return nil
+        }
     }
 
     // MARK: The Dots' helper key
@@ -333,7 +377,7 @@ final class DottieAccount: ObservableObject {
             request.httpBody = try? JSONSerialization.data(withJSONObject: jsonBody)
         }
         do {
-            let (answerData, response) = try await URLSession.shared.data(for: request)
+            let (answerData, response) = try await DottieSignInRetry.data(for: request)
             let statusCode = (response as? HTTPURLResponse)?.statusCode ?? 0
             Self.noteWorkerAnswer(statusCode: statusCode, body: answerData)
             return (answerData, statusCode)

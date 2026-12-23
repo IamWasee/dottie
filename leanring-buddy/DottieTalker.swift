@@ -570,7 +570,7 @@ enum DottieTalker {
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         ClickyWorkerConfiguration.applyAuthenticationHeaders(to: &request)
         request.httpBody = try JSONSerialization.data(withJSONObject: requestBody)
-        let (responseData, response) = try await URLSession.shared.data(for: request)
+        let (responseData, response) = try await DottieSignInRetry.data(for: request)
         let statusCode = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard statusCode == 200 else {
             DottieMinimumVersionGate.noteWorkerAnswer(statusCode: statusCode, body: responseData)

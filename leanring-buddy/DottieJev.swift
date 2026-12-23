@@ -210,7 +210,7 @@ enum DottieJev {
         request.httpBody = requestBodyData
         let startedAt = Date()
         do {
-            let (answerData, response) = try await URLSession.shared.data(for: request)
+            let (answerData, response) = try await DottieSignInRetry.data(for: request)
             let statusCode = (response as? HTTPURLResponse)?.statusCode ?? 0
             guard statusCode == 200 else {
                 DottieMinimumVersionGate.noteWorkerAnswer(statusCode: statusCode, body: answerData)

@@ -67,7 +67,7 @@ enum DottieWebSearch {
         ClickyWorkerConfiguration.applyAuthenticationHeaders(to: &request)
 
         do {
-            let (responseData, response) = try await URLSession.shared.data(for: request)
+            let (responseData, response) = try await DottieSignInRetry.data(for: request)
             guard (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
             return try JSONSerialization.jsonObject(with: responseData) as? [String: Any]
         } catch {

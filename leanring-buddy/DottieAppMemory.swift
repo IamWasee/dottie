@@ -752,7 +752,7 @@ final class DottieAppMemory {
         ClickyWorkerConfiguration.applyAuthenticationHeaders(to: &request)
         request.httpBody = bodyData
         do {
-            let (answerData, response) = try await URLSession.shared.data(for: request)
+            let (answerData, response) = try await DottieSignInRetry.data(for: request)
             guard (response as? HTTPURLResponse)?.statusCode == 200 else {
                 DottieLog.warning("App memory's page reading wasn't answered")
                 return nil
