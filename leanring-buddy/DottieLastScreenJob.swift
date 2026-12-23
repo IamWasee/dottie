@@ -103,7 +103,9 @@ struct DottieLastScreenJob: Equatable {
     /// job isn't done, and nothing in them needs the user.
     static func finishShouldCarryOn(answer: String) -> Bool {
         let lowercasedAnswer = answer.lowercased()
-        guard unfinishedPhrases.contains(where: { lowercasedAnswer.contains($0) }) else { return false }
+        // "1 of 4 saved" says so too (Wasee's deals, 23 Dec, ended there).
+        guard unfinishedPhrases.contains(where: { lowercasedAnswer.contains($0) })
+                || DottieListJobPlan.countSaysItemsAreMissing(in: answer) else { return false }
         return !needsTheUserPhrases.contains(where: { lowercasedAnswer.contains($0) })
     }
 

@@ -1020,10 +1020,13 @@ enum DottieJevDriver {
     private(set) static var lastRecording = DottieAppTaskRecording()
     private(set) static var lastPathProblem: DottieAppTaskProblem?
     private(set) static var lastRunKeptItsTask = false
+    /// Which round the last run got to and its moves, for the step model.
+    private(set) static var lastJobMemory = DottieJobMemory(totalRounds: 1)
 
     static func run(
         taskText: String, knownHowTo givenHowTo: String,
         startKnowledge: DottieAppTasks.JobStartKnowledge = .nothing, usesAppMemory: Bool = true,
+        startMemory: DottieJobMemory,
         actions: Actions
     ) async -> Outcome {
         var knownHowTo = givenHowTo
@@ -1046,9 +1049,23 @@ enum DottieJevDriver {
         var recording = DottieAppTaskRecording()
         var lastRecordedMoveSignature: String?
         // Kept once per job: after round 1 of a repeated job, or at the finish.
-        var taskWasKept = false
+        // Steps guessed before Jev aren't recorded, so such a job is never kept.
+        let movesBeforeJev = startMemory.totalMovesNoted
+        var taskWasKept = movesBeforeJev > 0
         var runStats = DottieJevRunStats(savedTaskSteps: taskToReplay?.steps.count ?? 0)
-        let requestTextPieces = DottieJevDriverPlan.textPieces(from: taskText)
+        // A list's items, so each round gets its own words to type.
+        let listItems = DottieRoundReplayPlan.roundItems(in: taskText, totalRounds: startMemory.totalRounds)
+        /// The request as it is for one round: that item alone when there's a list.
+        func taskTextForRound(_ round: Int) -> String {
+            guard let listItems, listItems.items.indices.contains(round - 1) else { return taskText }
+            return DottieListJobPlan.taskText(forItem: listItems.items[round - 1], sharedText: listItems.sharedText)
+        }
+        func requestPiecesForRound(_ round: Int) -> [String] {
+            guard let listItems, listItems.items.indices.contains(round - 1) else { return DottieJevDriverPlan.textPieces(from: taskText) }
+            return DottieJevTextPieces.merged(DottieJevDriverPlan.textPieces(from: listItems.items[round - 1]),
+                                              DottieJevDriverPlan.textPieces(from: listItems.sharedText))
+        }
+        var requestTextPieces = requestPiecesForRound(startMemory.currentRound)
         var textPieces = requestTextPieces
         // The text a job needs typed, written once in the background while
         // Jev starts (DottieJevTextPieces); picked up as soon as it's ready.
@@ -1057,12 +1074,17 @@ enum DottieJevDriver {
         // and the boxes already typed this round.
         var formBoxes: [DottieFormFillPlan.FormBox] = []
         var filledFormBoxLabels = Set<String>()
+        // The round whose whole form may be filled in one go. None when the
+        // guess already typed and there's no list to say what comes next:
+        // the form on screen may be saved already.
+        var roundWhoseFormCanBeFilled: Int? = movesBeforeJev == 0 || startMemory.isRepeatedJob ? startMemory.currentRound : nil
         if DottieJevTextPieces.jobNeedsTyping(taskText) {
-            textPieceWriter = Task { await DottieJevTextPieces.write(forTask: taskText) }
+            let firstRoundTaskText = taskTextForRound(startMemory.currentRound)
+            textPieceWriter = Task { await DottieJevTextPieces.write(forTask: firstRoundTaskText) }
         }
         let siteAddresses = DottieJevDriverPlan.siteAddresses(from: taskText)
         let appNames = appNamesNamed(in: taskText)
-        var movesSoFar: [String] = []
+        var movesSoFar: [String] = startMemory.allMoves
         var triedSignaturesByScreen: [[UInt8]: Set<String>] = [:]
         var previousScreenThumbnail: [UInt8]?
         var lastMoveSignature: String?
@@ -1075,7 +1097,7 @@ enum DottieJevDriver {
         var missedClickLabelsByPageKey: [String: [String]] = [:]
         var labelsClickedFromMemory = Set<String>()
         // Every move, and which round of a repeated job this is.
-        var jobMemory = DottieJobMemory(taskText: taskText)
+        var jobMemory = startMemory
         // The advisor reads the task now, while Jev starts (DottieJevAdvisor),
         // and is asked again only when a step needs judging, waiting or reasoning.
         let advisor = DottieJevAdvisorSession(taskText: taskText, rounds: jobMemory.totalRounds,
@@ -1122,7 +1144,8 @@ enum DottieJevDriver {
         // However this ends (finished, handed over, stopped), a held button is let go.
         defer { DottieMouseHold.releaseNow(reason: "the Jev part of the job ended") }
         defer {
-            runStats.moves = jobMemory.totalMovesNoted
+            runStats.moves = max(0, jobMemory.totalMovesNoted - movesBeforeJev)
+            lastJobMemory = jobMemory
             // The brief, and every advice call this job made.
             runStats.advisorCalls = 1 + DottieJevAdvisorPlan.adviceCallBudget(rounds: jobMemory.totalRounds) - advisor.adviceCallsLeft
                 + (askedAdvisorForScreenAnswer ? 1 : 0)
@@ -1155,7 +1178,7 @@ enum DottieJevDriver {
         /// A move made on the page `context` shows, kept as a step of the
         /// task (round 1 only: later rounds repeat it).
         func record(_ move: DottieJevDriverPlan.Move, context: DottieReplayContext) {
-            guard jobMemory.currentRound == 1, let bundleIdentifier = context.appBundleIdentifier,
+            guard jobMemory.currentRound == 1, movesBeforeJev == 0, let bundleIdentifier = context.appBundleIdentifier,
                   let step = DottieAppTaskPlan.step(from: move, pageTitle: context.windowTitle ?? "", requestText: taskText) else { return }
             recording.note(step, placeKey: DottieAppTaskPlan.placeKey(siteHost: context.siteHost, bundleIdentifier: bundleIdentifier),
                            placeName: context.siteHost ?? context.appName ?? bundleIdentifier, bundleIdentifier: bundleIdentifier)
@@ -1189,6 +1212,21 @@ enum DottieJevDriver {
             pathReplay = DottieAppTaskPathReplay(task: roundTask)
             pathReplayIsRoundRecipe = true
             DottieLog.notice("🔁 Round \(public: jobMemory.currentRound) starts on round 1's \(public: roundTask.steps.count) steps, no Jev call per step")
+        }
+
+        /// The new round's own words to type. Its boxes are written again when
+        /// round 1's steps can't say what goes in them.
+        func startRoundWords() {
+            guard listItems != nil else { return }
+            requestTextPieces = requestPiecesForRound(jobMemory.currentRound)
+            textPieces = DottieJevTextPieces.merged(userAnswerTextPieces, requestTextPieces)
+            textPieceWriter = nil
+            formBoxes = []
+            filledFormBoxLabels = []
+            guard DottieJevTextPieces.jobNeedsTyping(taskText), pathReplay?.hasTypingWithoutWords ?? true else { return }
+            roundWhoseFormCanBeFilled = pathReplay == nil ? jobMemory.currentRound : nil
+            let roundTaskText = taskTextForRound(jobMemory.currentRound)
+            textPieceWriter = Task { await DottieJevTextPieces.write(forTask: roundTaskText) }
         }
 
         /// Jev finished: the job is kept as a named task (or counted on its saved one).
@@ -1289,7 +1327,7 @@ enum DottieJevDriver {
                 ledgerSlot = slot
                 let page = DottieJobLedger.page(goal: taskText, pageNumber: ledgerPageCount, jobMemory: jobMemory, advisorNotes: advisor.notes)
                 let savedPage = DottieJobLedger.saveAndReload(page, slot: slot) ?? page
-                jobMemory = DottieJobMemory(ledgerPage: savedPage)
+                jobMemory = DottieJobMemory(ledgerPage: savedPage, roundItems: jobMemory.roundItems)
                 advisor.restoreNotes(savedPage.advisorNotes)
                 movesSoFar = DottieJobLedger.keptRecentMoves(movesSoFar)
                 // Screens struck off long ago don't come back; the last one's moves stay struck off.
@@ -1430,6 +1468,12 @@ enum DottieJevDriver {
                 textPieces = DottieJevTextPieces.merged(userAnswerTextPieces + requestTextPieces, written.pieces)
                 formBoxes = written.formBoxes
                 textPieceWriter = nil
+                // A round done from round 1's steps types them there; Jev can
+                // type them too if those steps stop fitting.
+                if pathReplayIsRoundRecipe {
+                    pathReplay?.fillBoxesWithoutWords(from: written.formBoxes)
+                    textPieces = DottieJevTextPieces.merged(textPieces, written.formBoxes.map(\.value))
+                }
             }
 
             // A saved task: its next step is done straight away while it fits
@@ -1539,8 +1583,9 @@ enum DottieJevDriver {
             }
             // A form whose boxes and values are known: two or more of them on
             // screen are typed now, one after another, without asking Jev.
-            // Round 1 only: later rounds replay these steps with their own details.
-            if heldMouse == nil, jobMemory.currentRound == 1, pathReplay?.isDone ?? true, !formBoxes.isEmpty {
+            // Later rounds replay these steps with their own details instead,
+            // unless there are no steps to replay.
+            if heldMouse == nil, jobMemory.currentRound == roundWhoseFormCanBeFilled, pathReplay?.isDone ?? true, !formBoxes.isEmpty {
                 let boxesToFill = DottieFormFillPlan.boxesToFill(formBoxes: formBoxes, screenControls: screenControls,
                                                                  alreadyFilledLabels: filledFormBoxLabels)
                 if !boxesToFill.isEmpty {
@@ -1800,6 +1845,7 @@ enum DottieJevDriver {
                 jobMemory.finishRound()
                 advisor.startRound()
                 startRoundFromRoundOne()
+                startRoundWords()
                 triedSignaturesByScreen = [:]
                 movesWithoutChange = 0
                 labelsClickedFromMemory = []

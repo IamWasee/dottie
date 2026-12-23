@@ -46,26 +46,17 @@ enum DottieRoundReplayPlan {
         return nil
     }
 
-    /// "(1) Jane Doe (2) John Smith": the text after each marker, numbered
-    /// 1, 2, 3… in order; the shared text is what comes before the first.
+    /// "(1) Jane Doe (2) John Smith" or "Deal 1: … Deal 2: …": the text
+    /// after each marker; the shared text is what comes before the first.
     private static func numberedItems(in taskText: String) -> RoundItems? {
-        guard let markerExpression = try? NSRegularExpression(pattern: #"(?:^|[\s:;,])\(?(\d{1,2})\)\s"#) else { return nil }
-        let fullRange = NSRange(taskText.startIndex..., in: taskText)
-        var markerRanges: [Range<String.Index>] = []
-        for match in markerExpression.matches(in: taskText, range: fullRange) {
-            guard let markerRange = Range(match.range, in: taskText),
-                  let numberRange = Range(match.range(at: 1), in: taskText),
-                  let markerNumber = Int(taskText[numberRange]) else { continue }
-            // Only the run 1, 2, 3…: a stray "(5) " elsewhere isn't a round.
-            guard markerNumber == markerRanges.count + 1 else { continue }
-            markerRanges.append(markerRange)
-        }
+        let markerRanges = DottieListJobPlan.markers(in: taskText).map(\.range)
         guard markerRanges.count >= 2 else { return nil }
         var items: [String] = []
         for (markerIndex, markerRange) in markerRanges.enumerated() {
             let itemEnd = markerIndex + 1 < markerRanges.count ? markerRanges[markerIndex + 1].lowerBound : taskText.endIndex
             items.append(tidiedItem(String(taskText[markerRange.upperBound..<itemEnd])))
         }
+        items[items.count - 1] = tidiedItem(DottieListJobPlan.lastItemWithoutTrailingText(items[items.count - 1], firstItem: items[0]))
         guard !items.contains(where: \.isEmpty) else { return nil }
         let sharedText = String(taskText[..<markerRanges[0].lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
         return RoundItems(sharedText: sharedText, items: items)
