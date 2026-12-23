@@ -126,7 +126,7 @@ final class DottieModelPicker: @unchecked Sendable {
         do {
             let (responseData, response) = try await withThrowingTaskGroup(of: (Data, URLResponse).self) { requestGroup in
                 requestGroup.addTask {
-                    try await URLSession.shared.data(for: request)
+                    try await DottieSignInRetry.data(for: request)
                 }
                 requestGroup.addTask {
                     try await Task.sleep(nanoseconds: UInt64(deadlineSeconds * 1_000_000_000))

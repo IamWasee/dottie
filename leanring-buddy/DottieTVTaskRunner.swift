@@ -175,7 +175,7 @@ final class DottieTVTaskRunner {
             "toolConfig": ["functionCallingConfig": ["mode": "ANY"]]
         ]
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
-        let (data, response) = try await URLSession.shared.data(for: request)
+        let (data, response) = try await DottieSignInRetry.data(for: request)
         let statusCode = (response as? HTTPURLResponse)?.statusCode ?? -1
         guard statusCode == 200 else {
             throw NSError(domain: "DottieTVTaskRunner", code: statusCode, userInfo: [
