@@ -240,7 +240,9 @@ struct DottieFigure: Identifiable, Equatable {
     }
 
     let id = UUID()
-    let shape: Shape
+    /// var so a mark can follow its target after a scroll and keep its id
+    /// (and so its finished drawing) instead of drawing itself again.
+    var shape: Shape
     var ink: DottieInk = .gold
     var lineWidth: CGFloat = 3.5
     /// Seconds after it's added before the pen starts on it.
@@ -327,6 +329,27 @@ struct DottieFigure: Identifiable, Equatable {
 
     static func estimatedTextWidth(_ text: String, fontSize: CGFloat) -> CGFloat {
         CGFloat(DottieInkText.plainText(text).count) * fontSize * 0.62 + 6
+    }
+
+    /// The same figure moved by a distance, keeping its id, so a mark
+    /// pinned to something on screen follows it after a scroll.
+    func moved(by move: CGVector) -> DottieFigure {
+        func moved(_ point: CGPoint) -> CGPoint { CGPoint(x: point.x + move.dx, y: point.y + move.dy) }
+        var movedFigure = self
+        switch shape {
+        case .stroke(let points, let closed, let smooth, let dashed, let arrowAtStart, let arrowAtEnd):
+            movedFigure.shape = .stroke(points: points.map(moved), closed: closed, smooth: smooth, dashed: dashed,
+                                        arrowAtStart: arrowAtStart, arrowAtEnd: arrowAtEnd)
+        case .dot(let center, let radius):
+            movedFigure.shape = .dot(center: moved(center), radius: radius)
+        case .fill(let points):
+            movedFigure.shape = .fill(points: points.map(moved))
+        case .text(let text, let origin, let fontSize):
+            movedFigure.shape = .text(text, origin: moved(origin), fontSize: fontSize)
+        case .board(let rect):
+            movedFigure.shape = .board(rect: rect.offsetBy(dx: move.dx, dy: move.dy))
+        }
+        return movedFigure
     }
 
     /// The same figure moved and scaled from one board to a resized one
@@ -420,6 +443,24 @@ final class DottieDrawingOverlayManager: ObservableObject {
         figureFadeOutTask?.cancel()
         figures.removeAll()
         drawnStepCount = 0
+    }
+
+    /// Moves the marks pinned to something on screen after it scrolled.
+    func moveFigures(withIDs figureIDs: Set<UUID>, by move: CGVector) {
+        guard !figureIDs.isEmpty else { return }
+        figures = figures.map { figureIDs.contains($0.id) ? $0.moved(by: move) : $0 }
+    }
+
+    /// Takes away marks whose target left the screen, so they don't sit
+    /// over the wrong thing.
+    func removeFigures(withIDs figureIDs: Set<UUID>) {
+        guard !figureIDs.isEmpty else { return }
+        figures.removeAll { figureIDs.contains($0.id) }
+    }
+
+    /// Whether any of these marks is still up.
+    func hasFigures(withIDs figureIDs: Set<UUID>) -> Bool {
+        figures.contains { figureIDs.contains($0.id) }
     }
 
     /// Resizes the board that's up: the board and everything drawn on it
@@ -923,37 +964,42 @@ struct DottieSketchStroke {
     }
 
     /// A loose ellipse just past the target's edges: starts up and to the
-    /// right, goes around once with a slight wobble, and overshoots.
+    /// right, goes around once with a slight wobble, and overshoots. Sized
+    /// so it clears the target's corners, with the wobble and the overshoot
+    /// only ever outward; a tilt that would still cut a corner is dropped.
     private mutating func buildCircle() {
+        let radii = DottieMarkFit.enclosingEllipseRadii(around: targetRect, margin: 5)
         let center = CGPoint(x: targetRect.midX, y: targetRect.midY)
-        // An ellipse through the corners would be 1.41x the box; a person
-        // circling a word cuts the corners, so stay close to the edges.
-        let radiusX = targetRect.width / 2 * 1.08 + 9
-        let radiusY = targetRect.height / 2 * 1.12 + 7
-        paddedRect = CGRect(x: center.x - radiusX, y: center.y - radiusY, width: radiusX * 2, height: radiusY * 2)
+        paddedRect = CGRect(x: center.x - radii.width, y: center.y - radii.height, width: radii.width * 2, height: radii.height * 2)
 
         let tilt = CGFloat(random.next(in: -0.06...0.06))
         let startAngle = -CGFloat.pi * 0.32 + CGFloat(random.next(in: -0.15...0.15))
         let sweep = CGFloat.pi * 2 + CGFloat(random.next(in: 0.28...0.45))
         let wobblePhase = CGFloat(random.next(in: 0...(2 * Double.pi)))
         let wobbleAmount = CGFloat(random.next(in: 0.025...0.045))
-        // The end comes back slightly inside the start, so the overlap
-        // reads as one quick loop rather than a closed ring.
-        let endShrink = CGFloat(random.next(in: 0.05...0.09))
+        // The end swings slightly outside the start, so the overlap reads
+        // as one quick loop rather than a closed ring.
+        let endGrowth = CGFloat(random.next(in: 0.04...0.07))
 
-        let pointCount = 72
-        var points: [CGPoint] = []
-        for index in 0...pointCount {
-            let progress = CGFloat(index) / CGFloat(pointCount)
-            let angle = startAngle + sweep * progress
-            let wobble = 1 + wobbleAmount * sin(2 * angle + wobblePhase) + wobbleAmount * 0.5 * sin(3 * angle - wobblePhase)
-            let shrink = 1 - endShrink * max(0, (progress - 0.82) / 0.18)
-            let x = cos(angle) * radiusX * wobble * shrink
-            let y = sin(angle) * radiusY * wobble * shrink
-            points.append(CGPoint(
-                x: center.x + x * cos(tilt) - y * sin(tilt),
-                y: center.y + x * sin(tilt) + y * cos(tilt)
-            ))
+        func ringPoints(tilt ringTilt: CGFloat) -> [CGPoint] {
+            let pointCount = 72
+            return (0...pointCount).map { index in
+                let progress = CGFloat(index) / CGFloat(pointCount)
+                let angle = startAngle + sweep * progress
+                let wave = sin(2 * angle + wobblePhase) + 0.5 * sin(3 * angle - wobblePhase)
+                let wobble = 1 + wobbleAmount * (0.5 + 0.5 * wave / 1.5)
+                let growth = 1 + endGrowth * max(0, (progress - 0.82) / 0.18)
+                let x = cos(angle) * radii.width * wobble * growth
+                let y = sin(angle) * radii.height * wobble * growth
+                return CGPoint(
+                    x: center.x + x * cos(ringTilt) - y * sin(ringTilt),
+                    y: center.y + x * sin(ringTilt) + y * cos(ringTilt)
+                )
+            }
+        }
+        var points = ringPoints(tilt: tilt)
+        if !DottieMarkFit.ringEncloses(points, target: targetRect, margin: 2) {
+            points = ringPoints(tilt: 0)
         }
         path = Self.smoothPath(through: points)
     }
