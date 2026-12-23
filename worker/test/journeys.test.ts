@@ -188,6 +188,28 @@ describe("a screen job and a helper on the paid models", () => {
   });
 });
 
+describe("a stuck screen job", () => {
+  it("asks Haiku first, then the stronger model with the screenshot, and prices both", async () => {
+    const callWorker = appCaller(deployedEnv({ ANTHROPIC_API_KEY: "test-claude-key" }));
+    const calls = fakeFetch([
+      ["api.anthropic.com", (asked) => jsonAnswer({
+        type: "message", role: "assistant", stop_reason: "end_turn", usage: { input_tokens: 6000, output_tokens: 500 },
+        content: [{ type: "text", text: (asked.json as any).model.includes("sonnet") ? '{"do":"click","thing":"the search box"}' : '{"do":"none"}' }],
+      })],
+    ]);
+    const stuckStep = [{ role: "user", parts: [{ inlineData: { mimeType: "image/png", data: "iVBORw0KGgo=" } }, { text: "Jev is stuck" }] }];
+    const advised = await sseJSON(await callWorker("/chat", { body: { provider: "advisor", contents: stuckStep } }));
+    const bossed = await sseJSON(await callWorker("/chat", { body: { provider: "boss", contents: stuckStep } }));
+
+    expect(advised.candidates[0].content.parts[0].text).toContain("none");
+    expect(bossed.candidates[0].content.parts[0].text).toContain("the search box");
+    expect(calls.map((asked) => (asked.json as any).model)).toEqual(["claude-haiku-5-5", "claude-sonnet-5-6"]);
+    expect((calls[1].json as any).messages[0].content.some((block: { type: string }) => block.type === "image")).toBe(true);
+    expect(advised.dottieUsage.estimatedDollars).toBeCloseTo(0.00085, 5);
+    expect(bossed.dottieUsage.estimatedDollars).toBeCloseTo(0.017, 4);
+  });
+});
+
 describe("a helper's turn through Gemini CLI", () => {
   it("lists models and counts tokens here, runs a turn on GLM, and is refused anything else", async () => {
     const callWorker = appCaller(deployedEnv({ ZAI_API_KEY: "test-zai-key" }));

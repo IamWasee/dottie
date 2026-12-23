@@ -1599,7 +1599,7 @@ enum DottieJevDriver {
                             text: boxToFill.box.value, pressesReturn: false
                         )
                         let filled = await fillFormBox(boxToFill, screen: screen, stepNumber: stepNumber, actions: actions)
-                        // A password box got selected: Jev takes it from here.
+                        // A password box got selected or the value didn't land: Jev takes it from here.
                         guard filled else { break }
                         runStats.formBoxesFilled += 1
                         noteDone(fillMove)
@@ -1981,7 +1981,7 @@ enum DottieJevDriver {
         if let typeText, !typeText.isEmpty {
             try? await Task.sleep(nanoseconds: 250_000_000)
             actions.progress(stepNumber, "typing \"\(typeText.prefix(40))\"")
-            await DottieScreenActionPerformer.type(typeText)
+            await DottieTypingCheck.type(typeText)
         }
         return true
     }
@@ -2135,7 +2135,8 @@ enum DottieJevDriver {
     }
 
     /// Types one form box: clicks it, replaces whatever it held, types the
-    /// value. False when a password box got selected (nothing is typed).
+    /// value. False when a password box got selected (nothing is typed) or
+    /// the value didn't land in the box.
     private static func fillFormBox(_ boxToFill: DottieFormFillPlan.BoxToFill, screen: DottieDisplayCapture.Screenshot,
                                     stepNumber: Int, actions: Actions) async -> Bool {
         let control = boxToFill.control
@@ -2143,13 +2144,10 @@ enum DottieJevDriver {
         try? await Task.sleep(nanoseconds: 150_000_000)
         if DottieScreenActionPerformer.isFocusedFieldSecure { return false }
         // A box that already holds something (an edit form) is replaced, not added to.
-        if let currentValue = DottieScreenActionPerformer.focusedTextFieldValue,
-           !currentValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            DottieScreenActionPerformer.press(keyCombination: "cmd+a")
-        }
+        let currentValue = DottieScreenActionPerformer.focusedTextFieldValue ?? ""
+        let holdsSomething = !currentValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         actions.progress(stepNumber, "typing \(control.label)")
-        await DottieScreenActionPerformer.type(boxToFill.box.value)
-        return true
+        return await DottieTypingCheck.type(boxToFill.box.value, selectsAllFirst: holdsSomething) != .didNotLand
     }
 
     private static func perform(_ move: DottieJevDriverPlan.Move, screen: DottieDisplayCapture.Screenshot, stepNumber: Int, taskText: String, movesSoFar: [String], actions: Actions,
@@ -2219,15 +2217,15 @@ enum DottieJevDriver {
             try? await Task.sleep(nanoseconds: 250_000_000)
             if DottieScreenActionPerformer.isFocusedFieldSecure { return }
             actions.progress(stepNumber, "typing \"\(text.prefix(40))\"")
-            await DottieScreenActionPerformer.type(text)
-            if pressesReturn {
+            let typing = await DottieTypingCheck.type(text)
+            if pressesReturn, typing != .didNotLand {
                 try? await Task.sleep(nanoseconds: 150_000_000)
                 DottieScreenActionPerformer.press(keyCombination: "enter")
             }
         case .typeText(let text, let pressesReturn):
             actions.progress(stepNumber, "typing \"\(text.prefix(40))\"")
-            await DottieScreenActionPerformer.type(text)
-            if pressesReturn {
+            let typing = await DottieTypingCheck.type(text)
+            if pressesReturn, typing != .didNotLand {
                 try? await Task.sleep(nanoseconds: 150_000_000)
                 DottieScreenActionPerformer.press(keyCombination: "enter")
             }
@@ -2324,10 +2322,10 @@ enum DottieJevDriver {
     }
 
     /// Every line of text on the screen, read on the Mac (no model).
-    private static func readTexts(on image: CGImage) async -> [DottieJevDriverPlan.ScreenText] {
+    static func readTexts(on image: CGImage, recognitionLevel: VNRequestTextRecognitionLevel = .fast) async -> [DottieJevDriverPlan.ScreenText] {
         await Task.detached(priority: .userInitiated) { () -> [DottieJevDriverPlan.ScreenText] in
             let request = VNRecognizeTextRequest()
-            request.recognitionLevel = .fast
+            request.recognitionLevel = recognitionLevel
             request.usesLanguageCorrection = false
             let handler = VNImageRequestHandler(cgImage: image, options: [:])
             do {

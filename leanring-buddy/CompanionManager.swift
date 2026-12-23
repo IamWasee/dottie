@@ -1280,7 +1280,9 @@ final class CompanionManager: ObservableObject {
             if DottieScreenActionPerformer.isFocusedFieldSecure {
                 return "that's a password box, so I didn't type anything. tell the user to type passwords themselves."
             }
-            await DottieScreenActionPerformer.type(text)
+            guard await DottieTypingCheck.type(text) != .didNotLand else {
+                return "typed it twice, but the text box didn't take it. tell the user it didn't go in; they may need to click the box first."
+            }
             if pressEnterAfter {
                 DottieScreenActionPerformer.press(keyCombination: "enter")
             }

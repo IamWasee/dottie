@@ -43,6 +43,8 @@ export interface Env {
   ANTHROPIC_API_KEY?: string;
   /** Comma-separated Claude models, best first. */
   ANTHROPIC_MODELS?: string;
+  /** Comma-separated Claude models for a stuck screen job's second look, best first. */
+  BOSS_MODELS?: string;
   /** Paid Z.ai key; when set, asks with pictures (screen steps, pointing) go to GLM first. */
   ZAI_API_KEY?: string;
   /** Comma-separated GLM models, best first. */
@@ -201,7 +203,7 @@ function tooManyRequestsResponse(): Response {
 const SERVER_ERROR_MESSAGE = "Something went wrong on Dottie's server.";
 
 import { handleJev } from "./jev";
-import { anthropicProvider, answerWithProvider, canAnswer, estimatedTokens, fittedForProvider, groqBrowserSearchTools, groqProvider, imageCount, nimProvider, zaiProvider, type ChatProvider } from "./chatCompletions";
+import { DEFAULT_BOSS_MODELS, anthropicProvider, answerWithProvider, canAnswer, estimatedTokens, fittedForProvider, groqBrowserSearchTools, groqProvider, imageCount, nimProvider, zaiProvider, type ChatProvider } from "./chatCompletions";
 import { isSameSecret, jsonResponse, readJSONObject } from "./http";
 import { handlePhoneRelay } from "./phoneRelay";
 import { handleSearch } from "./search";
@@ -450,6 +452,14 @@ async function handleChat(request: Request, env: Env): Promise<Response> {
     return requestResponse ?? jsonResponse({ error: "Claude couldn't answer this request" }, 503);
   }
 
+  // A stuck screen job's second look: Claude on a stronger model, only when
+  // the advisor had no move and at most twice a job (the app counts).
+  if (wantedRole === "boss") {
+    const bossEnv: Env = { ...env, ANTHROPIC_MODELS: env.BOSS_MODELS || DEFAULT_BOSS_MODELS };
+    const bossAnswer = await answerWithPaidProviders(bossEnv, requestBody, true, "/chat", "claude", BOSS_ATTEMPT_MILLISECONDS);
+    return bossAnswer ?? jsonResponse({ error: NO_MODEL_ANSWERED_MESSAGE }, 503);
+  }
+
   // A screen step: the app waits about 20 s in all, so each model gets a
   // short try and the next provider still answers in time. In round 2 of
   // 1.0.80 GLM held steps for its whole 45 s try, the app gave up at 20 s
@@ -475,6 +485,9 @@ async function handleChat(request: Request, env: Env): Promise<Response> {
     : await answerWithAnyProvider(env, routedBody, true, "/chat", attemptLimitMilliseconds);
   return answer ?? jsonResponse({ error: NO_MODEL_ANSWERED_MESSAGE }, 503);
 }
+
+/** How long each of the boss's models may take; the app waits 30 s in all. */
+export const BOSS_ATTEMPT_MILLISECONDS = 20_000;
 
 /** The order a screen job's plan (`"provider": "plan"`) asks the paid providers in. */
 export const DEFAULT_PLAN_PROVIDER_ORDER = "claude";

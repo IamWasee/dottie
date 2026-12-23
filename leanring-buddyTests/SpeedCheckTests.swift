@@ -431,4 +431,17 @@ struct SpeedCheckTests {
 
         #expect(median < 200, "1,000 checks took \(median) ms")
     }
+
+    @Test func checkingThatTypedTextLandedStaysQuick() {
+        let boxSize = CGSize(width: 200, height: 24)
+        let boxBefore = DottieTypingCheckPlan.Box(identity: 1, value: "", size: boxSize)
+        let boxAfter = DottieTypingCheckPlan.Box(identity: 1, value: "elephant", size: boxSize)
+        let median = medianMilliseconds {
+            for _ in 0..<1_000 {
+                _ = DottieTypingCheckPlan.reading(boxBefore: boxBefore, boxAfter: boxAfter, typedText: "elephant")
+            }
+        }
+
+        #expect(median < 200, "1,000 checks took \(median) ms")
+    }
 }

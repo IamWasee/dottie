@@ -259,8 +259,7 @@ final class DottieScreenJobGuesser {
         case "type":
             guard let text = rawStep["text"] as? String, !text.isEmpty else { return "nothing to type" }
             if DottieAX.focusedElementIsSecure() { return "the focused field is a password box" }
-            await DottieScreenActionPerformer.type(text)
-            return nil
+            return await DottieTypingCheck.type(text) == .didNotLand ? "the typed text didn't land in the box" : nil
         case "click":
             guard let label = rawStep["label"] as? String, !label.isEmpty else { return "no name to click" }
             // Away, risky buttons need a yes, which needs a screenshot to

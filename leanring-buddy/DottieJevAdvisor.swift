@@ -344,6 +344,33 @@ enum DottieJevAdvisorPlan {
         }
     }
 
+    /// Looks by the stronger boss in one job. Each costs far more than a
+    /// normal ask, so it's only for a job that would stop otherwise.
+    static let maximumStrongerBossCallsPerJob = 2
+
+    /// Whether a stuck job gets a second look from the stronger boss before
+    /// the user is asked: the boss gave nothing, or only a question.
+    static func needsStrongerBoss(after advice: Advice?, trigger: Trigger, callsLeft: Int) -> Bool {
+        guard mustWaitForAdvice(trigger), callsLeft > 0 else { return false }
+        return !givesAMove(advice)
+    }
+
+    /// The advice to follow after both looks: the stronger boss's, unless it
+    /// had nothing either and the first boss at least had a question to ask.
+    static func adviceToFollow(firstAdvice: Advice?, strongerAdvice: Advice?) -> Advice? {
+        switch strongerAdvice {
+        case nil, .some(.none): return firstAdvice
+        case .some: return strongerAdvice
+        }
+    }
+
+    private static func givesAMove(_ advice: Advice?) -> Bool {
+        switch advice {
+        case nil, .some(.none), .some(.ask): return false
+        case .some: return true
+        }
+    }
+
     /// What Jev's driver does with an option the advisor picked: the
     /// finishing options end the round or the job like Jev's own pick
     /// would; "none of these" is no help (nil).
@@ -472,6 +499,26 @@ enum DottieJevAdvisor {
         return DottieJevAdvisorPlan.advice(fromAnswer: answerText, optionCount: optionCount)
     }
 
+    /// The stronger boss thinks before it answers, and that counts too.
+    static let strongerBossAnswerTokenLimit = 3000
+    static let strongerBossTimeoutSeconds: TimeInterval = 30
+
+    /// A second look at a stuck step by a stronger model (the Worker's
+    /// "boss" route, BOSS_MODELS), when the normal boss had no move.
+    static func strongerAdvice(prompt: String, optionCount: Int, screenshotJPEG: Data?) async -> DottieJevAdvisorPlan.Advice? {
+        var parts: [[String: Any]] = [["text": prompt]]
+        if let screenshotJPEG {
+            parts.insert(["inlineData": ["mimeType": "image/jpeg", "data": screenshotJPEG.base64EncodedString()]], at: 0)
+        }
+        let requestBody: [String: Any] = [
+            "provider": "boss",
+            "contents": [["role": "user", "parts": parts]],
+            "generationConfig": ["maxOutputTokens": strongerBossAnswerTokenLimit]
+        ]
+        guard let answerText = await DottieChat.send(requestBody, timeout: strongerBossTimeoutSeconds) else { return nil }
+        return DottieJevAdvisorPlan.advice(fromAnswer: answerText, optionCount: optionCount)
+    }
+
     /// A question job's answer, read off the screen's words (text only):
     /// nil when it isn't there or the advisor didn't answer (DottieJevBoss).
     static func answerFromScreen(taskText: String, screenTexts: [DottieJevDriverPlan.ScreenText]) async -> String? {
@@ -511,6 +558,7 @@ final class DottieJevAdvisorSession {
     private(set) var brief: DottieJevAdvisorPlan.Brief?
     private(set) var notes: [String] = []
     private(set) var adviceCallsLeft: Int
+    private(set) var strongerBossCallsLeft = DottieJevAdvisorPlan.maximumStrongerBossCallsPerJob
     private(set) var secondsWaitedThisRound = 0
     private var firedCheckpointIndexes = Set<Int>()
     private var timeTriggerArmed = true
@@ -572,7 +620,14 @@ final class DottieJevAdvisorSession {
             screenLines: screenTexts.map { (text: $0.text, centerX: $0.centerX / 1000, centerY: $0.centerY / 1000) },
             optionDescriptions: options.map(\.textForModels), jobStateText: jobStateText, appKnowledge: appKnowledge
         )
-        guard let advice = await DottieJevAdvisor.advise(prompt: prompt, optionCount: options.count, screenshotJPEG: screenshotJPEG) else {
+        var givenAdvice = await DottieJevAdvisor.advise(prompt: prompt, optionCount: options.count, screenshotJPEG: screenshotJPEG)
+        if !Task.isCancelled, DottieJevAdvisorPlan.needsStrongerBoss(after: givenAdvice, trigger: trigger, callsLeft: strongerBossCallsLeft) {
+            strongerBossCallsLeft -= 1
+            DottieLog.notice("🧭 The boss had no move; asking the stronger one (\(public: strongerBossCallsLeft) left for this job)")
+            let strongerAdvice = await DottieJevAdvisor.strongerAdvice(prompt: prompt, optionCount: options.count, screenshotJPEG: screenshotJPEG)
+            givenAdvice = DottieJevAdvisorPlan.adviceToFollow(firstAdvice: givenAdvice, strongerAdvice: strongerAdvice)
+        }
+        guard let advice = givenAdvice else {
             DottieLog.notice("🧭 The advisor didn't answer")
             return .noHelp
         }
