@@ -72,7 +72,7 @@ enum DottieListJobPlan {
     /// that leaves it with as many comma pieces as the first item.
     static func lastItemWithoutTrailingText(_ lastItem: String, firstItem: String) -> String {
         let wantedPieceCount = firstItem.components(separatedBy: ",").count
-        guard let sentenceEndExpression = try? NSRegularExpression(pattern: #"(?:\d|["”)]|[A-Za-z]{4})(\.["”]?|["”]\.)\s+(?=[A-Z])"#) else { return lastItem }
+        guard let sentenceEndExpression = try? NSRegularExpression(pattern: #"(?:\d|["”)]|[A-Za-z]{4})(\.["”]?)\s+(?=[A-Z])"#) else { return lastItem }
         for match in sentenceEndExpression.matches(in: lastItem, range: NSRange(lastItem.startIndex..., in: lastItem)) {
             guard let endRange = Range(match.range(at: 1), in: lastItem) else { continue }
             let shortenedItem = String(lastItem[..<endRange.lowerBound])
