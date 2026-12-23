@@ -28,6 +28,13 @@ nonisolated enum DottieAccountPlan {
     /// seconds of clock difference, and the request needs time to get there.
     static let tokenExpiryMarginSeconds: TimeInterval = 5
 
+    /// A top-up asks Clerk for a new token when the kept one has less than
+    /// this left. It has to outlast the wait until the next top-up: at 20
+    /// seconds, a token with 25 left was kept and ran out before the next
+    /// one, so for a few seconds of every minute asks went out with no
+    /// sign-in and the Worker refused them (Wasee's log, 23 Dec).
+    static let tokenRenewalBufferSeconds: TimeInterval = tokenRefreshIntervalSeconds + tokenExpiryMarginSeconds + 5
+
     /// Clerk's publishable key for a Frontend API address
     /// ("https://casual-grub-341.clerk.accounts.dev"): "pk_test_" for a
     /// development instance (on clerk.accounts.dev), else "pk_live_", then

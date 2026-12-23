@@ -95,6 +95,20 @@ struct AccountSignInTests {
     @Test func refreshingKeepsATokenInHandBeforeItRunsOut() {
         // Clerk's tokens live 60 s; a refresh every 30 s keeps one usable.
         #expect(DottieAccountPlan.tokenRefreshIntervalSeconds + DottieAccountPlan.tokenExpiryMarginSeconds < 60)
+        // A new token must count as fresh, or every ask for one goes to Clerk's server.
+        #expect(DottieAccountPlan.tokenRenewalBufferSeconds < 60)
+    }
+
+    /// An hour of top-ups, each a little late: the token in hand is usable
+    /// at every moment, right up to the next top-up.
+    @Test func noSecondOfAnyMinuteIsLeftWithoutAUsableToken() {
+        let secondsBetweenTopUps = DottieAccountPlan.tokenRefreshIntervalSeconds + 1
+        var secondsLeft = 0.0
+        for _ in 0..<120 {
+            if secondsLeft <= DottieAccountPlan.tokenRenewalBufferSeconds { secondsLeft = 60 }
+            secondsLeft -= secondsBetweenTopUps
+            #expect(secondsLeft > DottieAccountPlan.tokenExpiryMarginSeconds)
+        }
     }
 
     // MARK: - The name and line shown
