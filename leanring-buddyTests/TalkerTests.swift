@@ -353,6 +353,93 @@ struct TalkerTests {
         #expect(DottieTalkerProtocol.claimWords.isDisjoint(with: DottieTalkerProtocol.wordsAlsoUsedInChat))
     }
 
+    // MARK: A claimed screen job that never started (Wasee, 23 Dec)
+
+    /// The answer Claude gave on Wasee's Mac, copying the history's marker.
+    static let deskDealsClaim = "On it. I'm entering the 3 deals from the DealDesk table one at a time and will tell you when it reads 3 of 3 saved.\n[did: Screen job]"
+
+    @Test func aCopiedDidMarkerIsFoundAndTakenOut() {
+        #expect(DottieTalkerProtocol.containsDidMarker(Self.deskDealsClaim))
+        #expect(DottieTalkerProtocol.containsDidMarker("ok [DID: Opened notes, Screen job]"))
+        #expect(DottieTalkerProtocol.containsDidMarker("done [ did : Screen job ]"))
+        #expect(!DottieTalkerProtocol.containsDidMarker("your rank is 312th [POINT:none]"))
+        #expect(DottieTalkerProtocol.withoutDidMarkers(Self.deskDealsClaim)
+            == "On it. I'm entering the 3 deals from the DealDesk table one at a time and will tell you when it reads 3 of 3 saved.")
+        #expect(DottieTalkerProtocol.withoutDidMarkers("[did: Screen job]") == "")
+        #expect(DottieTalkerProtocol.withoutDidMarkers("there it is [POINT:120,40:save]") == "there it is [POINT:120,40:save]")
+        #expect(DottieTalkerProtocol.withoutDidMarkers("line one\nline two") == "line one\nline two")
+    }
+
+    @Test func claudeSayingItsOnItWithoutAToolIsSentBack() {
+        #expect(DottieTalkerProtocol.claimsAnActionItNeverTook(answerText: Self.deskDealsClaim, calledToolNames: []))
+        #expect(DottieTalkerProtocol.claimsAnActionItNeverTook(answerText: "on it, typing them in now", calledToolNames: []))
+        #expect(DottieTalkerProtocol.claimsAnActionItNeverTook(answerText: "sure, i'll enter them one by one", calledToolNames: []))
+        #expect(DottieTalkerProtocol.claimsAnActionItNeverTook(answerText: "[did: Screen job]", calledToolNames: []))
+        // A tool really ran this ask: "done" is the truth.
+        #expect(!DottieTalkerProtocol.claimsAnActionItNeverTook(answerText: "on it, the screen job is running", calledToolNames: ["do_task_on_screen"]))
+        // Plain answers and questions are left alone.
+        for answer in ["i'm not sure what the 3 new deals are, which ones?", "your rank is 312th", "i'll need the addresses first",
+                       "i don't remember that", "it's 4"] {
+            #expect(!DottieTalkerProtocol.claimsAnActionItNeverTook(answerText: answer, calledToolNames: []), "\(answer)")
+        }
+    }
+
+    @Test func onlyLookingUpAToolIsNotDoingIt() {
+        #expect(DottieTalkerProtocol.claimsAnActionItNeverTook(answerText: "turning on focus mode", calledToolNames: ["find_tool"]))
+        #expect(!DottieTalkerProtocol.claimsAnActionItNeverTook(answerText: "turning on focus mode", calledToolNames: ["find_tool", "use_tool"]))
+    }
+
+    @Test func aClaimRepeatedAfterBeingSentBackIsNeverSaid() {
+        let screenAsk = "on my screen, enter all 3 deals"
+        #expect(DottieTalkerProtocol.finalAnswer(answerText: Self.deskDealsClaim, transcript: screenAsk, calledToolNames: [])
+            == DottieTalkerProtocol.nothingStartedText)
+        #expect(DottieTalkerProtocol.finalAnswer(answerText: "[did: Screen job]", transcript: "thanks", calledToolNames: [])
+            == DottieTalkerProtocol.nothingStartedText)
+        // The job really started: Claude's words stay, without the marker.
+        #expect(DottieTalkerProtocol.finalAnswer(answerText: "on it [did: Screen job]", transcript: screenAsk, calledToolNames: ["do_task_on_screen"]) == "on it")
+        // A question about earlier keeps its answer.
+        #expect(DottieTalkerProtocol.finalAnswer(answerText: "yes, i've added it", transcript: "did you add the reminder", calledToolNames: []) == "yes, i've added it")
+        // The honest line isn't itself read as a claim.
+        #expect(!DottieTalkerProtocol.claimsToHaveDoneSomething(DottieTalkerProtocol.nothingStartedText))
+    }
+
+    @Test func theNudgeKeepsClaudesWordsThenAsksForTheTool() throws {
+        let turns = DottieTalkerProtocol.callTheToolNowTurns(modelContent: nil, answerText: "on it")
+        #expect(turns.count == 2)
+        #expect(turns[0]["role"] as? String == "model")
+        #expect((turns[0]["parts"] as? [[String: Any]])?.first?["text"] as? String == "on it")
+        #expect(turns[1]["role"] as? String == "user")
+        let nudgeText = try #require((turns[1]["parts"] as? [[String: Any]])?.first?["text"] as? String)
+        #expect(nudgeText.contains("do_task_on_screen"))
+        #expect(nudgeText.contains("called no tool"))
+        #expect(JSONSerialization.isValidJSONObject(turns))
+        let modelContent: [String: Any] = ["role": "model", "parts": [["text": "on it", "thoughtSignature": "abc"]]]
+        let keptTurns = DottieTalkerProtocol.callTheToolNowTurns(modelContent: modelContent, answerText: "on it")
+        #expect((keptTurns[0]["parts"] as? [[String: Any]])?.first?["thoughtSignature"] as? String == "abc")
+    }
+
+    @Test func claudeIsToldNeverToWriteTheMarkerOrClaimWithoutATool() {
+        let requestPrompt = DottieTalkerProtocol.requestSystemPrompt(personalityLine: "", profile: "")
+        #expect(requestPrompt.contains("never by you"))
+        #expect(requestPrompt.contains("without calling its tool in that same reply"))
+    }
+
+    @Test func groqCopyingTheMarkerGoesToClaude() {
+        #expect(DottieTalkerProtocol.decision(fromTalkerAnswer: "the deals are in [did: Screen job]") == .request(needsScreen: false))
+        #expect(DottieTalkerProtocol.decision(fromTalkerAnswer: Self.deskDealsClaim) == .request(needsScreen: false))
+    }
+
+    @Test func onMyScreenAsksGoStraightToClaudeWithTheScreen() {
+        let wasees = "on my screen, enter all 3 deals from the DealDesk table. one at a time: fill the 4 boxes, press Save deal, then do the next one until it says 3 of 3 saved"
+        #expect(DottieTalkerProtocol.isClearlyAnAskToDoSomething(wasees))
+        #expect(DottieTalkerProtocol.asksAboutTheScreen(wasees))
+        #expect(DottieTalkerProtocol.isClearlyAnAskToDoSomething("on my screen, type these 3 new deals into the form and save each one"))
+        #expect(DottieTalkerProtocol.isClearlyAnAskToDoSomething("hey dottie on the screen what's wrong here"))
+        #expect(DottieTalkerProtocol.isClearlyAnAskToDoSomething("enter the code 1234"))
+        #expect(!DottieTalkerProtocol.isClearlyAnAskToDoSomething("on my screen"))
+        #expect(!DottieTalkerProtocol.isClearlyAnAskToDoSomething("i love what's on my screen"))
+    }
+
     @Test func claudeIsToldToFindFocusModeAndTheOtherHiddenTools() {
         let requestPrompt = DottieTalkerProtocol.requestSystemPrompt(personalityLine: "", profile: "")
         #expect(requestPrompt.contains("focus mode"))

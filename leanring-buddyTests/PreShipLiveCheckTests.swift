@@ -50,6 +50,9 @@ struct PreShipLiveCheckTests {
         EverydayAsk(feature: "screen", words: "click on my first email", fittingTools: ["click_on_screen", "point_at_element", "do_task_on_screen"]),
         EverydayAsk(feature: "screen", words: "move this task to saturday in my study planner", fittingTools: ["do_task_on_screen"]),
         EverydayAsk(feature: "screen", words: "check my emails", fittingTools: []),
+        // Wasee, 23 Dec: Claude answered "On it… [did: Screen job]" and started nothing.
+        EverydayAsk(feature: "screen", words: "on my screen, enter all 3 deals from the DealDesk table. one at a time: fill the 4 boxes, press Save deal, then do the next one until it says 3 of 3 saved",
+                    fittingTools: ["do_task_on_screen"]),
         EverydayAsk(feature: "mac", words: "remind me to call mom at 5 pm", fittingTools: ["add_reminder"]),
         EverydayAsk(feature: "mac", words: "open youtube", fittingTools: ["open_url", "run_applescript", "quick_mac_action"]),
         EverydayAsk(feature: "mac", words: "open spotify and move it to the left half", fittingTools: ["quick_mac_action", "run_applescript", "do_task_on_screen"]),
