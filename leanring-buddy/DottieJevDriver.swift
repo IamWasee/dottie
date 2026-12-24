@@ -1042,8 +1042,8 @@ enum DottieJevDriver {
         var pathReplayIsRoundRecipe = false
         // The task's own notes go first, so the cut at 4,500 characters
         // drops the general lessons rather than them (the watch me review).
-        if usesAppMemory, !startKnowledge.taskText.isEmpty {
-            knownHowTo = startKnowledge.taskText + "\n" + knownHowTo
+        if usesAppMemory {
+            knownHowTo = [startKnowledge.taskText, startKnowledge.jevGuideText, knownHowTo].filter { !$0.isEmpty }.joined(separator: "\n")
         }
         // Every move that changed the screen, kept as a named task when Jev finishes.
         var recording = DottieAppTaskRecording()

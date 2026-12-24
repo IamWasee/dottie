@@ -408,6 +408,11 @@ final class DottieWatchAndLearn: ObservableObject {
         save()
         let watchedTasks = DottieWatchPlan.appTasks(from: understanding, actions: actions, now: Date())
         let keptTaskCount = DottieAppTasks.shared.noteWatchedTasks(watchedTasks)
+        // The place most of it happened in gets its guide studied again.
+        let actionCounts = Dictionary(grouping: actions.filter { !$0.placeKey.isEmpty }, by: \.placeKey).mapValues(\.count)
+        if let mainPlace = actionCounts.max(by: { ($0.value, $1.key) < ($1.value, $0.key) })?.key ?? frontPlace {
+            DottieAppGuides.shared.studyIfDue(placeKey: mainPlace, appName: howTo.appName)
+        }
         statusLine = "Learned \(howTo.name)"
         onStatus?("Learned: \(howTo.name)", howTo.summary)
         DottieLog.notice("🎓 Learned by watching: \(public: understanding.pages.count) page(s), \(public: keptTaskCount) task(s) to do again")

@@ -5,10 +5,11 @@
 //  Home → Apps she knows in the revamp's design (design step 3,
 //  90-apps-she-knows.js): every app and site Dottie learned about in a
 //  list on the left, and on the right what she knows about the one picked:
-//  how it works, the tasks she can do there with their steps and the
-//  problems she fixed, the user's notes with a box to teach her more, and
-//  Forget. "Watch me teach" and "Teach a task" start watch me. The memory
-//  trial and teaching an app she hasn't seen stay in Home → Admin.
+//  her guide to it (HomeAppGuideSection), the tasks she can do there with
+//  their steps and the problems she fixed, the user's notes with a box to
+//  teach her more, and Forget. "Watch me teach" and "Teach a task" start
+//  watch me. The memory trial and teaching an app she hasn't seen stay in
+//  Home → Admin.
 //
 
 import AppKit
@@ -18,6 +19,7 @@ struct HomeAppsSheKnowsView: View {
     @ObservedObject var companionManager: CompanionManager
     @ObservedObject private var appTasks = DottieAppTasks.shared
     @ObservedObject private var appNotes = DottieAppNotes.shared
+    @ObservedObject private var appGuides = DottieAppGuides.shared
     @ObservedObject private var watchAndLearn = DottieWatchAndLearn.shared
     /// App memory's places, read from disk when the page shows.
     @State private var memoryPlaces: [DottieAppNotesPlan.MemoryPlace] = []
@@ -26,12 +28,11 @@ struct HomeAppsSheKnowsView: View {
     @State private var openTaskIDs = Set<UUID>()
     @State private var draftNotesByPlace: [String: String] = [:]
     @State private var placeToForget: DottieKnownPlace?
-    @FocusState private var isNotesEditorFocused: Bool
 
     private var knownPlaces: [DottieKnownPlace] {
         HomeConversationSectionsPlan.placesInListOrder(
             DottieAppNotesPlan.knownPlaces(tasks: appTasks.tasks, howTos: watchAndLearn.howTos, memoryPlaces: memoryPlaces,
-                                           notes: appNotes.notes, cardPlaceKeys: appTasks.cardPlaceKeys)
+                                           notes: appNotes.notes, cardPlaceKeys: appTasks.cardPlaceKeys.union(appGuides.guidesByPlace.keys))
         )
     }
 
@@ -168,7 +169,7 @@ struct HomeAppsSheKnowsView: View {
                     }
                 }
 
-                howItWorksCard(place)
+                HomeAppGuideSection(place: place, olderCardText: appTasks.card(forPlace: place.placeKey)?.text)
 
                 let placeTasks = tasks(at: place)
                 if !placeTasks.isEmpty {
@@ -224,51 +225,11 @@ struct HomeAppsSheKnowsView: View {
         return parts.joined(separator: " \u{00B7} ")
     }
 
-    @ViewBuilder
-    private func howItWorksCard(_ place: DottieKnownPlace) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 8) {
-                Text("How \(place.appName) works")
-                    .dottieTextStyle(.bodyEmphasised)
-                    .foregroundColor(DS.Colors.textPrimary)
-                Spacer(minLength: 8)
-                DottieKitButton(title: "Edit", kind: .plain) {
-                    isNotesEditorFocused = true
-                }
-                .help("Add a note below; Dottie rewrites this from your notes")
-            }
-            if let card = appTasks.card(forPlace: place.placeKey) {
-                Text(card.text)
-                    .dottieTextStyle(.body)
-                    .foregroundColor(DS.Colors.textSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .textSelection(.enabled)
-                Text("Written by Dottie from what she\u{2019}s seen \u{00B7} updated "
-                     + HomeConversationSectionsPlan.lastUsedText(card.madeAt, now: Date()).lowercased())
-                    .dottieTextStyle(.caption)
-                    .foregroundColor(DS.Colors.textTertiary)
-            } else {
-                Text("Dottie writes this after a few jobs here, after watching you, or from your notes below.")
-                    .dottieTextStyle(.body)
-                    .foregroundColor(DS.Colors.textTertiary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: DSRadius.large, style: .continuous).fill(DS.Colors.surface1))
-        .overlay(RoundedRectangle(cornerRadius: DSRadius.large, style: .continuous).stroke(DS.Colors.borderSubtle, lineWidth: 1))
-    }
-
     private func tasks(at place: DottieKnownPlace) -> [DottieAppTask] {
         appTasks.tasks
             .filter { ($0.places.isEmpty ? [$0.appName.lowercased()] : $0.places).contains(place.placeKey) }
             .sorted { $0.timesRun == $1.timesRun ? $0.lastUsed > $1.lastUsed : $0.timesRun > $1.timesRun }
     }
-
-    /// Steps shown when a task is opened; the rest are counted.
-    private static let shownStepCount = 4
 
     private func taskRow(_ task: DottieAppTask) -> some View {
         let isOpen = openTaskIDs.contains(task.id)
@@ -303,7 +264,7 @@ struct HomeAppsSheKnowsView: View {
                         .foregroundColor(DS.Colors.textTertiary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                ForEach(Array(task.steps.prefix(Self.shownStepCount).enumerated()), id: \.offset) { stepIndex, step in
+                ForEach(Array(task.steps.enumerated()), id: \.offset) { stepIndex, step in
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
                         Text("\(stepIndex + 1)")
                             .dottieTextStyle(.caption)
@@ -315,12 +276,11 @@ struct HomeAppsSheKnowsView: View {
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
-                if task.steps.count > Self.shownStepCount {
-                    let remainingStepCount = task.steps.count - Self.shownStepCount
-                    Text("\u{2026} \(remainingStepCount) more step\(remainingStepCount == 1 ? "" : "s")")
-                        .dottieTextStyle(.body)
+                if !task.doneWhen.isEmpty {
+                    Text("Done when: \(task.doneWhen)")
+                        .dottieTextStyle(.caption)
                         .foregroundColor(DS.Colors.textTertiary)
-                        .padding(.leading, 22)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 if let lastProblem = task.problems.last {
                     HStack(alignment: .top, spacing: 8) {
@@ -398,7 +358,6 @@ struct HomeAppsSheKnowsView: View {
             TextEditor(text: draftBinding)
                 .dottieTextStyle(.body)
                 .scrollContentBackground(.hidden)
-                .focused($isNotesEditorFocused)
                 .frame(minHeight: 60, maxHeight: 200)
         }
         .padding(.horizontal, 12)

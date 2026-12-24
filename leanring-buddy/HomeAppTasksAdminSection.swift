@@ -19,6 +19,7 @@ struct HomeAppTasksAdminSection: View {
     @ObservedObject private var jobReports = DottieJobReports.shared
     @ObservedObject private var dottieAccount = DottieAccount.shared
     @ObservedObject private var appNotes = DottieAppNotes.shared
+    @ObservedObject private var appGuides = DottieAppGuides.shared
     @ObservedObject private var watchAndLearn = DottieWatchAndLearn.shared
     /// App memory's places, read from disk when the section shows.
     @State private var memoryPlaces: [DottieAppNotesPlan.MemoryPlace] = []
@@ -33,7 +34,7 @@ struct HomeAppTasksAdminSection: View {
 
     private var knownPlaces: [DottieKnownPlace] {
         DottieAppNotesPlan.knownPlaces(tasks: appTasks.tasks, howTos: watchAndLearn.howTos, memoryPlaces: memoryPlaces,
-                                       notes: appNotes.notes, cardPlaceKeys: appTasks.cardPlaceKeys)
+                                       notes: appNotes.notes, cardPlaceKeys: appTasks.cardPlaceKeys.union(appGuides.guidesByPlace.keys))
     }
     @AppStorage(DottieAppMemoryTrial.modeDefaultsKey) private var trialModeRawValue = DottieAppMemoryTrial.Mode.on.rawValue
 
@@ -193,9 +194,10 @@ struct HomeAppTasksAdminSection: View {
 
     @ViewBuilder
     private func placeDetails(_ place: DottieKnownPlace) -> some View {
-        if let card = appTasks.card(forPlace: place.placeKey) {
+        let guideText = appGuides.guide(forPlace: place.placeKey).map { DottieAppGuidePlan.jobText($0, forTask: "") }
+        if let howItWorksText = guideText ?? appTasks.card(forPlace: place.placeKey)?.text, !howItWorksText.isEmpty {
             subTitle("How it works")
-            Text(card.text)
+            Text(howItWorksText)
                 .font(.system(size: 12))
                 .foregroundColor(DS.Colors.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)

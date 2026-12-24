@@ -37,6 +37,8 @@ struct DottieAppFlowStep: Codable, Equatable {
     let centerY: Double?
     /// The page a click opened, when it opened one.
     var resultPageTitle: String?
+    /// The site it happened on, in a browser (nil on steps kept before).
+    var siteHost: String? = nil
 }
 
 /// Steps the user took in one app without a long pause, in order.
@@ -68,6 +70,18 @@ enum DottieAppMemoryRecallPlan {
     /// Flows worth keeping (two steps or more), newest last, capped.
     static func keptFlows(_ flows: [DottieAppFlow]) -> [DottieAppFlow] {
         Array(flows.filter { $0.steps.count >= 2 }.suffix(maximumFlowsPerApp))
+    }
+
+    /// Flows without the steps done on a forgotten site.
+    static func flowsAfterForgetting(_ flows: [DottieAppFlow], placeKey: String) -> [DottieAppFlow] {
+        let forgottenKey = placeKey.lowercased()
+        return flows.compactMap { flow in
+            var keptFlow = flow
+            keptFlow.steps = flow.steps.filter { step in
+                step.siteHost.map { DottieAppTaskPlan.placeKey(siteHost: $0, bundleIdentifier: "") } != forgottenKey
+            }
+            return keptFlow.steps.count >= 2 || keptFlow == flow ? keptFlow : nil
+        }
     }
 
     /// One line for a step, the way Jev and the step model read it.
