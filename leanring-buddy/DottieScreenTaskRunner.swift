@@ -217,6 +217,7 @@ final class DottieScreenTaskRunner {
             guard !Task.isCancelled else { return }
             DottieScreenJobHints.shared.jobIsRunning = false
             if case .finished = outcome {
+                DottieScriptRuns.shared.forget(request: taskText)
                 DottieScreenJobHints.shared.keepWorkingHintsAsLessons(taskText: taskText, appName: NSWorkspace.shared.frontmostApplication?.localizedName)
             }
             DottieScreenJobHints.shared.reset()
@@ -314,7 +315,16 @@ final class DottieScreenTaskRunner {
         // and problems) and the app's card. The memory trial in Home → Admin
         // can run a job without them, to compare.
         let usesAppMemory = DottieAppMemoryTrial.usesMemoryThisJob()
-        let startKnowledge = DottieAppTasks.shared.knowledgeAtJobStart(forTask: taskText, context: jobContext)
+        var startKnowledge = DottieAppTasks.shared.knowledgeAtJobStart(forTask: taskText, context: jobContext)
+        // The same job stopped halfway earlier, after it saved or sent
+        // something: doing it from the top would do that twice.
+        let earlierRun = await earlierRunToCarryOn(taskText: taskText, totalRounds: jobMemory.totalRounds)
+        if Task.isCancelled { return .stopped }
+        if let earlierRun {
+            jobMemory = DottieScriptRunsPlan.memory(carryingOn: earlierRun, taskText: taskText)
+            lessonsText = DottieScriptRunsPlan.note(carryingOn: earlierRun) + "\n" + lessonsText
+            startKnowledge = startKnowledge.withoutReplay
+        }
         let appKnowledgeText = usesAppMemory ? startKnowledge.fullText : ""
         let hasSavedTaskToReplay = usesAppMemory && startKnowledge.taskToReplay != nil
         jobReport.memoryArm = usesAppMemory ? "on" : "off"
@@ -323,7 +333,7 @@ final class DottieScreenTaskRunner {
         var unconfirmedStepIndices: [Int] = []
         var replayUsed: DottieReplay?
         var replayedStepCount = 0
-        if referenceImageParts.isEmpty {
+        if referenceImageParts.isEmpty, earlierRun == nil {
             let requestedReplay = self.requestedReplay.flatMap { $0.taskText == taskText ? DottieReplayStore.shared.replay(withID: $0.id) : nil }
             self.requestedReplay = nil
             if let replay = requestedReplay ?? DottieReplayStore.shared.bestMatch(for: taskText, context: jobContext) {
@@ -361,7 +371,7 @@ final class DottieScreenTaskRunner {
         // A task Dottie has done before here goes to Jev, which does its
         // saved steps again, so it skips the guess.
         var guessDidSteps = false
-        if referenceImageParts.isEmpty, replayUsed == nil, jobSize != .short, !namesAWebsite, !hasSavedTaskToReplay {
+        if referenceImageParts.isEmpty, replayUsed == nil, earlierRun == nil, jobSize != .short, !namesAWebsite, !hasSavedTaskToReplay {
             let guessKnownHowTo = appKnowledgeText.isEmpty ? lessonsText : lessonsText + "\n" + appKnowledgeText
             let guessOutcome = await DottieScreenJobGuesser.shared.guessAndRun(taskText: taskText, knownHowTo: guessKnownHowTo) { [weak self] progressLine in
                 self?.onProgress?(0, progressLine)
@@ -387,7 +397,7 @@ final class DottieScreenTaskRunner {
         var jevRecording = DottieAppTaskRecording()
         var jevPathProblem: DottieAppTaskProblem?
         // Steps the guess did aren't recorded, so what's left isn't the whole task.
-        var taskKeptThisJob = guessDidSteps
+        var taskKeptThisJob = guessDidSteps || earlierRun != nil
         // Jev drives: every step it picks the next move from everything
         // Dottie could do now (screen texts, the request's words, sites,
         // apps). The step model below only carries on where Jev got unsure.
@@ -417,7 +427,7 @@ final class DottieScreenTaskRunner {
             lastJobJevStats = DottieJevDriver.lastRunStats
             jevRecording = DottieJevDriver.lastRecording
             jevPathProblem = DottieJevDriver.lastPathProblem
-            taskKeptThisJob = guessDidSteps || DottieJevDriver.lastRunKeptItsTask
+            taskKeptThisJob = guessDidSteps || earlierRun != nil || DottieJevDriver.lastRunKeptItsTask
             // The step model goes on from the round Jev got to.
             jobMemory = DottieJevDriver.lastJobMemory
             if Task.isCancelled { return .stopped }
@@ -637,6 +647,7 @@ final class DottieScreenTaskRunner {
                 // fresh, so doing the same clicks again isn't "repeating".
                 if functionName == "round_done" {
                     if jobMemory.finishRound() {
+                        DottieScriptRuns.shared.noteRound(jobMemory.currentRound, request: taskText)
                         // Round 1 worked: kept as the task now, so a long job
                         // that stops later still teaches Dottie the task.
                         if jobMemory.currentRound == 2, !taskKeptThisJob, referenceImageParts.isEmpty {
@@ -1031,8 +1042,22 @@ final class DottieScreenTaskRunner {
         return "plan noted. keep going; call plan again with current_step as you move on, or with new steps when the screen changes the plan."
     }
 
-    /// Asks the user once and waits for the answer. Returns what to tell
-    /// the model, or nil when no answer came (or the job was stopped).
+    /// The earlier run of this job to carry on from, or nil to start at the
+    /// top. No answer means carry on: that never does a thing twice.
+    private func earlierRunToCarryOn(taskText: String, totalRounds: Int) async -> DottieUnfinishedRun? {
+        guard let earlierRun = DottieScriptRuns.shared.unfinishedRun(forRequest: taskText) else { return nil }
+        let question = DottieScriptRunsPlan.question(about: earlierRun, totalRounds: totalRounds)
+        let answer = await waitForUserAnswer(question: question, kind: "missing_info", stepNumber: 0)
+        if Task.isCancelled { return nil }
+        if let answer, DottieScriptRunsPlan.saysStartOver(answer) {
+            DottieScriptRuns.shared.forget(request: taskText)
+            return nil
+        }
+        DottieLog.notice("🗂️ Carrying on a screen job that stopped halfway earlier")
+        DottieScriptRuns.shared.noteRound(earlierRun.round, request: taskText)
+        return earlierRun
+    }
+
     /// Puts the question to the user (notch, or phone while away) and
     /// waits for their answer; nil when none came in time.
     private func waitForUserAnswer(question: String, kind: String, stepNumber: Int) async -> String? {
@@ -1047,6 +1072,8 @@ final class DottieScreenTaskRunner {
         return answer
     }
 
+    /// Asks the user once and waits for the answer. Returns what to tell
+    /// the model, or nil when no answer came (or the job was stopped).
     private func askUser(_ arguments: [String: Any], stepNumber: Int) async -> String? {
         let question = arguments.dottieString("question") ?? "What should I do next?"
         let kind = arguments.dottieString("kind")?.lowercased() ?? "missing_info"
@@ -1439,6 +1466,7 @@ final class DottieScreenTaskRunner {
         if Task.isCancelled { return "stopped" }
         windowsBeforeLastClick = Self.windowSnapshot()
         DottieScreenActionPerformer.click(at: point, clickCount: isDoubleClick ? 2 : 1, isRightClick: isRightClick)
+        if !isRightClick { DottieScriptRuns.shared.noteClick(label: label, request: currentTaskText) }
         return "clicked \(label)"
     }
 

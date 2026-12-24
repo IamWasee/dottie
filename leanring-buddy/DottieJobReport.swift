@@ -45,6 +45,9 @@ struct DottieJobReport: Codable, Equatable {
     var userQuestions: Int?
     var userAnswers: Int?
     var answeredFromScreen: Bool?
+    // Safe runs (DottieScriptCheck).
+    var repairedSteps: Int?
+    var popUpsClosed: Int?
 
     /// Adds what the Jev part of the job did.
     mutating func addJevRun(_ jevRun: DottieJevRunStats) {
@@ -62,6 +65,8 @@ struct DottieJobReport: Codable, Equatable {
         userQuestions = jevRun.userQuestions
         userAnswers = jevRun.userAnswers
         answeredFromScreen = jevRun.answeredFromScreen
+        repairedSteps = jevRun.repairedSteps
+        popUpsClosed = jevRun.popUpsClosed
     }
 }
 
@@ -87,6 +92,9 @@ struct DottieJevRunStats: Equatable {
     var userAnswers = 0
     /// A question job answered from the screen's words, not handed over.
     var answeredFromScreen = false
+    /// Saved steps Jev got past so the rest could go on, and pop-ups put away.
+    var repairedSteps = 0
+    var popUpsClosed = 0
 
     mutating func noteStuck(_ reason: DottieJevStuckReason) {
         stuckReasons[reason, default: 0] += 1
@@ -130,7 +138,10 @@ enum DottieAppMemoryTrial {
     /// line is public).
     static func memoryUseText(_ report: DottieJobReport) -> String {
         if report.memoryArm == "off" { return "off" }
-        if report.savedTaskSteps > 0 { return "saved task, \(report.replayedSteps) of \(report.savedTaskSteps) steps from memory" }
+        if report.savedTaskSteps > 0 {
+            let repairedSteps = report.repairedSteps ?? 0
+            return "saved task, \(report.replayedSteps) of \(report.savedTaskSteps) steps from memory" + (repairedSteps > 0 ? ", \(repairedSteps) repaired" : "")
+        }
         if report.memoryClicks > 0 { return "\(report.memoryClicks) remembered click\(report.memoryClicks == 1 ? "" : "s")" }
         return "nothing"
     }

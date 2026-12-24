@@ -1141,6 +1141,17 @@ enum DottieJevDriver {
         var failedSignaturesThisRound = Set<String>()
         var failedStepChecksInARow = 0
         var hostsOpenedByThisJob = Set<String>()
+        // Safe runs (DottieScriptCheck): the names on the screen, what a
+        // recorded step brought onto it, a saved step that did nothing, the
+        // pop-ups put away this round, what was typed on this page, and the
+        // question the user already said yes to.
+        var currentScreenNames = DottieScreenNames.empty
+        var namesBeforeRecordedMove: DottieScreenNames?
+        var earlierLookOfRecordedMove: DottieScriptLook?
+        var savedStepChangedNothing = false
+        var pressedPopUpButtons = Set<String>()
+        var typedOnThisPage: [String] = []
+        var approvedPressQuestion: String?
         // However this ends (finished, handed over, stopped), a held button is let go.
         defer { DottieMouseHold.releaseNow(reason: "the Jev part of the job ended") }
         defer {
@@ -1173,16 +1184,22 @@ enum DottieJevDriver {
         func noteDone(_ move: DottieJevDriverPlan.Move) {
             movesSoFar.append(move.summary)
             jobMemory.noteMove(move.summary)
+            switch move {
+            case .typeIntoField(_, _, _, let typedText, _), .typeText(let typedText, _): typedOnThisPage.append(typedText)
+            default: break
+            }
         }
 
         /// A move made on the page `context` shows, kept as a step of the
         /// task (round 1 only: later rounds repeat it).
-        func record(_ move: DottieJevDriverPlan.Move, context: DottieReplayContext) {
+        func record(_ move: DottieJevDriverPlan.Move, context: DottieReplayContext, earlierLook: DottieScriptLook? = nil) {
             guard jobMemory.currentRound == 1, movesBeforeJev == 0, let bundleIdentifier = context.appBundleIdentifier,
                   let step = DottieAppTaskPlan.step(from: move, pageTitle: context.windowTitle ?? "", requestText: taskText) else { return }
             recording.note(step, placeKey: DottieAppTaskPlan.placeKey(siteHost: context.siteHost, bundleIdentifier: bundleIdentifier),
                            placeName: context.siteHost ?? context.appName ?? bundleIdentifier, bundleIdentifier: bundleIdentifier)
             lastRecordedMoveSignature = move.signature
+            namesBeforeRecordedMove = DottieScriptCheckPlan.leavesALook(step.kind) ? currentScreenNames : nil
+            earlierLookOfRecordedMove = earlierLook
         }
 
         /// The saved steps stopped fitting: Jev carries on with a note.
@@ -1199,6 +1216,102 @@ enum DottieJevDriver {
             pathProblem = problem
             knownHowTo += "\n" + activeReplay.noteForJev(reason: reason)
             DottieLog.notice("🗂️ A saved task stopped fitting the screen at step \(public: problem.stepNumber); Jev carries on")
+        }
+
+        /// One saved step didn't fit: Jev gets past it, then the saved steps
+        /// go on. Out of repairs, Jev does the rest.
+        func repairSavedTask(_ problem: DottieAppTaskProblem, reason: String, redoesLastStep: Bool) {
+            guard var activeReplay = pathReplay else { return }
+            if redoesLastStep { activeReplay.stepBack() }
+            guard activeReplay.beginRepair(namesOnScreen: currentScreenNames) else {
+                dropSavedTask(problem, reason: reason)
+                return
+            }
+            pathReplay = activeReplay
+            runStats.repairedSteps += 1
+            if !pathReplayIsRoundRecipe { pathProblem = pathProblem ?? problem }
+            knownHowTo += "\n" + activeReplay.noteForRepair(reason: reason)
+            DottieLog.notice("🗂️ Step \(public: problem.stepNumber) of a saved task didn't fit; Jev gets past it and the saved steps go on")
+        }
+
+        /// Puts away a pop-up that got in a saved task's way. False when
+        /// there's none Dottie may close by herself.
+        func closePopUp(
+            controls: [DottieJevDriverPlan.ScreenControl], texts: [DottieJevDriverPlan.ScreenText],
+            screen: DottieDisplayCapture.Screenshot, screenKey: [UInt8], stepNumber: Int
+        ) async -> Bool {
+            guard let activeReplay = pathReplay,
+                  let closingMove = DottieScriptCheckPlan.popUpButton(controls: controls, texts: texts, taskSteps: activeReplay.task.steps,
+                                                                       alreadyPressed: pressedPopUpButtons) else { return false }
+            switch closingMove {
+            case .click(let label, _, _), .clickControl(let label, _, _, _): pressedPopUpButtons.insert(DottieAppMemoryPlan.comparableWords(label))
+            default: return false
+            }
+            actions.progress(stepNumber, "closing a pop-up")
+            DottieLog.notice("🗂️ A pop-up was in a saved task's way; closing it")
+            await perform(closingMove, screen: screen, stepNumber: stepNumber, taskText: taskText, movesSoFar: movesSoFar, actions: actions,
+                          frontSiteHost: nil, hostsOpenedByThisJob: hostsOpenedByThisJob)
+            noteDone(closingMove)
+            runStats.popUpsClosed += 1
+            lastMove = closingMove
+            previousScreenThumbnail = screenKey
+            lastMoveSignature = closingMove.signature
+            await waitForScreenToSettle(opensSomethingNew: false)
+            return true
+        }
+
+        enum PressAnswer {
+            case press(DottieJevDriverPlan.Move)
+            /// The user said yes or which row: look at the screen again first.
+            case lookAgain
+        }
+
+        /// The right person has to be on the screen before a saved step
+        /// saves, sends or deletes something for them, and a row is only
+        /// clicked when it's clear whose it is (DottieScriptRecordCheck).
+        func checkPress(
+            _ savedMove: DottieJevDriverPlan.Move, replay activeReplay: DottieAppTaskPathReplay,
+            texts: [DottieJevDriverPlan.ScreenText], stepNumber: Int
+        ) async -> PressAnswer {
+            let listItem = listItems.flatMap { $0.items.indices.contains(jobMemory.currentRound - 1) ? $0.items[jobMemory.currentRound - 1] : nil }
+            let comingTexts = activeReplay.task.steps.dropFirst(activeReplay.nextStepIndex + 1).flatMap { step in
+                [step.label, DottieAppTaskPlan.textToType(for: step, recordedForRequest: activeReplay.task.stepsRecordedFor, newRequest: taskText) ?? ""]
+            }
+            let pressCheck = DottieScriptRecordCheck.pressCheck(
+                savedMove, people: DottieScriptRecordCheck.people(in: taskText, listItem: listItem), requestText: listItem ?? taskText,
+                texts: texts, typedOnThisPage: typedOnThisPage, movesSoFar: jobMemory.movesThisRound, comingTexts: comingTexts
+            )
+            switch pressCheck {
+            case .goAhead(let checkedMove):
+                return .press(checkedMove)
+            case .askFirst(let question, let person):
+                if approvedPressQuestion == question {
+                    approvedPressQuestion = nil
+                    return .press(savedMove)
+                }
+                DottieLog.notice("🗂️ A saved step would press a final button on a page that may not be the right person's; asking first")
+                questionsLeft = max(0, questionsLeft - 1)
+                runStats.userQuestions += 1
+                let answer = await actions.askUser(question, stepNumber)
+                if let answer, DottieScriptRecordCheck.saysYes(answer) {
+                    runStats.userAnswers += 1
+                    approvedPressQuestion = question
+                    return .lookAgain
+                }
+                if let answer { userAnswerNotes.append(DottieJevBossPlan.userAnswerNote(question: question, answer: answer)) }
+                knownHowTo += "\nThe page in front isn't \(person)'s as far as Dottie can tell. Don't save, send or delete anything until the screen shows \(person)."
+                dropSavedTask(activeReplay.problemWithCurrentStep("the page wasn't \(person)'s", now: Date()), reason: "the page in front isn't \(person)'s")
+                return .lookAgain
+            case .askWhichRow(let question, let person):
+                if await askTheUser(question, stepNumber: stepNumber) {
+                    // Jev picks the row the user meant; the saved steps go on after it.
+                    pathReplay?.jevIsDoingStep = true
+                } else {
+                    knownHowTo += "\nSeveral rows say \(person): only pick one when its details fit what the user asked for."
+                    dropSavedTask(activeReplay.problemWithCurrentStep("several rows said \(person)", now: Date()), reason: "several rows say \(person)")
+                }
+                return .lookAgain
+            }
         }
 
         /// The next round of a repeated job starts on round 1's own steps,
@@ -1375,10 +1488,8 @@ enum DottieJevDriver {
                     recording.dropLastStep()
                     lastRecordedMoveSignature = nil
                 }
-                if lastMoveCameFromSavedTask, let activeReplay = pathReplay {
-                    dropSavedTask(activeReplay.problemWithStepJustDone("it changed nothing on the screen", now: Date()),
-                                  reason: "its last step changed nothing on the screen")
-                }
+                // Looked into below, once the screen's words are read.
+                if lastMoveCameFromSavedTask { savedStepChangedNothing = true }
             }
             lastMoveCameFromSavedTask = false
             if lastMoveSignature != nil {
@@ -1457,6 +1568,20 @@ enum DottieJevDriver {
                     DottieAppPage.Control(label: $0.label, kind: $0.kind, centerX: $0.centerX, centerY: $0.centerY)
                 })
             }
+            let namesBeforeLastMove = currentScreenNames
+            currentScreenNames = DottieScreenNames(controls: screenControls, texts: allScreenTexts)
+            if let earlierNames = namesBeforeRecordedMove {
+                if lastRecordedMoveSignature != nil, !lastMoveChangedNothing {
+                    let newestLook = DottieScriptCheckPlan.look(before: earlierNames, after: currentScreenNames, requestText: taskText)
+                    recording.setLookOfLastStep(DottieScriptCheckPlan.merged(earlier: earlierLookOfRecordedMove, newest: newestLook))
+                }
+                namesBeforeRecordedMove = nil
+            }
+            // A click that brought another page: what was typed before it isn't on this one.
+            if lastMoveWasAClick, !typedOnThisPage.isEmpty,
+               DottieScriptCheckPlan.isAnotherPage(before: namesBeforeLastMove, after: currentScreenNames) {
+                typedOnThisPage = []
+            }
             let knownPage = usesAppMemory ? frontPage.flatMap(appMemory.knownPage(for:)) : nil
             let screenTexts = DottieJevDriverPlan.clickableTexts(from: allScreenTexts, taskText: taskText)
             // Wait for the written text once a text box is on screen or
@@ -1476,15 +1601,68 @@ enum DottieJevDriver {
                 }
             }
 
+            // The saved step just done is checked before the next one: did it
+            // do anything, and did it lead where it did before? If not, a
+            // pop-up is put away or Jev gets past that one step.
+            let lastSavedStepChangedNothing = savedStepChangedNothing
+            savedStepChangedNothing = false
+            if heldMouse == nil, var checkedReplay = pathReplay, !checkedReplay.jevIsDoingStep {
+                if checkedReplay.isRepairing {
+                    if checkedReplay.resumeIfBack(on: currentScreenNames, lastMoveWorked: !lastMoveChangedNothing) {
+                        pathReplay = checkedReplay
+                        DottieLog.notice("🗂️ Past the step that didn't fit; the saved steps go on")
+                    } else if checkedReplay.repairIsSpent {
+                        dropSavedTask(checkedReplay.problemWithCurrentStep("Dottie couldn't get past it in a few moves", now: Date()),
+                                      reason: "one of its steps no longer works")
+                    }
+                } else if lastSavedStepChangedNothing || checkedReplay.pageIsWrong(on: currentScreenNames) {
+                    if !lastSavedStepChangedNothing, !checkedReplay.missedOnce {
+                        // The page may still be loading: one more look first.
+                        checkedReplay.missedOnce = true
+                        pathReplay = checkedReplay
+                        previousScreenThumbnail = nil
+                        lastMoveSignature = nil
+                        lastMove = nil
+                        await waitForScreenToSettle(maximumSeconds: 1.5)
+                        continue
+                    }
+                    if await closePopUp(controls: screenControls, texts: allScreenTexts, screen: screen, screenKey: screenKey, stepNumber: stepNumber) {
+                        if lastSavedStepChangedNothing { checkedReplay.stepBack() }
+                        checkedReplay.missedOnce = false
+                        pathReplay = checkedReplay
+                        continue
+                    }
+                    let whatHappened = lastSavedStepChangedNothing ? "it changed nothing on the screen" : "it led to another page than before"
+                    // "Save" that led somewhere else may have saved: never pressed again for that.
+                    let mayHaveBeenFinal = checkedReplay.stepJustDone.map { DottieScriptRecordCheck.isFinalButton($0.label) } ?? false
+                    repairSavedTask(checkedReplay.problemWithStepJustDone(whatHappened, now: Date()), reason: whatHappened,
+                                    redoesLastStep: lastSavedStepChangedNothing || !mayHaveBeenFinal)
+                    if mayHaveBeenFinal {
+                        knownHowTo += "\nIt may have worked all the same: look for what it made or saved before pressing it again."
+                    }
+                } else {
+                    checkedReplay.pageWasChecked()
+                    pathReplay = checkedReplay
+                }
+            }
+
             // A saved task: its next step is done straight away while it fits
-            // this screen; where it doesn't, Jev carries on with a note.
-            if heldMouse == nil, var activeReplay = pathReplay, !activeReplay.jevIsDoingStep, let savedStep = activeReplay.currentStep {
+            // this screen; where it doesn't, Jev gets past it.
+            if heldMouse == nil, var activeReplay = pathReplay, !activeReplay.jevIsDoingStep, !activeReplay.isRepairing,
+               let savedStep = activeReplay.currentStep {
                 switch DottieAppTaskPlan.replayStep(
                     savedStep, recordedForRequest: activeReplay.task.stepsRecordedFor, newRequest: taskText,
                     screenTexts: allScreenTexts, screenControls: screenControls,
                     frontSiteHost: stepContext.siteHost, frontAppName: stepContext.appName
                 ) {
-                case .move(let savedMove):
+                case .move(let fittingMove):
+                    guard case .press(let savedMove) = await checkPress(fittingMove, replay: activeReplay, texts: allScreenTexts, stepNumber: stepNumber) else {
+                        // Someone was asked: the screen may have changed meanwhile.
+                        previousScreenThumbnail = nil
+                        lastMoveSignature = nil
+                        lastMove = nil
+                        continue
+                    }
                     let savedMoveTypes: Bool
                     switch savedMove {
                     case .typeText, .typeIntoField: savedMoveTypes = true
@@ -1496,7 +1674,7 @@ enum DottieJevDriver {
                                       reason: "a password box was selected")
                         break
                     }
-                    activeReplay.advance()
+                    activeReplay.advance(leavesPageToCheck: true)
                     pathReplay = activeReplay
                     runStats.replayedSteps += 1
                     if pathReplayIsRoundRecipe {
@@ -1517,7 +1695,7 @@ enum DottieJevDriver {
                     }
                     if let openedHost = DottieJevDriverPlan.openedHost(of: savedMove) { hostsOpenedByThisJob.insert(openedHost) }
                     noteDone(savedMove)
-                    record(savedMove, context: stepContext)
+                    record(savedMove, context: stepContext, earlierLook: savedStep.look)
                     lastMove = savedMove
                     lastMoveCameFromSavedTask = true
                     previousScreenThumbnail = screenKey
@@ -1548,8 +1726,13 @@ enum DottieJevDriver {
                         await waitForScreenToSettle(maximumSeconds: 1.5)
                         continue
                     }
-                    dropSavedTask(activeReplay.problemWithCurrentStep("it wasn't on the screen (on \"\(stepContext.windowTitle ?? "the page")\")", now: Date()),
-                                  reason: "its next step (\(DottieAppTaskPlan.stepLine(savedStep))) wasn't on the screen")
+                    if await closePopUp(controls: screenControls, texts: allScreenTexts, screen: screen, screenKey: screenKey, stepNumber: stepNumber) {
+                        activeReplay.missedOnce = false
+                        pathReplay = activeReplay
+                        continue
+                    }
+                    repairSavedTask(activeReplay.problemWithCurrentStep("it wasn't on the screen (on \"\(stepContext.windowTitle ?? "the page")\")", now: Date()),
+                                    reason: "what it needs isn't on the screen", redoesLastStep: false)
                 }
             }
 
@@ -1572,6 +1755,7 @@ enum DottieJevDriver {
                               frontSiteHost: nil, hostsOpenedByThisJob: hostsOpenedByThisJob)
                 noteDone(move)
                 record(move, context: stepContext)
+                pathReplay?.noteRepairMove(wasTheStep: false)
                 lastMove = move
                 previousScreenThumbnail = screenKey
                 lastMoveSignature = move.signature
@@ -1843,6 +2027,11 @@ enum DottieJevDriver {
                 // long job that stops later still teaches Dottie the task.
                 if jobMemory.currentRound == 1 { keepFinishedTask() }
                 jobMemory.finishRound()
+                DottieScriptRuns.shared.noteRound(jobMemory.currentRound, request: taskText)
+                savedStepChangedNothing = false
+                pressedPopUpButtons = []
+                typedOnThisPage = []
+                approvedPressQuestion = nil
                 advisor.startRound()
                 startRoundFromRoundOne()
                 startRoundWords()
@@ -1938,9 +2127,12 @@ enum DottieJevDriver {
                         advancedReplay.advance()
                         pathReplay = advancedReplay
                     } else {
-                        dropSavedTask(activeReplay.problemWithCurrentStep("Dottie did something else instead: \(move.summary)", now: Date()),
-                                      reason: "Dottie did something else at that step")
+                        repairSavedTask(activeReplay.problemWithCurrentStep("Dottie did something else instead: \(move.summary)", now: Date()),
+                                        reason: "Dottie did something else at that step", redoesLastStep: false)
+                        pathReplay?.noteRepairMove(wasTheStep: false)
                     }
+                } else if let activeReplay = pathReplay, activeReplay.isRepairing, let savedStep = activeReplay.currentStep {
+                    pathReplay?.noteRepairMove(wasTheStep: DottieAppTaskPathReplay.jevMoveIsTheStep(move, step: savedStep, requestText: taskText))
                 }
                 previousScreenThumbnail = screenKey
                 lastMoveSignature = move.signature

@@ -53,6 +53,10 @@ struct DottieAppTaskStep: Codable, Equatable {
     let pressesReturn: Bool
     /// The window title it was done on.
     let pageTitle: String
+    /// What it brought onto the screen, looked for when it's done again
+    /// (DottieScriptCheck). Nil for steps kept before, and steps that stay
+    /// on their page.
+    var look: DottieScriptLook? = nil
 }
 
 /// Something that went wrong on a named task, and what worked instead.
@@ -126,6 +130,12 @@ struct DottieAppTaskRecording: Equatable {
         bundleIdentifiersByPlace[placeKey] = bundleIdentifier
     }
 
+    /// What the last step brought onto the screen.
+    mutating func setLookOfLastStep(_ look: DottieScriptLook?) {
+        guard let lastIndex = steps.indices.last else { return }
+        steps[lastIndex].look = look
+    }
+
     /// The last step changed nothing or Jev's check said it failed.
     mutating func dropLastStep() {
         guard !steps.isEmpty else { return }
@@ -155,6 +165,24 @@ struct DottieAppTaskPathReplay: Equatable {
     /// Jev is doing the current step; the saved steps go on when Jev's
     /// move is that step.
     var jevIsDoingStep = false
+    /// The step just done should have brought a page: looked for first.
+    private(set) var awaitsPageCheck = false
+
+    /// Jev getting past a step that didn't fit, a few moves at most; the
+    /// saved steps go on once the screen is where the step should have led.
+    struct Repair: Equatable {
+        let namesAtStart: Set<String>
+        var movesMade = 0
+        var lastMoveWasTheStep = false
+    }
+
+    private(set) var repair: Repair?
+    private(set) var repairsLeft = maximumRepairs
+
+    static let maximumRepairs = 3
+    static let maximumMovesPerRepair = 4
+    /// How many steps ahead Jev may have come while getting past one.
+    private static let stepsLookedAhead = 4
 
     init(task: DottieAppTask) {
         self.task = task
@@ -163,10 +191,108 @@ struct DottieAppTaskPathReplay: Equatable {
     var isDone: Bool { nextStepIndex >= task.steps.count }
     var currentStep: DottieAppTaskStep? { isDone ? nil : task.steps[nextStepIndex] }
 
-    mutating func advance() {
+    /// `leavesPageToCheck` is false for a step that was already done.
+    mutating func advance(leavesPageToCheck: Bool = false) {
+        awaitsPageCheck = leavesPageToCheck && currentStep?.look != nil
         nextStepIndex += 1
         missedOnce = false
         jevIsDoingStep = false
+    }
+
+    // MARK: Safe runs (DottieScriptCheck)
+
+    /// Whether the step just done led to another page than it did before.
+    func pageIsWrong(on screenNames: DottieScreenNames) -> Bool {
+        guard awaitsPageCheck, nextStepIndex > 0 else { return false }
+        let verdict = DottieScriptCheckPlan.verdict(expected: task.steps[nextStepIndex - 1].look, screenNames: screenNames,
+                                                    nextTargetIsShown: isTargetShown(ofStepAt: nextStepIndex, keysOnScreen: screenNames.keys) ?? true)
+        return verdict == .wrong
+    }
+
+    mutating func pageWasChecked() {
+        guard awaitsPageCheck else { return }
+        awaitsPageCheck = false
+        missedOnce = false
+    }
+
+    var stepJustDone: DottieAppTaskStep? {
+        nextStepIndex > 0 && task.steps.indices.contains(nextStepIndex - 1) ? task.steps[nextStepIndex - 1] : nil
+    }
+
+    /// The step just done didn't work: it's the next one again.
+    mutating func stepBack() {
+        nextStepIndex = max(0, nextStepIndex - 1)
+        awaitsPageCheck = false
+        missedOnce = false
+        jevIsDoingStep = false
+    }
+
+    /// False when Jev already helped as often as it may.
+    mutating func beginRepair(namesOnScreen: DottieScreenNames) -> Bool {
+        guard repairsLeft > 0, !isDone else { return false }
+        repairsLeft -= 1
+        repair = Repair(namesAtStart: namesOnScreen.keys)
+        awaitsPageCheck = false
+        missedOnce = false
+        jevIsDoingStep = false
+        return true
+    }
+
+    var isRepairing: Bool { repair != nil }
+    var repairIsSpent: Bool { (repair?.movesMade ?? 0) >= Self.maximumMovesPerRepair }
+
+    mutating func noteRepairMove(wasTheStep: Bool) {
+        repair?.movesMade += 1
+        repair?.lastMoveWasTheStep = wasTheStep
+    }
+
+    /// Goes on with the saved steps once Jev's moves got the screen past
+    /// the step that didn't fit. The nearest step that fits wins, so none
+    /// is left out.
+    mutating func resumeIfBack(on screenNames: DottieScreenNames, lastMoveWorked: Bool) -> Bool {
+        guard let repair, repair.movesMade > 0, lastMoveWorked, !isDone else { return false }
+        for stepIndex in nextStepIndex..<min(nextStepIndex + Self.stepsLookedAhead, task.steps.count) {
+            guard let look = task.steps[stepIndex].look, look.appeared.count >= DottieScriptCheckPlan.minimumNames else { continue }
+            if DottieScriptCheckPlan.shownShare(of: look, on: screenNames) >= DottieScriptCheckPlan.resumeShare,
+               DottieScriptCheckPlan.shownShare(of: look, keysOnScreen: repair.namesAtStart) < DottieScriptCheckPlan.resumeShare {
+                resume(at: stepIndex + 1)
+                return true
+            }
+        }
+        // Without a look to go by: Jev did the step itself, or what the
+        // step after it needs has shown up.
+        let nextTargetShowedUp = isTargetShown(ofStepAt: nextStepIndex + 1, keysOnScreen: screenNames.keys) == true
+            && isTargetShown(ofStepAt: nextStepIndex + 1, keysOnScreen: repair.namesAtStart) == false
+        guard repair.lastMoveWasTheStep || nextTargetShowedUp else { return false }
+        resume(at: nextStepIndex + 1)
+        return true
+    }
+
+    private mutating func resume(at stepIndex: Int) {
+        nextStepIndex = stepIndex
+        repair = nil
+        missedOnce = false
+        jevIsDoingStep = false
+    }
+
+    /// Whether a step's target is on the screen, or nil for a step without one.
+    private func isTargetShown(ofStepAt stepIndex: Int, keysOnScreen: Set<String>) -> Bool? {
+        guard task.steps.indices.contains(stepIndex) else { return nil }
+        let step = task.steps[stepIndex]
+        switch step.kind {
+        case .click, .doubleClick, .rightClick, .typeIntoField, .hover:
+            let targetKey = DottieScreenNames.key(of: step.label)
+            return targetKey.isEmpty ? nil : keysOnScreen.contains(targetKey)
+        default:
+            return nil
+        }
+    }
+
+    /// What Jev is told while it gets past one step.
+    func noteForRepair(reason: String) -> String {
+        "Dottie is doing the saved task \"\(task.name)\" from memory. Step \(nextStepIndex + 1) of \(task.steps.count) "
+            + "(\(currentStep.map(DottieAppTaskPlan.stepLine) ?? "the last step")) didn't fit: \(reason). "
+            + "Get past just that step another way; the saved steps go on by themselves after it."
     }
 
     /// Whether this round types something whose words couldn't be placed.
@@ -184,7 +310,8 @@ struct DottieAppTaskPathReplay: Equatable {
                 .max { $0.score < $1.score }
             guard let closestBox else { return step }
             return DottieAppTaskStep(kind: step.kind, label: step.label, role: step.role, centerX: step.centerX, centerY: step.centerY,
-                                     text: closestBox.box.value, textCameFromRequest: false, pressesReturn: step.pressesReturn, pageTitle: step.pageTitle)
+                                     text: closestBox.box.value, textCameFromRequest: false, pressesReturn: step.pressesReturn, pageTitle: step.pageTitle,
+                                     look: step.look)
         }
     }
 
@@ -391,7 +518,10 @@ enum DottieAppTaskPlan {
             if step.kind == .typeIntoField && typedText == nil { return .jevTakesIt }
             // No label: a later round's click whose words couldn't be placed (DottieRoundReplayPlan).
             if step.kind != .typeIntoField && step.label.isEmpty { return .jevTakesIt }
-            guard let target = DottieLooseLabels.bestMatch(forLabel: step.label, role: step.role,
+            let label = labelToFind(for: step, recordedForRequest: oldRequest, newRequest: newRequest)
+            // Another person's row, and the new request doesn't say whose at that spot.
+            if step.kind != .typeIntoField && label.isEmpty { return .jevTakesIt }
+            guard let target = DottieLooseLabels.bestMatch(forLabel: label, role: step.role,
                                                            centerX: step.centerX, centerY: step.centerY, among: candidates) else {
                 return .notOnScreen
             }
@@ -448,6 +578,21 @@ enum DottieAppTaskPlan {
 
     private static func withoutWWW(_ host: String) -> String {
         host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
+    }
+
+    /// What a step clicks this time. A click on the old request's own words
+    /// ("Jane Doe" in a list) goes to the new request's at the same spot; a
+    /// person's name with nothing at that spot is empty, never the old person.
+    static func labelToFind(for step: DottieAppTaskStep, recordedForRequest oldRequest: String, newRequest: String) -> String {
+        guard step.kind != .typeIntoField, step.label.count >= 2, oldRequest != newRequest,
+              textCameFromRequest(step.label, requestText: oldRequest),
+              !textCameFromRequest(step.label, requestText: newRequest) else { return step.label }
+        if let slotText = slotValue(oldRequest: oldRequest, oldText: step.label, newRequest: newRequest) { return slotText }
+        // A button can share a word with the old request ("Patient"), so a
+        // looser match is only tried for a person's name.
+        let isAPerson = DottieScriptRecordCheck.people(in: oldRequest).contains { DottieScriptRecordCheck.holdsName($0, in: [step.label]) }
+        guard isAPerson else { return step.label }
+        return sameSpotWords(oldRequest: oldRequest, oldText: step.label, newRequest: newRequest) ?? ""
     }
 
     /// The text a typing step types this time: its own text, or for the
@@ -790,6 +935,11 @@ final class DottieAppTasks: ObservableObject {
         let jevGuideText: String
 
         static let nothing = JobStartKnowledge(task: nil, taskToReplay: nil, taskText: "", cardText: "", jevGuideText: "")
+
+        /// The same, for a job that carries on halfway: the saved steps start at the top.
+        var withoutReplay: JobStartKnowledge {
+            JobStartKnowledge(task: task, taskToReplay: nil, taskText: taskText, cardText: cardText, jevGuideText: jevGuideText)
+        }
 
         /// Everything, for the advisor and the step model.
         var fullText: String {

@@ -444,4 +444,23 @@ struct SpeedCheckTests {
 
         #expect(median < 200, "1,000 checks took \(median) ms")
     }
+
+    @Test func checkingASavedStepOnABusyScreenStaysQuick() {
+        let screenTexts = (0..<400).map { textNumber in
+            DottieJevDriverPlan.ScreenText(text: "Patient row \(textNumber) Smith 04/05/1990", centerX: 100, centerY: Double(textNumber) * 2.5)
+        }
+        let look = DottieScriptLook(appeared: ["First Name", "Last Name", "DOB"], timesSeen: 2)
+        let request = "add a note to Jane Doe's chart, born 02/03/1985"
+
+        let median = medianMilliseconds {
+            let screenNames = DottieScreenNames(controls: [], texts: screenTexts)
+            _ = DottieScriptCheckPlan.verdict(expected: look, screenNames: screenNames, nextTargetIsShown: false)
+            _ = DottieScriptRecordCheck.pressCheck(
+                .click(label: "Save", centerX: 500, centerY: 900), people: DottieScriptRecordCheck.people(in: request), requestText: request,
+                texts: screenTexts, typedOnThisPage: [], movesSoFar: [], comingTexts: []
+            )
+        }
+
+        #expect(median < 500, "checking a 400-text screen took \(median) ms")
+    }
 }

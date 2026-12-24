@@ -219,7 +219,7 @@ enum DottieRoundReplayPlan {
     private static func copy(of step: DottieAppTaskStep, label: String, text: String?) -> DottieAppTaskStep {
         // The words are already round k's: nothing left to swap in from the request.
         DottieAppTaskStep(kind: step.kind, label: label, role: step.role, centerX: step.centerX, centerY: step.centerY,
-                          text: text, textCameFromRequest: false, pressesReturn: step.pressesReturn, pageTitle: step.pageTitle)
+                          text: text, textCameFromRequest: false, pressesReturn: step.pressesReturn, pageTitle: step.pageTitle, look: step.look)
     }
 
     /// Round k as a task the saved-task replay can do step by step, or nil
