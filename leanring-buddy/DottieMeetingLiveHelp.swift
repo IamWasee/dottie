@@ -488,6 +488,8 @@ final class MeetingLiveSpeechSide {
 
     /// What someone finished saying, at the pause after it.
     var onSpeechEnded: ((String) -> Void)?
+    /// What's been heard of it so far, each time that changes.
+    var onPartialText: ((String) -> Void)?
     private(set) var partialText = ""
 
     /// Apple stops a recognition after about a minute, so a long speech is
@@ -569,6 +571,7 @@ final class MeetingLiveSpeechSide {
                     if !recognizedText.isEmpty && recognizedText != self.partialText {
                         self.partialText = recognizedText
                         self.partialTextChangedAt = Date()
+                        self.onPartialText?(recognizedText)
                     }
                     // The recognizer gave up (an error, or its own limit):
                     // keep what it heard and listen again.

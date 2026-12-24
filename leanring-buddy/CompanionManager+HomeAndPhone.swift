@@ -297,6 +297,10 @@ extension CompanionManager {
         DottieWatchAndLearn.shared.onStatus = { [weak self] title, text in
             self?.notchPresenter.showAgentUpdate(title: title, text: text)
         }
+        DottieWatchAndLearn.shared.isDottieSpeaking = { [weak self] in self?.isAnySpeechPlaying ?? false }
+        DottieWatchAndLearn.shared.onPointedAt = { [weak self] pointedFrame in
+            self?.drawingOverlayManager.add(DottieDrawing(shape: .box, targetRect: pointedFrame, note: nil))
+        }
         phoneBridge.onAwayCommand = { isAway in
             DottieAwayMode.shared.setAway(isAway, from: "phone")
         }

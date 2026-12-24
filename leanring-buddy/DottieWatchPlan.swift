@@ -107,6 +107,8 @@ enum DottieWatchPlan {
     /// Frames are kept on disk; past this many, every other one goes.
     static let maximumFramesKept = 300
     static let maximumActions = 1000
+    /// A lesson with more actions than this is understood in parts.
+    static let longLessonActions = 150
     /// Text calls for one watch, however long.
     static let maximumCalls = 6
     static let framesSentForOneJob = 10
@@ -139,7 +141,8 @@ enum DottieWatchPlan {
 
     /// What the voice is told as watching starts. The part after "note for
     /// the user:" is shown to the user as it is (DottieLearningPhrase).
-    static func startLine(length: WatchLength, isTour: Bool, onlyFramesReason: String?, looksMedical: Bool) -> String {
+    static func startLine(length: WatchLength, isTour: Bool, onlyFramesReason: String?, looksMedical: Bool,
+                          isLesson: Bool = false, cannotHearReason: String? = nil) -> String {
         var notes: [String] = []
         if length.wasCut, let requestedSeconds = length.requestedSeconds {
             notes.append("You asked for \(spokenDuration(requestedSeconds)); the longest watch is \(spokenDuration(maximumSeconds)).")
@@ -147,7 +150,14 @@ enum DottieWatchPlan {
         if let onlyFramesReason {
             notes.append("Only the screen is being watched, not clicks or typing: \(onlyFramesReason).")
         }
-        if isTour {
+        if isLesson {
+            if let cannotHearReason {
+                notes.append("I can see what you do but not hear you: \(cannotHearReason). Type lines starting with NOTE: to explain instead.")
+            } else {
+                notes.append("Point at things with the mouse and tell me what they're for.")
+            }
+            notes.append("Say \u{201C}done teaching\u{201D} when you're finished.")
+        } else if isTour {
             notes.append("Say \u{201C}done\u{201D} when the tour is over. Lines typed starting with NOTE: are read as explanations.")
         }
         if looksMedical {
@@ -400,6 +410,8 @@ enum DottieWatchPlan {
         var worksFor: String
         var pages: [DottieWatchedHowToPage]
         var tasks: [WatchedTask]
+        /// What a lesson left unclear (DottieTeachPlan).
+        var questions: [String] = []
     }
 
     /// The model's JSON answer, or nil when it named nothing.
@@ -423,7 +435,7 @@ enum DottieWatchPlan {
         return Understanding(name: name, app: text("app", in: object, limit: 60), summary: text("summary", in: object, limit: 300),
                              goal: text("goal", in: object, limit: 300), method: texts("method", in: object),
                              interfaceNotes: texts("interface_notes", in: object), worksFor: text("works_for", in: object, limit: 300),
-                             pages: pages, tasks: tasks)
+                             pages: pages, tasks: tasks, questions: Array(texts("questions", in: object).prefix(DottieTeachPlan.maximumQuestions)))
     }
 
     private static func text(_ key: String, in dictionary: [String: Any], limit: Int) -> String {
@@ -451,6 +463,7 @@ enum DottieWatchPlan {
                 merged.pages.append(page)
             }
             merged.tasks += part.tasks
+            merged.questions += part.questions
         }
         merged.summary = String(merged.summary.prefix(600))
         merged.method = Array(merged.method.prefix(16))
@@ -594,6 +607,13 @@ enum DottieWatchPlan {
             var task = tasks[sameIndex]
             for request in watchedTask.exampleRequests { task.exampleRequests = DottieAppTaskPlan.keptExamples(task.exampleRequests, adding: request) }
             task.places = Array(Set(task.places).union(watchedTask.places)).sorted()
+            if let taughtSteps = watchedTask.taughtSteps {
+                // A new lesson always wins, and has to work once again.
+                task.taughtSteps = taughtSteps
+                task.taughtFor = watchedTask.taughtFor
+                task.timesRun = 0
+                task.timesSucceeded = 0
+            }
             if task.timesSucceeded == 0 {
                 task.steps = watchedTask.steps
                 task.stepsRecordedFor = watchedTask.stepsRecordedFor

@@ -187,6 +187,8 @@ final class DottieSmartReplayRecorder {
         let label: String?
         /// "the button \"Search\"", or where it was when it has no name.
         let description: String
+        /// Where it is, in Accessibility's coordinates.
+        var axFrame: CGRect?
     }
 
     private(set) var isRecording = false
@@ -214,15 +216,20 @@ final class DottieSmartReplayRecorder {
     private var hoverTracker = DottieWatchHoverTracker()
     /// What the pointer rested on last, waiting for a click elsewhere.
     private var restedElement: (rest: DottieWatchHoverTracker.Rest, element: PointedElement, position: (centerX: Double, centerY: Double)?)?
+    /// A lesson: everything the pointer rested on, for "this" and "here".
+    private(set) var pointedSpotLog = DottiePointedSpotLog()
+    private var keepsPointedSpots = false
     private static let describingModel = DottieModelPicker.normalModelName
     private static let maximumActionLines = DottieWatchPlan.maximumActions
     private static let pointerSampleSeconds = 0.3
 
-    func start(kind: DottieSmartReplay.Kind, isTour: Bool = false) -> Bool {
+    func start(kind: DottieSmartReplay.Kind, isTour: Bool = false, keepsPointedSpots: Bool = false) -> Bool {
         guard !isRecording else { return false }
         guard AXIsProcessTrusted() else { return false }
         recordingKind = kind
         self.isTour = isTour
+        self.keepsPointedSpots = keepsPointedSpots
+        pointedSpotLog = DottiePointedSpotLog()
         actionLines = []
         watchedActions = []
         droppedActionCount = 0
@@ -405,8 +412,30 @@ final class DottieSmartReplayRecorder {
     private func samplePointer() {
         guard isRecording, !isDottieInFront else { return }
         let mouseLocation = NSEvent.mouseLocation
+        if keepsPointedSpots { notePointedSpot(at: mouseLocation) }
         guard let rest = hoverTracker.notePointer(pointX: Double(mouseLocation.x), pointY: Double(mouseLocation.y), at: secondsSinceStart) else { return }
         restedElement = (rest, Self.readElementUnderPointer(), Self.screenPosition(of: mouseLocation))
+    }
+
+    /// What the user points at while talking, read once per rest.
+    private func notePointedSpot(at mouseLocation: CGPoint) {
+        guard pointedSpotLog.note(pointX: Double(mouseLocation.x), pointY: Double(mouseLocation.y), at: secondsSinceStart) else { return }
+        let element = Self.readElementUnderPointer()
+        let position = Self.screenPosition(of: mouseLocation)
+        let context = lastContext
+        let label = element.label ?? ""
+        pointedSpotLog.add(DottiePointedSpot(
+            label: DottieWatchPlan.looksPrivate(fieldLabel: nil, value: label) ? "" : label, role: element.role,
+            centerX: position?.centerX, centerY: position?.centerY,
+            frame: element.axFrame.map { axFrame in
+                let bottomLeft = DottieAX.appKitPoint(fromAX: CGPoint(x: axFrame.minX, y: axFrame.maxY))
+                return CGRect(origin: bottomLeft, size: axFrame.size)
+            },
+            pageTitle: context?.windowTitle ?? "",
+            placeKey: context?.appBundleIdentifier.map { DottieAppTaskPlan.placeKey(siteHost: context?.siteHost, bundleIdentifier: $0) } ?? "",
+            placeName: context?.siteHost ?? context?.appName ?? "",
+            startSeconds: pointedSpotLog.currentRestStart, endSeconds: secondsSinceStart
+        ))
     }
 
     private func noteKey(_ event: NSEvent) {
@@ -508,7 +537,7 @@ final class DottieSmartReplayRecorder {
             ?? DottieAX.string(hitElement, kAXValueAttribute)?.trimmingCharacters(in: .whitespacesAndNewlines)
         if let label, !label.isEmpty {
             let shortLabel = String(label.prefix(80))
-            return PointedElement(role: role, label: shortLabel, description: "the \(role) \"\(shortLabel)\"")
+            return PointedElement(role: role, label: shortLabel, description: "the \(role) \"\(shortLabel)\"", axFrame: DottieAX.axFrame(describedElement))
         }
         if let window = DottieAX.enclosingWindow(of: hitElement), let windowFrame = DottieAX.axFrame(window), windowFrame.width > 0, windowFrame.height > 0 {
             let percentAcross = Int((axPoint.x - windowFrame.minX) / windowFrame.width * 100)

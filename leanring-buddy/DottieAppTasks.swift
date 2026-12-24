@@ -102,6 +102,13 @@ struct DottieAppTask: Codable, Equatable, Identifiable {
     /// The user explained it in words in Home → Admin (DottieAppNotes): its
     /// steps are tips until a job records real ones.
     var learnedFromNotes: Bool? = nil
+    /// The steps as the user taught them, and the request they were shown
+    /// for. Doing the task never changes these; only a new lesson does.
+    var taughtSteps: [DottieAppTaskStep]? = nil
+    var taughtFor: String? = nil
+
+    /// Taught, and not done by Dottie herself yet.
+    var isUntriedLesson: Bool { taughtSteps != nil && timesSucceeded == 0 }
 }
 
 /// The old paragraph on how one app or site works. No longer written: it's
@@ -681,6 +688,8 @@ enum DottieAppTaskPlan {
         guard !task.steps.isEmpty else { return false }
         // Shown by the user while Dottie watched: tried once before it has worked.
         if task.learnedByWatching == true && task.timesRun == 0 { return true }
+        // A lesson that failed once may only have met a pop-up: three tries.
+        if task.isUntriedLesson && task.timesRun < 3 { return true }
         guard task.timesSucceeded >= 1 else { return false }
         if task.timesRun >= 3 && Double(task.timesSucceeded) / Double(task.timesRun) < 0.5 { return false }
         return true
@@ -727,7 +736,11 @@ enum DottieAppTaskPlan {
         task.lastUsed = now
         task.exampleRequests = keptExamples(task.exampleRequests, adding: request)
         task.places = Array(Set(task.places).union(recording.places)).sorted()
-        if stepsFit {
+        if let taughtSteps = task.taughtSteps, pathProblem == nil || recordedSteps.count * 2 < taughtSteps.count {
+            // What the user taught stays; the run only adds what each step led to.
+            task.steps = withLooks(task.steps, from: recordedSteps)
+            if let pathProblem { task.problems = keptProblems(task.problems, adding: pathProblem) }
+        } else if stepsFit {
             if var pathProblem {
                 pathProblem.fix = fixText(recordedSteps: recordedSteps, fromStep: pathProblem.stepNumber)
                 task.problems = keptProblems(task.problems, adding: pathProblem)
@@ -748,7 +761,38 @@ enum DottieAppTaskPlan {
         task.lastUsed = now
         task.exampleRequests = keptExamples(task.exampleRequests, adding: request)
         if let problem { task.problems = keptProblems(task.problems, adding: problem) }
+        // A way Dottie worked out herself stopped working: back to what the user taught.
+        if let taughtSteps = task.taughtSteps, !isSameWay(task.steps, taughtSteps) {
+            task.steps = taughtSteps
+            task.stepsRecordedFor = task.taughtFor ?? task.stepsRecordedFor
+        }
         return task
+    }
+
+    // MARK: Taught by the user
+
+    static func taughtByUser(_ task: DottieAppTask) -> DottieAppTask {
+        var taughtTask = task
+        taughtTask.taughtSteps = task.steps
+        taughtTask.taughtFor = task.stepsRecordedFor
+        return taughtTask
+    }
+
+    private static func isSameWay(_ first: [DottieAppTaskStep], _ second: [DottieAppTaskStep]) -> Bool {
+        first.count == second.count && zip(first, second).allSatisfy { $0.kind == $1.kind && $0.label == $1.label }
+    }
+
+    /// The same steps, each with what it led to in the newest run.
+    static func withLooks(_ steps: [DottieAppTaskStep], from recordedSteps: [DottieAppTaskStep]) -> [DottieAppTaskStep] {
+        var remainingSteps = recordedSteps[...]
+        return steps.map { step in
+            guard let matchIndex = remainingSteps.firstIndex(where: { $0.kind == step.kind && DottieLooseLabels.similarity($0.label, step.label) >= DottieLooseLabels.sameControlScore }),
+                  let look = remainingSteps[matchIndex].look else { return step }
+            remainingSteps = remainingSteps[(matchIndex + 1)...]
+            var stepWithLook = step
+            stepWithLook.look = look
+            return stepWithLook
+        }
     }
 
     static func keptExamples(_ examples: [String], adding request: String) -> [String] {
@@ -1043,6 +1087,15 @@ final class DottieAppTasks: ObservableObject {
         cardsByPlace.removeValue(forKey: placeKey.lowercased())
         saveTasks()
         saveCards()
+    }
+
+    /// What the user answered about a lesson, kept with its tasks.
+    func addTip(_ tip: String, toTasksNamed taskNames: [String], places: [String]) {
+        let wantedNames = Set(taskNames.map { $0.lowercased() })
+        for index in tasks.indices where wantedNames.contains(tasks[index].name.lowercased()) && !Set(tasks[index].places).isDisjoint(with: places) {
+            tasks[index].tips = Array((tasks[index].tips + [tip]).suffix(6))
+        }
+        saveTasks()
     }
 
     func forget(taskID: UUID) {

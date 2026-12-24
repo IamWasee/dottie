@@ -89,6 +89,10 @@ final class DottieScreenTaskRunner {
     var onWillClick: (@MainActor (_ point: CGPoint, _ displayFrame: CGRect) async -> Void)?
 
     private(set) var currentTaskText: String?
+    /// The lesson this job does for the first time, until the user says yes
+    /// to its final button; and that button once they didn't.
+    private var untriedLessonName: String?
+    private var refusedFinalButton: String?
     private var runTask: Task<Void, Never>? {
         // The screen stays on (no screensaver, no idle lock) while a job runs.
         didSet { DottieKeepAwake.shared.hold(.screenJob, runTask != nil) }
@@ -266,6 +270,10 @@ final class DottieScreenTaskRunner {
         guard DottieScreenActionPerformer.canPostEvents else {
             return .failed(reason: "I need Accessibility permission to click and type for you: System Settings → Privacy & Security → Accessibility.")
         }
+        // Teaching only learns: a job's own clicks would end up in the lesson.
+        guard !DottieWatchAndLearn.shared.isTeaching else {
+            return .failed(reason: "You're teaching me right now. Say \u{201C}done teaching\u{201D} first, then ask me again.")
+        }
         // The plan's screen jobs for the month (Wasee, 19 Dec): counted once
         // here, on the job's first Worker request, not on each step.
         if let screenJobRefusal = DottieAccount.shared.startFeatureUse(.screenJobs) {
@@ -326,6 +334,8 @@ final class DottieScreenTaskRunner {
             startKnowledge = startKnowledge.withoutReplay
         }
         let appKnowledgeText = usesAppMemory ? startKnowledge.fullText : ""
+        untriedLessonName = startKnowledge.task.flatMap { $0.isUntriedLesson ? $0.name : nil }
+        refusedFinalButton = nil
         let hasSavedTaskToReplay = usesAppMemory && startKnowledge.taskToReplay != nil
         jobReport.memoryArm = usesAppMemory ? "on" : "off"
         jobReport.appName = jobContext.siteHost ?? jobContext.appName ?? "unknown"
@@ -419,7 +429,8 @@ final class DottieScreenTaskRunner {
                 },
                 askUser: { [weak self] question, stepNumber in
                     await self?.waitForUserAnswer(question: question, kind: "missing_info", stepNumber: stepNumber)
-                }
+                },
+                mayGoOn: { [weak self] in self?.refusedFinalButton == nil }
             )
             let jevOutcome = await DottieJevDriver.run(taskText: taskText, knownHowTo: lessonsText, startKnowledge: startKnowledge,
                                                        usesAppMemory: usesAppMemory, startMemory: jobMemory, actions: jevActions)
@@ -428,6 +439,7 @@ final class DottieScreenTaskRunner {
             jevRecording = DottieJevDriver.lastRecording
             jevPathProblem = DottieJevDriver.lastPathProblem
             taskKeptThisJob = guessDidSteps || earlierRun != nil || DottieJevDriver.lastRunKeptItsTask
+            if let refusedFinalButton { return Self.stoppedBefore(refusedFinalButton) }
             // The step model goes on from the round Jev got to.
             jobMemory = DottieJevDriver.lastJobMemory
             if Task.isCancelled { return .stopped }
@@ -459,6 +471,7 @@ final class DottieScreenTaskRunner {
         var stepLimit = Self.stepLimit(isLongJob: isLongJob)
         for stepNumber in 1...Self.maximumLongJobSteps {
             if Task.isCancelled { return .stopped }
+            if let refusedFinalButton { return Self.stoppedBefore(refusedFinalButton) }
             stepLimit = Self.stepLimit(isLongJob: isLongJob)
             if stepNumber > stepLimit { break }
             jobReport.stepModelSteps += 1
@@ -1452,6 +1465,9 @@ final class DottieScreenTaskRunner {
         guard let point = clickPoint else { return "error: box_2d must be [ymin, xmin, ymax, xmax] from 0 to 1000" }
         await waitWhileUserIsBusy(stepNumber: stepNumber)
         if Task.isCancelled { return "stopped" }
+        if !isRightClick, !(await userAllowsFirstTry(of: label, stepNumber: stepNumber)) {
+            return "not clicked: the user didn't say yes. Do nothing else."
+        }
         // Sending, deleting, paying or quitting waits a few seconds with
         // Cancel and Do it now in the notch (DottieRiskyCountdown).
         if !(await DottieRiskyCountdown.shared.allowRiskyClick(modelLabel: label, at: point)) {
@@ -1468,6 +1484,25 @@ final class DottieScreenTaskRunner {
         DottieScreenActionPerformer.click(at: point, clickCount: isDoubleClick ? 2 : 1, isRightClick: isRightClick)
         if !isRightClick { DottieScriptRuns.shared.noteClick(label: label, request: currentTaskText) }
         return "clicked \(label)"
+    }
+
+    /// A lesson Dottie never did herself before: she asks once before the
+    /// button that makes it final. No answer counts as no, and ends the job.
+    private func userAllowsFirstTry(of label: String, stepNumber: Int) async -> Bool {
+        guard let untriedLessonName,
+              let question = DottieScriptRecordCheck.questionBeforeFirstTry(taskName: untriedLessonName, buttonLabel: label) else { return true }
+        let answer = await waitForUserAnswer(question: question, kind: "missing_info", stepNumber: stepNumber)
+        if let answer, DottieScriptRecordCheck.saysYes(answer) {
+            self.untriedLessonName = nil
+            return true
+        }
+        DottieLog.notice("🗂️ A lesson's first try stopped before its final button: the user didn't say yes")
+        refusedFinalButton = label
+        return false
+    }
+
+    private static func stoppedBefore(_ buttonLabel: String) -> Outcome {
+        .failed(reason: "you didn't say yes to \u{201C}\(buttonLabel)\u{201D}, so I stopped before pressing it. What I filled in is still on the screen.")
     }
 
     /// Points the mouse at something without clicking, for menus and

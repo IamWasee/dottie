@@ -463,4 +463,19 @@ struct SpeedCheckTests {
 
         #expect(median < 500, "checking a 400-text screen took \(median) ms")
     }
+
+    @Test func linkingASentenceToWhatWasPointedAtStaysQuick() {
+        let spots = (0..<1_000).map { spotNumber in
+            DottiePointedSpot(label: "Box \(spotNumber)", role: "text field", startSeconds: Double(spotNumber), endSeconds: Double(spotNumber) + 0.8)
+        }
+        let words = (0..<60).map { wordNumber in
+            DottieSpokenWord(text: wordNumber.isMultiple(of: 6) ? "this" : "box", seconds: 100 + Double(wordNumber) * 0.3)
+        }
+
+        let median = medianMilliseconds {
+            _ = DottieTeachPlan.remark(words: words, spots: spots, actions: [])
+        }
+
+        #expect(median < 200, "linking a 60-word sentence took \(median) ms")
+    }
 }

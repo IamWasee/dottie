@@ -7,9 +7,9 @@
 //  list on the left, and on the right what she knows about the one picked:
 //  her guide to it (HomeAppGuideSection), the tasks she can do there with
 //  their steps and the problems she fixed, the user's notes with a box to
-//  teach her more, and Forget. "Watch me teach" and "Teach a task" start
-//  watch me. The memory trial and teaching an app she hasn't seen stay in
-//  Home → Admin.
+//  teach her more, and Forget. "Teach her something" and "Teach a task"
+//  start a lesson, read back here when it ends (HomeLessonSection). The
+//  memory trial and teaching an app she hasn't seen stay in Home → Admin.
 //
 
 import AppKit
@@ -21,6 +21,7 @@ struct HomeAppsSheKnowsView: View {
     @ObservedObject private var appNotes = DottieAppNotes.shared
     @ObservedObject private var appGuides = DottieAppGuides.shared
     @ObservedObject private var watchAndLearn = DottieWatchAndLearn.shared
+    @ObservedObject private var lessons = DottieLessons.shared
     /// App memory's places, read from disk when the page shows.
     @State private var memoryPlaces: [DottieAppNotesPlan.MemoryPlace] = []
     @State private var selectedPlaceKey: String?
@@ -44,7 +45,7 @@ struct HomeAppsSheKnowsView: View {
     var body: some View {
         VStack(spacing: 0) {
             HomePageHeader(title: "Apps she knows") {
-                DottieKitButton(title: "Watch me teach", systemImageName: "record.circle", kind: .primary) {
+                DottieKitButton(title: "Teach her something", systemImageName: "record.circle", kind: .primary) {
                     startWatching(openingPlace: nil)
                 }
             }
@@ -167,6 +168,10 @@ struct HomeAppsSheKnowsView: View {
                     DottieKitButton(title: "Teach a task", systemImageName: "record.circle") {
                         startWatching(openingPlace: place)
                     }
+                }
+
+                ForEach(lessons.waitingLessons(forPlace: place.placeKey)) { lesson in
+                    HomeLessonSection(lesson: lesson, tryRequest: tryLesson, teachAgain: { startWatching(openingPlace: place) })
                 }
 
                 HomeAppGuideSection(place: place, olderCardText: appTasks.card(forPlace: place.placeKey)?.text)
@@ -395,7 +400,13 @@ struct HomeAppsSheKnowsView: View {
         memoryPlaces = DottieAppMemory.shared.knownPlacesForAdmin()
     }
 
-    /// Starts watch me the same way saying it does. With a place, that app
+    /// Runs a lesson's test on the screen; Home steps aside so the user can watch.
+    private func tryLesson(_ request: String) {
+        _ = companionManager.startScreenTask(CompanionManager.ScreenJob(text: request))
+        NSApp.keyWindow?.miniaturize(nil)
+    }
+
+    /// Starts a lesson the same way saying it does. With a place, that app
     /// or site comes to the front first, so the user can start right away;
     /// Home steps aside either way so Dottie watches the app, not Home.
     private func startWatching(openingPlace place: DottieKnownPlace?) {
@@ -405,9 +416,9 @@ struct HomeAppsSheKnowsView: View {
             } else if let siteURL = URL(string: "https://" + place.placeKey) {
                 NSWorkspace.shared.open(siteURL)
             }
-            companionManager.sendTypedMessage("watch me show you a task in \(place.appName)")
+            companionManager.sendTypedMessage("let me teach you a task in \(place.appName)")
         } else {
-            companionManager.sendTypedMessage("watch me")
+            companionManager.sendTypedMessage("let me teach you")
         }
         NSApp.keyWindow?.miniaturize(nil)
     }

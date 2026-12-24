@@ -16,6 +16,8 @@ enum DottieLearningPhrase: Equatable {
     /// `note` is what the user said the job is ("add a patient"); a tour
     /// ("let me show you around OpenEMR") watches until "done".
     case startWatching(seconds: Int?, note: String? = nil, isTour: Bool = false)
+    /// "Let me teach you how to add a patient": Dottie watches and listens until "done".
+    case startTeaching(note: String?)
     case stopWatching
     case startReplay(kind: String)
     case stopReplay
@@ -23,7 +25,7 @@ enum DottieLearningPhrase: Equatable {
     /// The tool call the phrase stands for (run through the voice tools).
     var toolName: String {
         switch self {
-        case .startWatching, .stopWatching: return "watch_and_learn"
+        case .startWatching, .startTeaching, .stopWatching: return "watch_and_learn"
         case .startReplay, .stopReplay: return "smart_replays"
         }
     }
@@ -35,6 +37,10 @@ enum DottieLearningPhrase: Equatable {
             if let seconds { arguments["seconds"] = seconds }
             if let note, !note.isEmpty { arguments["note"] = note }
             if isTour { arguments["mode"] = "tour" }
+            return arguments
+        case .startTeaching(let note):
+            var arguments: [String: Any] = ["action": "start", "mode": "teach"]
+            if let note, !note.isEmpty { arguments["note"] = note }
             return arguments
         case .stopWatching, .stopReplay:
             return ["action": "stop"]
@@ -53,12 +59,15 @@ enum DottieLearningPhrase: Equatable {
     /// "let me show you how to book an appointment", "I'll show you around".
     private static let showYouPattern = #"^(?:i'm going to|i am going to|i'm gonna|let me|i'll|i will|i want to|i wanna) show you ((?:how to|how i|around|a tour of|the|my|what i do|everything)(?: .+?)?)"#
         + durationPattern + "$"
+    /// "let me teach you how to add a patient", "I'll teach you a task in Notion".
+    private static let teachPattern = #"^(?:i'm going to|i am going to|i'm gonna|let me|i'll|i will|i want to|i wanna|i'd like to) teach you(?: ((?:how to|how i|how|to|this|something|around|everything|a task|a job|my)(?: .+?)?))?$"#
     private static let startWatchingPattern = #"^start watching(?: me)?"# + durationPattern + "$"
     private static let replayPattern = #"^(?:create|make|record|start|do) (?:a |an )?(smart|commercial) replay(?: of (?:me doing )?(?:this|it|what i do))?$"#
     private static let stopWords: Set<String> = [
         "done", "i'm done", "im done", "i am done", "finished", "i'm finished", "all done", "that's it", "thats it",
         "stop watching", "stop recording", "you can stop", "ok done", "okay done", "stop", "that's all", "thats all",
         "we're done", "end of the tour", "end of tour", "that's the end of the tour", "that's the end", "the tour is over",
+        "done teaching", "i'm done teaching", "im done teaching", "end of the lesson", "the lesson is over", "stop teaching",
         "tour's over", "the tour's over", "tour over", "that was the tour", "you can stop watching"
     ]
     /// Openings that end a watch however the rest came out. On Wasee's Mac
@@ -86,6 +95,10 @@ enum DottieLearningPhrase: Equatable {
     /// Words that make a watch a tour of a whole app.
     private static let tourWords = ["tour", "around", "walk you through", "go through", "everything"]
 
+    static func soundsLikeATour(_ note: String) -> Bool {
+        tourWords.contains { (" " + note.lowercased() + " ").contains(" " + $0 + " ") }
+    }
+
     /// What an already-normalized ask means, or nil when it isn't one of
     /// these. "done" only counts while watching or recording.
     static func phrase(in normalizedText: String, isWatching: Bool, isRecordingReplay: Bool) -> DottieLearningPhrase? {
@@ -95,14 +108,17 @@ enum DottieLearningPhrase: Equatable {
         if let replayMatch = firstMatch(of: replayPattern, in: normalizedText) {
             return .startReplay(kind: replayMatch[1] ?? "smart")
         }
+        if let teachMatch = firstMatch(of: teachPattern, in: normalizedText) {
+            let note = teachMatch[1]?.trimmingCharacters(in: .whitespaces)
+            return .startTeaching(note: note.flatMap { ["this", "something"].contains($0) ? nil : $0 })
+        }
         if let watchMatch = firstMatch(of: watchPattern, in: normalizedText) {
             return .startWatching(seconds: seconds(amount: watchMatch[1], unit: watchMatch[2]))
         }
         for pattern in [watchWithJobPattern, showYouPattern] {
             guard let jobMatch = firstMatch(of: pattern, in: normalizedText), let jobText = jobMatch[1] else { continue }
             let note = jobText.trimmingCharacters(in: .whitespaces)
-            let isTour = tourWords.contains { (" " + note + " ").contains(" " + $0 + " ") }
-            return .startWatching(seconds: seconds(amount: jobMatch[2], unit: jobMatch[3]), note: note, isTour: isTour)
+            return .startWatching(seconds: seconds(amount: jobMatch[2], unit: jobMatch[3]), note: note, isTour: soundsLikeATour(note))
         }
         if let startMatch = firstMatch(of: startWatchingPattern, in: normalizedText) {
             return .startWatching(seconds: seconds(amount: startMatch[1], unit: startMatch[2]))
@@ -115,11 +131,12 @@ enum DottieLearningPhrase: Equatable {
     func doneText(forToolResult toolResult: String) -> String {
         let lowercasedResult = toolResult.lowercased()
         switch self {
-        case .startWatching:
+        case .startWatching, .startTeaching:
             guard lowercasedResult.hasPrefix("watching for") else { return Self.sentenceCased(Self.firstSentence(of: toolResult)) }
             let secondsText = toolResult.components(separatedBy: ".").first ?? toolResult
             // A cut ask, a missing permission or the demo data notice is shown as written.
             let noteText = Self.text(in: toolResult, after: "note for the user: ", before: " tell the user").map { " " + $0 } ?? ""
+            if case .startTeaching = self { return "Watching and listening." + noteText }
             return Self.sentenceCased(secondsText) + "." + noteText + " Go ahead and do it the way you normally would."
         case .stopWatching:
             if let summary = Self.text(in: toolResult, after: "what you understood: ", before: " tell the user") {

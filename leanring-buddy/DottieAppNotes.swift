@@ -401,6 +401,7 @@ final class DottieAppNotes: ObservableObject {
         DottieAppGuides.shared.forget(placeKey: placeKey)
         DottieAppTasks.shared.forget(placeKey: placeKey)
         DottieWatchAndLearn.shared.forget(placeKey: placeKey)
+        DottieLessons.shared.forget(placeKey: placeKey)
         DottieAppMemory.shared.forget(placeKey: placeKey)
         DottieUserShortcuts.shared.forgetEverything(aboutPlace: placeKey)
         DottieLog.notice("📝 Forgot everything about one app or site, as the user asked")

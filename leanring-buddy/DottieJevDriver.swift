@@ -999,6 +999,8 @@ enum DottieJevDriver {
         /// Asks the user a question and waits for the answer (nil: no answer
         /// in time), for when Jev and its boss are both stuck (DottieJevBoss).
         var askUser: @MainActor (_ question: String, _ stepNumber: Int) async -> String? = { _, _ in nil }
+        /// False once the user said no to a lesson's final button: the job ends there.
+        var mayGoOn: @MainActor () -> Bool = { true }
     }
 
     private static let finishedCountKey = "DottieJevDriverFinishedCount"
@@ -1431,7 +1433,7 @@ enum DottieJevDriver {
         var stepNumber = 0
         while stepNumber - waitsGiven < stepBudget {
             stepNumber += 1
-            if Task.isCancelled { return .handedOver(note: "") }
+            if Task.isCancelled || !actions.mayGoOn() { return .handedOver(note: "") }
             // A long job's memory goes to a file every 100 moves and the job
             // goes on from that file alone, so old details never pile up.
             if DottieJobLedger.isPageDue(totalMoves: jobMemory.totalMovesNoted, movesAtLastPage: movesAtLastLedgerPage) {

@@ -706,6 +706,15 @@ extension DottieSelfKnowledge {
                 whereToFind: "By voice. Running watches show when you hover the notch."
             ),
             Feature(
+                id: "teaching-me",
+                title: "Teach me an app",
+                keywords: ["teach you", "teach me mode", "lesson", "show you how", "learn an app", "watch me", "point while talking"],
+                summary: "Say \"let me teach you how to add a patient\", then do it once while you talk. Point at things with the mouse and say what they're for, and say \"done teaching\" at the end. I read back what I learned, ask what I'm unsure of, and try it once while you watch. I ask before the last button the first time.",
+                whereToFind: "Home → Apps she knows, or by voice.",
+                place: Place(section: .appsSheKnows),
+                steps: [WalkStep(target: .page(.appsSheKnows), say: "This is Apps she knows. Press Teach her something to start.", wait: .none)]
+            ),
+            Feature(
                 id: "replays",
                 title: "Instant replays",
                 keywords: ["replay", "replays", "redo", "again", "faster", "remember how", "same thing again"],

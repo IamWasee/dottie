@@ -506,6 +506,13 @@ enum DottieScriptRecordCheck {
         }
     }
 
+    /// The first time Dottie does a lesson herself, she asks before the
+    /// button that makes it final. Nil for any other button.
+    static func questionBeforeFirstTry(taskName: String, buttonLabel: String) -> String? {
+        guard isFinalButton(buttonLabel) else { return nil }
+        return "This is my first time doing \u{201C}\(taskName)\u{201D} on my own. Does everything look right? Should I press \u{201C}\(buttonLabel)\u{201D}?"
+    }
+
     static func saysYes(_ answer: String) -> Bool {
         let answerWords = words(in: answer)
         let noWords: Set<String> = ["no", "nope", "don", "dont", "not", "wrong", "stop", "wait"]
