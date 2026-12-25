@@ -42,7 +42,7 @@ nonisolated enum DottieCostCategory {
         "personality": ["DottieCustomPersonality"],
         "self_check": ["DottieSelfCheck"],
         "app_memory": ["DottieAppMemory", "DottieAppMemoryRecall"],
-        "app_tasks": ["DottieAppTasks", "DottieAppNotes"],
+        "app_tasks": ["DottieAppTasks", "DottieAppNotes", "DottieAppGuideStore"],
         "page_to_sheet": ["DottiePageToSheet"],
         "context_window": ["DottieContextWindow"]
     ]

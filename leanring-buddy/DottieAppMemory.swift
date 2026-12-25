@@ -408,24 +408,10 @@ enum DottieAppMemoryPlan {
         }
     }
 
-    /// Short lines on one app's or site's pages for its card: each page's
-    /// title, the clicks that led on from it and a few of its controls.
-    static func cardLines(pages: [DottieAppPage], siteHost: String?) -> [String] {
-        let wantedHost = (siteHost ?? "").lowercased()
-        let pagesOfPlace = pages.filter { page -> Bool in
-            let keyParts = page.key.components(separatedBy: "|")
-            return keyParts.count >= 2 && keyParts[1] == wantedHost
-        }
-        return pagesOfPlace.sorted { $0.lastSeen > $1.lastSeen }.prefix(12).map { page -> String in
-            var line = "Page \"\(page.title)\""
-            let leadingClicks = page.clicks.filter { $0.resultPageKey != page.key }.prefix(5)
-            if !leadingClicks.isEmpty {
-                line += "; clicking " + leadingClicks.map { "\"\($0.label)\" opens \"\($0.resultPageTitle)\"" }.joined(separator: ", ")
-            }
-            let controlNames = (page.controls ?? []).prefix(8).map { "\($0.kind) \"\($0.label)\"" }
-            if !controlNames.isEmpty { line += "; controls: " + controlNames.joined(separator: ", ") }
-            return line
-        }
+    /// The site in a page's key, or nil for an app's own page.
+    static func siteHost(ofPageKey pageKey: String) -> String? {
+        let keyParts = pageKey.components(separatedBy: "|")
+        return keyParts.count >= 2 && !keyParts[1].isEmpty ? keyParts[1] : nil
     }
 
     /// A short name for a page's screenshot that stays the same between
@@ -623,7 +609,8 @@ final class DottieAppMemory {
         let nearestLabel = nearestControl?.label
             ?? knownPage.flatMap { DottieAppMemoryPlan.element(nearestTo: spotOnPage.centerX, spotOnPage.centerY, in: $0.elements)?.label }
         guard let nearestLabel else { return }
-        noteFlowStep(DottieAppFlowStep(action: .click, pageTitle: page.title, label: nearestLabel, centerX: centerX, centerY: centerY),
+        noteFlowStep(DottieAppFlowStep(action: .click, pageTitle: page.title, label: nearestLabel, centerX: centerX, centerY: centerY,
+                                       siteHost: DottieAppMemoryPlan.siteHost(ofPageKey: page.key)),
                      bundleIdentifier: page.bundleIdentifier)
     }
 
@@ -632,12 +619,14 @@ final class DottieAppMemory {
     private func noteUserKey(shortcutText: String?) {
         guard let page = frontPage() else { return }
         if let shortcutText {
-            noteFlowStep(DottieAppFlowStep(action: .pressKeys, pageTitle: page.title, label: shortcutText, centerX: nil, centerY: nil),
+            noteFlowStep(DottieAppFlowStep(action: .pressKeys, pageTitle: page.title, label: shortcutText, centerX: nil, centerY: nil,
+                                       siteHost: DottieAppMemoryPlan.siteHost(ofPageKey: page.key)),
                          bundleIdentifier: page.bundleIdentifier)
             return
         }
         guard let focusedFieldName = Self.focusedFieldName() else { return }
-        noteFlowStep(DottieAppFlowStep(action: .typeInto, pageTitle: page.title, label: focusedFieldName, centerX: nil, centerY: nil),
+        noteFlowStep(DottieAppFlowStep(action: .typeInto, pageTitle: page.title, label: focusedFieldName, centerX: nil, centerY: nil,
+                                       siteHost: DottieAppMemoryPlan.siteHost(ofPageKey: page.key)),
                      bundleIdentifier: page.bundleIdentifier)
     }
 
@@ -856,8 +845,6 @@ final class DottieAppMemory {
         DottieLog.notice("🧠 Remembered what worked after a wrong click")
     }
 
-    /// What app memory saw in one app or site, as short lines for the
-    /// card on how it works (DottieAppTasks).
     /// Every app and site with remembered pages, for Home → Admin. Reads
     /// each app's file once (they're cached after).
     func knownPlacesForAdmin() -> [DottieAppNotesPlan.MemoryPlace] {
@@ -887,18 +874,36 @@ final class DottieAppMemory {
                     save(appFile, bundleIdentifier: bundleIdentifier)
                 }
             }
-            if bundleIdentifier.lowercased() == placeKey.lowercased() {
-                flowsByBundleIdentifier[bundleIdentifier] = []
-                if let emptyFlowsData = try? JSONEncoder().encode([DottieAppFlow]()) {
-                    _ = DottieFileSaver.save(emptyFlowsData, to: appFolderURL.appendingPathComponent("flows.json"))
+            let appFlows = flows(for: bundleIdentifier)
+            let keptFlowList = bundleIdentifier.lowercased() == placeKey.lowercased()
+                ? [] : DottieAppMemoryRecallPlan.flowsAfterForgetting(appFlows, placeKey: placeKey)
+            if keptFlowList != appFlows {
+                flowsByBundleIdentifier[bundleIdentifier] = keptFlowList
+                if let flowsData = try? JSONEncoder().encode(keptFlowList) {
+                    _ = DottieFileSaver.save(flowsData, to: appFolderURL.appendingPathComponent("flows.json"))
                 }
             }
         }
     }
 
-    func cardMaterial(bundleIdentifier: String, siteHost: String?) -> [String] {
-        let appFile = file(for: bundleIdentifier, appName: bundleIdentifier)
-        return DottieAppMemoryPlan.cardLines(pages: Array(appFile.pages.values), siteHost: siteHost)
+    /// One app's or site's remembered pages and the user's flows there, for
+    /// its guide (DottieAppGuideStore). A site can be in several browsers.
+    func pagesAndFlows(forPlace placeKey: String) -> (pages: [DottieAppPage], flows: [DottieAppFlow]) {
+        let wantedKey = placeKey.lowercased()
+        let appFolderURLs = (try? FileManager.default.contentsOfDirectory(at: folderURL, includingPropertiesForKeys: [.isDirectoryKey])) ?? []
+        var pages: [DottieAppPage] = []
+        var placeFlows: [DottieAppFlow] = []
+        for appFolderURL in appFolderURLs where (try? appFolderURL.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true {
+            let bundleIdentifier = appFolderURL.lastPathComponent
+            guard FileManager.default.fileExists(atPath: fileURL(bundleIdentifier).path) else { continue }
+            let isTheApp = bundleIdentifier.lowercased() == wantedKey
+            let placePages = file(for: bundleIdentifier, appName: bundleIdentifier).pages.values
+                .filter { DottieAppNotesPlan.placeKey(ofPageKey: $0.key, bundleIdentifier: bundleIdentifier) == wantedKey }
+            guard isTheApp || !placePages.isEmpty else { continue }
+            pages += placePages
+            placeFlows += DottieAppGuidePlan.flows(flows(for: bundleIdentifier), atSite: isTheApp ? nil : wantedKey)
+        }
+        return (pages, placeFlows.sorted { $0.startedAt < $1.startedAt })
     }
 
     // MARK: - Storage

@@ -96,32 +96,29 @@ struct AppNotesTests {
 
     // MARK: The teaching call
 
-    @Test func thePromptCarriesTheNotesTheCardAndKnownTasks() {
+    @Test func thePromptCarriesTheNotesAndKnownTasks() {
         let prompt = Plan.teachingPrompt(appName: "OpenEMR", noteText: "Patient → New/Search opens the new patient form",
-                                         existingCard: "OpenEMR keeps patient records.", knownTaskNames: ["Add a patient"])
+                                         knownTaskNames: ["Add a patient"])
         #expect(prompt.contains("Patient → New/Search"))
-        #expect(prompt.contains("OpenEMR keeps patient records."))
         #expect(prompt.contains("Add a patient"))
         #expect(prompt.contains("never invent"))
         #expect(prompt.contains("passwords"))
-        let fresh = Plan.teachingPrompt(appName: "Notion", noteText: "x", existingCard: nil, knownTaskNames: [])
-        #expect(fresh.contains("no card on it yet"))
+        let fresh = Plan.teachingPrompt(appName: "Notion", noteText: "x", knownTaskNames: [])
         #expect(fresh.contains("No tasks known"))
     }
 
     @Test func aLongNoteIsCutInThePrompt() {
-        let prompt = Plan.teachingPrompt(appName: "OpenEMR", noteText: String(repeating: "a", count: 10_000), existingCard: nil, knownTaskNames: [])
+        let prompt = Plan.teachingPrompt(appName: "OpenEMR", noteText: String(repeating: "a", count: 10_000), knownTaskNames: [])
         #expect(prompt.count < Plan.maximumNoteCharacters + 2000)
     }
 
-    @Test func theAnswerBecomesACardAndTasks() throws {
+    @Test func theAnswerBecomesTasksAndASummary() throws {
         let answer = """
-        Here you go: {"card":"OpenEMR: left menu has Patient, Calendar, Fees.","tasks":[{"name":"Add a patient","purpose":"make a new patient record",\
+        Here you go: {"tasks":[{"name":"Add a patient","purpose":"make a new patient record",\
         "done_when":"the patient's dashboard shows","steps":["Click Patient","Click New/Search","Fill First and Last name","Click Create New Patient"],\
         "requests":["add a patient named Sam Lee"]},{"name":"","steps":["x"]}],"summary":"Learned the menu and adding a patient"}
         """
         let teaching = try #require(Plan.teaching(fromAnswer: answer))
-        #expect(teaching.card.hasPrefix("OpenEMR: left menu"))
         #expect(teaching.tasks.count == 1)
         #expect(teaching.tasks[0].steps.count == 4)
         #expect(teaching.tasks[0].doneWhen == "the patient's dashboard shows")
@@ -131,14 +128,16 @@ struct AppNotesTests {
 
     @Test func aBrokenOrEmptyAnswerIsNotUsed() {
         #expect(Plan.teaching(fromAnswer: "sorry, I can't") == nil)
-        #expect(Plan.teaching(fromAnswer: "{\"card\":\"\",\"tasks\":[]}") == nil)
+        #expect(Plan.teaching(fromAnswer: "{\"summary\":\"\",\"tasks\":[]}") == nil)
+        // A tour with no job in it is still learned from.
+        #expect(Plan.teaching(fromAnswer: "{\"tasks\":[],\"summary\":\"Where Fees is\"}")?.summary == "Where Fees is")
         #expect(Plan.teaching(fromAnswer: "{not json}") == nil)
     }
 
     @Test func tooManyTasksOrStepsAreCut() throws {
         let manySteps = (0..<30).map { "\"step \($0)\"" }.joined(separator: ",")
         let manyTasks = (0..<20).map { "{\"name\":\"Task \($0)\",\"steps\":[\(manySteps)]}" }.joined(separator: ",")
-        let teaching = try #require(Plan.teaching(fromAnswer: "{\"card\":\"c\",\"tasks\":[\(manyTasks)]}"))
+        let teaching = try #require(Plan.teaching(fromAnswer: "{\"tasks\":[\(manyTasks)]}"))
         #expect(teaching.tasks.count == Plan.maximumTasksFromNotes)
         #expect(teaching.tasks.allSatisfy { $0.steps.count == Plan.maximumStepsPerTaughtTask })
     }
@@ -197,13 +196,6 @@ struct AppNotesTests {
         let text = Plan.knowledgeText(appName: "OpenEMR", notes: [note(String(repeating: "old ", count: 600), minutesAgo: 5), note("NEWEST TIP")])
         #expect(text.hasSuffix("NEWEST TIP"))
         #expect(text.count < Plan.maximumNotesKnowledgeCharacters + 100)
-    }
-
-    @Test func aRegeneratedCardKeepsTheUsersNotes() {
-        let prompt = DottieAppTaskPlan.cardPrompt(appName: "OpenEMR", memoryLines: [], tasks: [],
-                                                  userNotes: "What the user told Dottie about OpenEMR:\nFees is under the top menu")
-        #expect(prompt.contains("Fees is under the top menu"))
-        #expect(!DottieAppTaskPlan.cardPrompt(appName: "OpenEMR", memoryLines: [], tasks: []).contains("Keep what the user said"))
     }
 
     // MARK: Forgetting a place

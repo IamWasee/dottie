@@ -275,24 +275,9 @@ struct AppTasksTests {
         #expect(text.count <= Plan.maximumKnowledgeCharacters + 1)
     }
 
-    @Test func aCardIsWrittenOnceThenAfterAMonthOrThreeNewTasks() {
-        let now = Date()
-        #expect(Plan.cardIsDue(nil, taskCountNow: 1, now: now))
-        #expect(!Plan.cardIsDue(nil, taskCountNow: 0, now: now))
-        let card = DottieAppCard(appName: "YouTube", text: "t", madeAt: now, taskCountWhenMade: 1)
-        #expect(!Plan.cardIsDue(card, taskCountNow: 3, now: now))
-        #expect(Plan.cardIsDue(card, taskCountNow: 4, now: now))
-        #expect(Plan.cardIsDue(card, taskCountNow: 1, now: now.addingTimeInterval(Plan.cardRefreshInterval + 1)))
+    @Test func anOlderCardStillReachesAJob() {
+        let card = DottieAppCard(appName: "YouTube", text: "t", madeAt: Date(), taskCountWhenMade: 1)
         #expect(Plan.cardKnowledgeText(card).hasPrefix("How YouTube works"))
-    }
-
-    @Test func theCardPromptListsWhatWasSeenAndTheTasks() {
-        var task = savedTask()
-        task.name = "Search for videos"
-        let prompt = Plan.cardPrompt(appName: "YouTube", memoryLines: ["Page \"Home\""], tasks: [task])
-        #expect(prompt.contains("Page \"Home\""))
-        #expect(prompt.contains("- Search for videos"))
-        #expect(prompt.contains("At most 120 words"))
     }
 
     @Test func theRecordingKnowsWhereMostStepsHappened() {

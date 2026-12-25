@@ -6,10 +6,11 @@
 //  has Patient, Calendar and Fees; a new patient is Patient → New/Search"),
 //  tips or the steps of a job, written in Home → Admin beside everything
 //  she already learned there (Wasee, 28 Nov). One text call (Claude Haiku,
-//  cost category app_tasks) turns the notes into the place's card on how it
-//  works and named tasks with their steps in words; the notes themselves
-//  are kept too and go to the advisor, the guesser and the step model with
-//  the card. Notes live in Application Support/Dottie/AppTasks/notes.json.
+//  cost category app_tasks) turns the notes into named tasks with their
+//  steps in words, and the place's guide is studied again with the notes as
+//  its surest evidence (DottieAppGuide); the notes themselves are kept too
+//  and go to the advisor, the guesser and the step model with the guide.
+//  Notes live in Application Support/Dottie/AppTasks/notes.json.
 //
 
 import Combine
@@ -50,7 +51,6 @@ enum DottieAppNotesPlan {
     static let maximumNotesKnowledgeCharacters = 1200
     static let maximumTasksFromNotes = 8
     static let maximumStepsPerTaughtTask = 12
-    static let maximumCardCharacters = 1200
 
     /// One app or site in app memory: a browser's pages split by site.
     struct MemoryPlace: Equatable {
@@ -199,8 +199,7 @@ enum DottieAppNotesPlan {
     }
 
     /// The teaching call's prompt.
-    static func teachingPrompt(appName: String, noteText: String, existingCard: String?, knownTaskNames: [String]) -> String {
-        let cardLine = existingCard.map { "Dottie's card on it now:\n\($0)" } ?? "Dottie has no card on it yet."
+    static func teachingPrompt(appName: String, noteText: String, knownTaskNames: [String]) -> String {
         let taskLine = knownTaskNames.isEmpty ? "No tasks known there yet." : "Tasks she knows there: " + knownTaskNames.prefix(20).joined(separator: "; ")
         return """
         The user is teaching Dottie, an assistant that uses apps by clicking, typing and pressing keys, about \(appName). \
@@ -208,15 +207,12 @@ enum DottieAppNotesPlan {
         <<<
         \(String(noteText.prefix(maximumNoteCharacters)))
         >>>
-        \(cardLine)
         \(taskLine)
         Answer with JSON only:
-        {"card":"how \(appName) works for Dottie: what it's for, its pages or areas and how to reach each, where things are, \
-        at most 150 words in plain short lines, keeping what the card says now unless the notes change it",\
-        "tasks":[{"name":"the job, named the way the app's users would say it","purpose":"one line",\
+        {"tasks":[{"name":"the job, named the way the app's users would say it","purpose":"one line",\
         "done_when":"what shows on screen when it's done","steps":["one short step in words"],\
         "requests":["a request a person would say for it"]}],"summary":"one line on what you learned"}
-        Use only what the notes and the card say: never invent pages, buttons or steps. \
+        Use only what the notes say: never invent pages, buttons or steps. \
         Leave out passwords and private details. At most \(maximumTasksFromNotes) tasks, each at most \(maximumStepsPerTaughtTask) steps; \
         no tasks when the notes describe no job.
         """
@@ -231,7 +227,6 @@ enum DottieAppNotesPlan {
     }
 
     struct Teaching: Equatable {
-        let card: String
         let tasks: [TaughtTask]
         let summary: String
     }
@@ -246,7 +241,6 @@ enum DottieAppNotesPlan {
         func texts(_ value: Any?, limit: Int) -> [String] {
             ((value as? [Any]) ?? []).map(text).filter { !$0.isEmpty }.prefix(limit).map { $0 }
         }
-        let card = String(text(object["card"]).prefix(maximumCardCharacters))
         let tasks = ((object["tasks"] as? [[String: Any]]) ?? []).compactMap { taskObject -> TaughtTask? in
             let name = String(text(taskObject["name"]).prefix(80))
             guard !name.isEmpty else { return nil }
@@ -255,8 +249,9 @@ enum DottieAppNotesPlan {
                               steps: texts(taskObject["steps"], limit: maximumStepsPerTaughtTask).map { String($0.prefix(160)) },
                               requests: texts(taskObject["requests"], limit: DottieAppTaskPlan.maximumExampleRequests))
         }.prefix(maximumTasksFromNotes).map { $0 }
-        guard !card.isEmpty || !tasks.isEmpty else { return nil }
-        return Teaching(card: card, tasks: tasks, summary: String(text(object["summary"]).prefix(200)))
+        let summary = String(text(object["summary"]).prefix(200))
+        guard !summary.isEmpty || !tasks.isEmpty else { return nil }
+        return Teaching(tasks: tasks, summary: summary)
     }
 
     /// A task the user explained: no steps to do again by themselves (they
@@ -363,7 +358,7 @@ final class DottieAppNotes: ObservableObject {
         statusByPlace[placeKey] = "Learning from your notes…"
         let appTasks = DottieAppTasks.shared
         let prompt = DottieAppNotesPlan.teachingPrompt(
-            appName: appName, noteText: noteText, existingCard: appTasks.card(forPlace: placeKey)?.text,
+            appName: appName, noteText: noteText,
             knownTaskNames: appTasks.tasks.filter { $0.places.contains(placeKey) }.map(\.name)
         )
         let requestBody: [String: Any] = [
@@ -373,21 +368,24 @@ final class DottieAppNotes: ObservableObject {
         Task { [weak self] in
             let answerText = await DottieChat.send(requestBody, timeout: 60)
             guard let self else { return }
-            self.placesBeingTaught.remove(placeKey)
+            // Forgotten while the answer was on its way: nothing is learned back.
+            guard self.placesBeingTaught.remove(placeKey) != nil else { return }
+            // The notes are evidence for the place's guide either way.
+            defer { DottieAppGuides.shared.studyNow(placeKey: placeKey, appName: appName) }
             guard let answerText, let teaching = DottieAppNotesPlan.teaching(fromAnswer: answerText) else {
                 self.statusByPlace[placeKey] = "Your notes are saved and go to Dottie's jobs here, but they couldn't be turned into tasks this time. Try again later."
                 DottieLog.notice("📝 Notes about an app were kept but couldn't be learned from this time")
                 return
             }
             let taughtTasks = teaching.tasks.map { DottieAppNotesPlan.task(from: $0, placeKey: placeKey, appName: appName, now: Date()) }
-            appTasks.noteTaught(placeKey: placeKey, appName: appName, card: teaching.card, tasks: taughtTasks)
+            appTasks.noteTaught(tasks: taughtTasks)
             if let index = self.notes.firstIndex(where: { $0.id == note.id }) {
                 self.notes[index].learnedAt = Date()
                 self.notes[index].learnedSummary = teaching.summary.isEmpty ? nil : teaching.summary
                 self.save()
             }
-            let taskWords = taughtTasks.isEmpty ? "updated how it works" : "updated how it works and learned \(taughtTasks.count) task\(taughtTasks.count == 1 ? "" : "s")"
-            self.statusByPlace[placeKey] = "Learned: \(taskWords)." + (teaching.summary.isEmpty ? "" : " \(teaching.summary)")
+            let taskWords = taughtTasks.isEmpty ? "Learned." : "Learned \(taughtTasks.count) task\(taughtTasks.count == 1 ? "" : "s")."
+            self.statusByPlace[placeKey] = taskWords + (teaching.summary.isEmpty ? "" : " \(teaching.summary)")
             DottieLog.notice("📝 Learned from the user's notes about an app (\(public: taughtTasks.count) task(s))")
         }
     }
@@ -398,9 +396,12 @@ final class DottieAppNotes: ObservableObject {
     func forgetEverything(aboutPlace placeKey: String) {
         notes = DottieAppNotesPlan.notesAfterForgetting(notes, placeKey: placeKey)
         statusByPlace[placeKey.lowercased()] = nil
+        placesBeingTaught.remove(placeKey.lowercased())
         save()
+        DottieAppGuides.shared.forget(placeKey: placeKey)
         DottieAppTasks.shared.forget(placeKey: placeKey)
         DottieWatchAndLearn.shared.forget(placeKey: placeKey)
+        DottieLessons.shared.forget(placeKey: placeKey)
         DottieAppMemory.shared.forget(placeKey: placeKey)
         DottieUserShortcuts.shared.forgetEverything(aboutPlace: placeKey)
         DottieLog.notice("📝 Forgot everything about one app or site, as the user asked")

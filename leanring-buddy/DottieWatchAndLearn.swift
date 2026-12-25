@@ -66,12 +66,16 @@ final class DottieWatchAndLearn: ObservableObject {
     static let shared = DottieWatchAndLearn()
 
     @Published private(set) var isWatching = false
+    /// A lesson: Dottie listens too, and what she learned is read back.
+    @Published private(set) var isTeaching = false
     @Published private(set) var howTos: [DottieWatchedHowTo] = []
     /// "Watching… 12 s" while it runs, "Learned …" after.
     @Published private(set) var statusLine = ""
 
     /// Shows progress and results in the notch (set by CompanionManager).
     var onStatus: ((_ title: String, _ text: String) -> Void)?
+    /// Shows which thing a "this" was linked to (set by CompanionManager).
+    var onPointedAt: ((CGRect) -> Void)?
 
     /// A frame kept on disk while watching.
     private struct KeptFrame {
@@ -97,6 +101,10 @@ final class DottieWatchAndLearn: ObservableObject {
     /// False when a smart replay was already being recorded, so stopping
     /// here doesn't end the user's recording.
     private var startedActionRecorder = false
+    private let teachListener = DottieTeachListener()
+    /// Whether Dottie is speaking (set by CompanionManager): her own words aren't the lesson.
+    var isDottieSpeaking: () -> Bool = { false }
+    private var remarks: [DottieTeachPlan.Remark] = []
 
     static let defaultSeconds = DottieWatchPlan.defaultSeconds
     static let maximumSeconds = DottieWatchPlan.maximumSeconds
@@ -122,20 +130,26 @@ final class DottieWatchAndLearn: ObservableObject {
 
     /// Starts watching for `seconds` (a tour: until "done"), then learns.
     /// Returns a line to say.
-    func start(seconds requestedSeconds: Int?, note: String?, isTour requestedTour: Bool = false) -> String {
+    func start(seconds requestedSeconds: Int?, note: String?, isTour requestedTour: Bool = false, isLesson: Bool = false) -> String {
         guard !isWatching else { return "already watching. say \"stop watching\" when done." }
         guard CGPreflightScreenCaptureAccess() else { return "Dottie needs Screen Recording permission to watch." }
+        // A lesson only learns: Dottie's own clicks would end up in it.
+        guard !isLesson || !DottieScreenJobHints.shared.jobIsRunning else {
+            return "Dottie is in the middle of a screen job: stop it or let it finish, then teach her."
+        }
         let trimmedNote = note?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        isTour = requestedTour
-        let length = DottieWatchPlan.watchLength(requestedSeconds: requestedSeconds, isTour: isTour)
+        isTour = requestedTour || (isLesson && DottieLearningPhrase.soundsLikeATour(trimmedNote))
+        let length = DottieWatchPlan.watchLength(requestedSeconds: requestedSeconds, isTour: isTour || isLesson)
         // The actions recorder is shared with smart replays; while one is
         // being recorded, only frames are kept, and the user is told.
         let recorder = DottieSmartReplayRecorder.shared
         let recorderWasBusy = recorder.isRecording
-        startedActionRecorder = recorder.start(kind: .smart, isTour: isTour)
+        startedActionRecorder = recorder.start(kind: .smart, isTour: isTour || isLesson, keepsPointedSpots: isLesson)
         let onlyFramesReason: String? = startedActionRecorder ? nil
             : (recorderWasBusy ? "a smart replay is being recorded" : "Dottie needs Accessibility access in System Settings, Privacy & Security")
         isWatching = true
+        isTeaching = isLesson
+        remarks = []
         keptFrames = []
         screenReadings = []
         frameNumber = 0
@@ -145,8 +159,11 @@ final class DottieWatchAndLearn: ObservableObject {
         statusLine = "Watching…"
         let context = DottieReplayContext.current()
         let looksMedical = DottieWatchPlan.looksMedical([trimmedNote, context.appName ?? "", context.siteHost ?? "", context.windowTitle ?? ""])
-        let howToStopText = isTour ? "Say \u{201C}done\u{201D} when the tour is over." : "I'll stop in \(DottieWatchPlan.spokenDuration(length.seconds)), or say \u{201C}stop watching\u{201D}."
-        onStatus?(isTour ? "Watching your tour" : "Watching you", "Do it as you normally would. \(howToStopText)")
+        let cannotHearReason = isLesson ? DottieTeachListener.whyItCannotListen : nil
+        if isLesson, let startedAt { listenToTheLesson(startedAt: startedAt) }
+        let howToStopText = isLesson ? "Say \u{201C}done teaching\u{201D} when you\u{2019}re finished." : isTour ? "Say \u{201C}done\u{201D} when the tour is over." : "I'll stop in \(DottieWatchPlan.spokenDuration(length.seconds)), or say \u{201C}stop watching\u{201D}."
+        onStatus?(isLesson ? "Teach me" : isTour ? "Watching your tour" : "Watching you",
+                  (isLesson ? "Point at things and tell me what they\u{2019}re for. " : "Do it as you normally would. ") + howToStopText)
         frameTask = Task { [weak self] in
             await self?.keepTakingFrames()
         }
@@ -154,7 +171,46 @@ final class DottieWatchAndLearn: ObservableObject {
             await self?.learnWhenTimeIsUp()
         }
         DottieLog.notice("🎓 Watching started (\(public: isTour ? "tour" : "one job"), \(public: length.seconds) s, actions \(public: startedActionRecorder ? "on" : "off"))")
-        return DottieWatchPlan.startLine(length: length, isTour: isTour, onlyFramesReason: onlyFramesReason, looksMedical: looksMedical)
+        return DottieWatchPlan.startLine(length: length, isTour: isTour, onlyFramesReason: onlyFramesReason, looksMedical: looksMedical,
+                                         isLesson: isLesson, cannotHearReason: cannotHearReason)
+    }
+
+    // MARK: - A lesson
+
+    private func listenToTheLesson(startedAt: Date) {
+        teachListener.onSentence = { [weak self] words in
+            self?.noteSentence(words)
+        }
+        teachListener.isDottieSpeaking = isDottieSpeaking
+        teachListener.start(lessonStartedAt: startedAt)
+    }
+
+    /// A sentence the user said: "this" and "here" are linked to what the
+    /// pointer was on, and a box shows which thing that was.
+    private func noteSentence(_ words: [DottieSpokenWord]) {
+        guard isTeaching else { return }
+        if DottieTeachPlan.endsTheLesson(words.map(\.text).joined(separator: " ")) {
+            // Said out loud, so nobody is waiting for an answer to speak.
+            Task { [weak self] in await self?.learnWhenTimeIsUp() }
+            return
+        }
+        let recorder = DottieSmartReplayRecorder.shared
+        guard let remark = DottieTeachPlan.remark(words: words, spots: recorder.pointedSpotLog.spots, actions: recorder.watchedActions) else { return }
+        remarks.append(remark)
+        if let pointedFrame = remark.spots.last?.frame, isWatching { onPointedAt?(pointedFrame) }
+    }
+
+    /// What the lesson taught, kept to be checked in Home → Apps she knows.
+    private func keepLesson(_ understanding: DottieWatchPlan.Understanding, remarks: [DottieTeachPlan.Remark], howTo: DottieWatchedHowTo,
+                            taughtTasks: [DottieAppTask]) -> DottieLesson {
+        let questions = DottieTeachPlan.questions(remarks: remarks, fromModel: understanding.questions)
+        let lesson = DottieLesson(
+            taughtAt: Date(), name: howTo.name, appName: howTo.appName, places: howTo.places ?? [], summary: howTo.summary,
+            taskNames: taughtTasks.map(\.name), questions: questions.map { DottieLesson.Question(text: $0) },
+            testRequest: taughtTasks.first?.exampleRequests.first ?? ""
+        )
+        DottieLessons.shared.add(lesson)
+        return lesson
     }
 
     /// A frame every two seconds while watching, kept when the screen
@@ -248,6 +304,12 @@ final class DottieWatchAndLearn: ObservableObject {
     }
 
     private func stopAndWorkOut() async -> LearningOutcome {
+        // The last sentence is handed over before the lesson closes.
+        teachListener.stop()
+        let wasTeaching = isTeaching
+        let lessonRemarks = remarks
+        isTeaching = false
+        remarks = []
         isWatching = false
         frameTask?.cancel()
         countdown.cancel()
@@ -259,6 +321,7 @@ final class DottieWatchAndLearn: ObservableObject {
             actions = recorder.watchedActions
             droppedActionCount = recorder.droppedActionCount
         }
+        actions = DottieTeachPlan.actions(actions, adding: lessonRemarks)
         startedActionRecorder = false
         let watchedFrames = keptFrames
         let readings = screenReadings
@@ -281,13 +344,14 @@ final class DottieWatchAndLearn: ObservableObject {
         onStatus?("Got it", isTour ? "Working out what your tour showed…" : "Working out what you were doing…")
         let frontContext = DottieReplayContext.current()
         guard let understanding = await understand(frames: watchedFrames, readings: readings, actions: actions,
-                                                   droppedActionCount: droppedActionCount) else {
+                                                   droppedActionCount: droppedActionCount, isLesson: wasTeaching) else {
             statusLine = ""
             DottieLog.warning("🎓 Nothing learned: no usable answer (\(public: watchedFrames.count) frame(s), \(public: actions.count) action(s))")
             return LearningOutcome(line: "couldn't work out what the user was doing (the AI models didn't answer). say so and offer to watch again.",
                                    problemForUser: "I watched, but couldn't work out what you did, so nothing was saved. Say “watch me” to show me again.")
         }
-        return LearningOutcome(line: keepWhatWasLearned(understanding, actions: actions, frontContext: frontContext))
+        return LearningOutcome(line: keepWhatWasLearned(understanding, actions: actions, frontContext: frontContext,
+                                                        lessonRemarks: wasTeaching ? lessonRemarks : nil))
     }
 
     // MARK: - Understanding
@@ -295,10 +359,12 @@ final class DottieWatchAndLearn: ObservableObject {
     /// One text call for a job; a tour's parts get one each (six at most),
     /// with a few of their frames and the words read on screen.
     private func understand(frames watchedFrames: [KeptFrame], readings: [ScreenReading], actions: [DottieWatchedAction],
-                            droppedActionCount: Int) async -> DottieWatchPlan.Understanding? {
+                            droppedActionCount: Int, isLesson: Bool) async -> DottieWatchPlan.Understanding? {
         let sendsTypedText = Self.sendsTypedText
         let frameSeconds = watchedFrames.map(\.secondsIntoWatch)
-        let parts = isTour && !actions.isEmpty
+        // A long lesson is cut into parts like a tour, so none of it is lost.
+        let isCutIntoParts = isTour || (isLesson && actions.count > DottieWatchPlan.longLessonActions)
+        let parts = isCutIntoParts && !actions.isEmpty
             ? DottieWatchPlan.tourParts(of: actions)
             : [DottieWatchPlan.WatchPart(actionRange: 0..<actions.count, startSeconds: 0, endSeconds: frameSeconds.last ?? 0)]
         var understandings: [DottieWatchPlan.Understanding] = []
@@ -312,6 +378,7 @@ final class DottieWatchAndLearn: ObservableObject {
             let prompt = DottieWatchPlan.partPrompt(actions: actions, part: part, partNumber: partIndex + 1, partCount: parts.count,
                                                     screenTexts: screenTexts, note: userNote, sendsTypedText: sendsTypedText,
                                                     droppedActionCount: droppedActionCount)
+                + (isLesson ? "\n\n" + DottieTeachPlan.lessonInstructions : "")
             if parts.count > 1 { statusLine = "Working out part \(partIndex + 1) of \(parts.count)…" }
             if let reply = await askForUnderstanding(frames: pickedFrames, prompt: prompt),
                let understanding = DottieWatchPlan.understanding(from: reply) {
@@ -388,7 +455,7 @@ final class DottieWatchAndLearn: ObservableObject {
     /// Saves the how-to (and its skill) and the tasks it showed. Returns
     /// the line to say.
     private func keepWhatWasLearned(_ understanding: DottieWatchPlan.Understanding, actions: [DottieWatchedAction],
-                                    frontContext: DottieReplayContext) -> String {
+                                    frontContext: DottieReplayContext, lessonRemarks: [DottieTeachPlan.Remark]?) -> String {
         let actionPlaces = Array(Set(actions.map(\.placeKey).filter { !$0.isEmpty })).sorted()
         let frontPlace = frontContext.appBundleIdentifier.map { DottieAppTaskPlan.placeKey(siteHost: frontContext.siteHost, bundleIdentifier: $0) }
         let places = actionPlaces.isEmpty ? (frontPlace.map { [$0] } ?? []) : actionPlaces
@@ -406,9 +473,22 @@ final class DottieWatchAndLearn: ObservableObject {
         howTos.removeAll { $0.name.lowercased() == howTo.name.lowercased() && $0.appName == howTo.appName && $0.isTour == howTo.isTour }
         howTos.append(howTo)
         save()
-        let watchedTasks = DottieWatchPlan.appTasks(from: understanding, actions: actions, now: Date())
+        var watchedTasks = DottieWatchPlan.appTasks(from: understanding, actions: actions, now: Date())
+        if lessonRemarks != nil { watchedTasks = watchedTasks.map(DottieAppTaskPlan.taughtByUser) }
         let keptTaskCount = DottieAppTasks.shared.noteWatchedTasks(watchedTasks)
+        // The place most of it happened in gets its guide studied again.
+        let actionCounts = Dictionary(grouping: actions.filter { !$0.placeKey.isEmpty }, by: \.placeKey).mapValues(\.count)
+        if let mainPlace = actionCounts.max(by: { ($0.value, $1.key) < ($1.value, $0.key) })?.key ?? frontPlace {
+            DottieAppGuides.shared.studyIfDue(placeKey: mainPlace, appName: howTo.appName)
+        }
         statusLine = "Learned \(howTo.name)"
+        if let lessonRemarks {
+            let lesson = keepLesson(understanding, remarks: lessonRemarks, howTo: howTo, taughtTasks: watchedTasks)
+            let recap = DottieLessonPlan.recap(lesson)
+            onStatus?("Learned: \(howTo.name)", recap)
+            DottieLog.notice("🎓 Learned a lesson: \(public: keptTaskCount) task(s), \(public: lessonRemarks.count) remark(s), \(public: lesson.questions.count) question(s)")
+            return "learned it. what you understood: \(recap) tell the user this in your own words, in two or three short lines."
+        }
         onStatus?("Learned: \(howTo.name)", howTo.summary)
         DottieLog.notice("🎓 Learned by watching: \(public: understanding.pages.count) page(s), \(public: keptTaskCount) task(s) to do again")
         var line = "learned it. what you understood: \(howTo.summary)"
@@ -510,14 +590,14 @@ enum DottieWatchAndLearnTools: DottieToolModule {
         [
             DottieTool(
                 name: "watch_and_learn",
-                description: "Watch the user do a job on their Mac for a while (default 30 seconds, up to 15 minutes) and understand it in words, so Dottie can later do that job, or similar ones, by herself: 'watch me do this', 'watch me add a patient', 'learn how I do my spreadsheet'. For a tour of a whole app ('let me show you around OpenEMR') use mode tour: it watches until they say done and learns every page and task it shows. start begins watching (seconds, note: what they said the job is, mode); stop ends early and learns; list says what was learned; forget removes one by name. After learning, similar screen jobs and helpers use it on their own.",
+                description: "Watch the user do a job on their Mac for a while (default 30 seconds, up to 15 minutes; you watch, they do) and understand it in words, so Dottie can later do that job, or similar ones, by herself: 'watch me do this', 'watch me add a patient', 'learn how I do my spreadsheet'. For a tour of a whole app ('let me show you around OpenEMR') use mode tour: it watches until they say done and learns every page and task it shows. When they want to teach you while talking ('let me teach you how to add a patient', 'I'll teach you OpenEMR') use mode teach: it listens too, links 'this' and 'here' to what the mouse points at, and reads the lesson back for checking. start begins watching (seconds, note: what they said the job is, mode); stop ends early and learns; list says what was learned; forget removes one by name. After learning, similar screen jobs and helpers use it on their own.",
                 parameters: [
                     "type": "OBJECT",
                     "properties": [
                         "action": ["type": "STRING", "enum": ["start", "stop", "list", "forget"]],
                         "seconds": ["type": "NUMBER", "description": "For start: how long to watch, if they said (5 to 900)."],
                         "note": ["type": "STRING", "description": "For start: what they said the job is. For forget: its name."],
-                        "mode": ["type": "STRING", "enum": ["job", "tour"], "description": "For start: tour for showing a whole app until done."]
+                        "mode": ["type": "STRING", "enum": ["job", "tour", "teach"], "description": "For start: tour for showing a whole app until done, teach for a spoken lesson until done."]
                     ],
                     "required": ["action"]
                 ],
@@ -527,7 +607,8 @@ enum DottieWatchAndLearnTools: DottieToolModule {
                 switch arguments.dottieString("action") ?? "list" {
                 case "start":
                     let seconds = arguments.dottieNumber("seconds").map { Int($0) }
-                    return watcher.start(seconds: seconds, note: arguments.dottieString("note"), isTour: arguments.dottieString("mode") == "tour")
+                    return watcher.start(seconds: seconds, note: arguments.dottieString("note"), isTour: arguments.dottieString("mode") == "tour",
+                                         isLesson: arguments.dottieString("mode") == "teach")
                 case "stop":
                     return await watcher.stopAndLearn()
                 case "forget":

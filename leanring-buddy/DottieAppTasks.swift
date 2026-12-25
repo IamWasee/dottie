@@ -17,9 +17,8 @@
 //  isn't there; the task's notes go to Jev, its advisor and the step model.
 //  This is also the app memory review's "goal paths" (27 Nov): a finished
 //  job's path, replayed next time without asking a model per step.
-//  Each app or site also gets a short card on how it works, written once
-//  from what app memory saw and the tasks Dottie knows there, for the
-//  advisor and the step model. Stored in Application Support/Dottie/AppTasks/.
+//  Each app or site also gets a guide (DottieAppGuide), studied again when
+//  a finished job left something new. Stored in Application Support/Dottie/AppTasks/.
 //
 
 import Combine
@@ -54,6 +53,10 @@ struct DottieAppTaskStep: Codable, Equatable {
     let pressesReturn: Bool
     /// The window title it was done on.
     let pageTitle: String
+    /// What it brought onto the screen, looked for when it's done again
+    /// (DottieScriptCheck). Nil for steps kept before, and steps that stay
+    /// on their page.
+    var look: DottieScriptLook? = nil
 }
 
 /// Something that went wrong on a named task, and what worked instead.
@@ -99,9 +102,17 @@ struct DottieAppTask: Codable, Equatable, Identifiable {
     /// The user explained it in words in Home → Admin (DottieAppNotes): its
     /// steps are tips until a job records real ones.
     var learnedFromNotes: Bool? = nil
+    /// The steps as the user taught them, and the request they were shown
+    /// for. Doing the task never changes these; only a new lesson does.
+    var taughtSteps: [DottieAppTaskStep]? = nil
+    var taughtFor: String? = nil
+
+    /// Taught, and not done by Dottie herself yet.
+    var isUntriedLesson: Bool { taughtSteps != nil && timesSucceeded == 0 }
 }
 
-/// A short card on how one app or site works.
+/// The old paragraph on how one app or site works. No longer written: it's
+/// used only until the place has a guide (DottieAppGuide).
 struct DottieAppCard: Codable, Equatable {
     var appName: String
     var text: String
@@ -124,6 +135,12 @@ struct DottieAppTaskRecording: Equatable {
         placeKeys.append(placeKey)
         placeNames[placeKey] = placeName
         bundleIdentifiersByPlace[placeKey] = bundleIdentifier
+    }
+
+    /// What the last step brought onto the screen.
+    mutating func setLookOfLastStep(_ look: DottieScriptLook?) {
+        guard let lastIndex = steps.indices.last else { return }
+        steps[lastIndex].look = look
     }
 
     /// The last step changed nothing or Jev's check said it failed.
@@ -155,6 +172,24 @@ struct DottieAppTaskPathReplay: Equatable {
     /// Jev is doing the current step; the saved steps go on when Jev's
     /// move is that step.
     var jevIsDoingStep = false
+    /// The step just done should have brought a page: looked for first.
+    private(set) var awaitsPageCheck = false
+
+    /// Jev getting past a step that didn't fit, a few moves at most; the
+    /// saved steps go on once the screen is where the step should have led.
+    struct Repair: Equatable {
+        let namesAtStart: Set<String>
+        var movesMade = 0
+        var lastMoveWasTheStep = false
+    }
+
+    private(set) var repair: Repair?
+    private(set) var repairsLeft = maximumRepairs
+
+    static let maximumRepairs = 3
+    static let maximumMovesPerRepair = 4
+    /// How many steps ahead Jev may have come while getting past one.
+    private static let stepsLookedAhead = 4
 
     init(task: DottieAppTask) {
         self.task = task
@@ -163,10 +198,108 @@ struct DottieAppTaskPathReplay: Equatable {
     var isDone: Bool { nextStepIndex >= task.steps.count }
     var currentStep: DottieAppTaskStep? { isDone ? nil : task.steps[nextStepIndex] }
 
-    mutating func advance() {
+    /// `leavesPageToCheck` is false for a step that was already done.
+    mutating func advance(leavesPageToCheck: Bool = false) {
+        awaitsPageCheck = leavesPageToCheck && currentStep?.look != nil
         nextStepIndex += 1
         missedOnce = false
         jevIsDoingStep = false
+    }
+
+    // MARK: Safe runs (DottieScriptCheck)
+
+    /// Whether the step just done led to another page than it did before.
+    func pageIsWrong(on screenNames: DottieScreenNames) -> Bool {
+        guard awaitsPageCheck, nextStepIndex > 0 else { return false }
+        let verdict = DottieScriptCheckPlan.verdict(expected: task.steps[nextStepIndex - 1].look, screenNames: screenNames,
+                                                    nextTargetIsShown: isTargetShown(ofStepAt: nextStepIndex, keysOnScreen: screenNames.keys) ?? true)
+        return verdict == .wrong
+    }
+
+    mutating func pageWasChecked() {
+        guard awaitsPageCheck else { return }
+        awaitsPageCheck = false
+        missedOnce = false
+    }
+
+    var stepJustDone: DottieAppTaskStep? {
+        nextStepIndex > 0 && task.steps.indices.contains(nextStepIndex - 1) ? task.steps[nextStepIndex - 1] : nil
+    }
+
+    /// The step just done didn't work: it's the next one again.
+    mutating func stepBack() {
+        nextStepIndex = max(0, nextStepIndex - 1)
+        awaitsPageCheck = false
+        missedOnce = false
+        jevIsDoingStep = false
+    }
+
+    /// False when Jev already helped as often as it may.
+    mutating func beginRepair(namesOnScreen: DottieScreenNames) -> Bool {
+        guard repairsLeft > 0, !isDone else { return false }
+        repairsLeft -= 1
+        repair = Repair(namesAtStart: namesOnScreen.keys)
+        awaitsPageCheck = false
+        missedOnce = false
+        jevIsDoingStep = false
+        return true
+    }
+
+    var isRepairing: Bool { repair != nil }
+    var repairIsSpent: Bool { (repair?.movesMade ?? 0) >= Self.maximumMovesPerRepair }
+
+    mutating func noteRepairMove(wasTheStep: Bool) {
+        repair?.movesMade += 1
+        repair?.lastMoveWasTheStep = wasTheStep
+    }
+
+    /// Goes on with the saved steps once Jev's moves got the screen past
+    /// the step that didn't fit. The nearest step that fits wins, so none
+    /// is left out.
+    mutating func resumeIfBack(on screenNames: DottieScreenNames, lastMoveWorked: Bool) -> Bool {
+        guard let repair, repair.movesMade > 0, lastMoveWorked, !isDone else { return false }
+        for stepIndex in nextStepIndex..<min(nextStepIndex + Self.stepsLookedAhead, task.steps.count) {
+            guard let look = task.steps[stepIndex].look, look.appeared.count >= DottieScriptCheckPlan.minimumNames else { continue }
+            if DottieScriptCheckPlan.shownShare(of: look, on: screenNames) >= DottieScriptCheckPlan.resumeShare,
+               DottieScriptCheckPlan.shownShare(of: look, keysOnScreen: repair.namesAtStart) < DottieScriptCheckPlan.resumeShare {
+                resume(at: stepIndex + 1)
+                return true
+            }
+        }
+        // Without a look to go by: Jev did the step itself, or what the
+        // step after it needs has shown up.
+        let nextTargetShowedUp = isTargetShown(ofStepAt: nextStepIndex + 1, keysOnScreen: screenNames.keys) == true
+            && isTargetShown(ofStepAt: nextStepIndex + 1, keysOnScreen: repair.namesAtStart) == false
+        guard repair.lastMoveWasTheStep || nextTargetShowedUp else { return false }
+        resume(at: nextStepIndex + 1)
+        return true
+    }
+
+    private mutating func resume(at stepIndex: Int) {
+        nextStepIndex = stepIndex
+        repair = nil
+        missedOnce = false
+        jevIsDoingStep = false
+    }
+
+    /// Whether a step's target is on the screen, or nil for a step without one.
+    private func isTargetShown(ofStepAt stepIndex: Int, keysOnScreen: Set<String>) -> Bool? {
+        guard task.steps.indices.contains(stepIndex) else { return nil }
+        let step = task.steps[stepIndex]
+        switch step.kind {
+        case .click, .doubleClick, .rightClick, .typeIntoField, .hover:
+            let targetKey = DottieScreenNames.key(of: step.label)
+            return targetKey.isEmpty ? nil : keysOnScreen.contains(targetKey)
+        default:
+            return nil
+        }
+    }
+
+    /// What Jev is told while it gets past one step.
+    func noteForRepair(reason: String) -> String {
+        "Dottie is doing the saved task \"\(task.name)\" from memory. Step \(nextStepIndex + 1) of \(task.steps.count) "
+            + "(\(currentStep.map(DottieAppTaskPlan.stepLine) ?? "the last step")) didn't fit: \(reason). "
+            + "Get past just that step another way; the saved steps go on by themselves after it."
     }
 
     /// Whether this round types something whose words couldn't be placed.
@@ -184,7 +317,8 @@ struct DottieAppTaskPathReplay: Equatable {
                 .max { $0.score < $1.score }
             guard let closestBox else { return step }
             return DottieAppTaskStep(kind: step.kind, label: step.label, role: step.role, centerX: step.centerX, centerY: step.centerY,
-                                     text: closestBox.box.value, textCameFromRequest: false, pressesReturn: step.pressesReturn, pageTitle: step.pageTitle)
+                                     text: closestBox.box.value, textCameFromRequest: false, pressesReturn: step.pressesReturn, pageTitle: step.pageTitle,
+                                     look: step.look)
         }
     }
 
@@ -237,9 +371,6 @@ enum DottieAppTaskPlan {
     static let fitInSamePlace = 0.5
     /// Anywhere else, the request must name the task more clearly.
     static let fitElsewhere = 0.75
-    /// A card is written again after this long, or after this many new tasks.
-    static let cardRefreshInterval: TimeInterval = 30 * 24 * 60 * 60
-    static let newTasksThatRefreshACard = 3
 
     // MARK: Steps from Jev's moves
 
@@ -394,7 +525,10 @@ enum DottieAppTaskPlan {
             if step.kind == .typeIntoField && typedText == nil { return .jevTakesIt }
             // No label: a later round's click whose words couldn't be placed (DottieRoundReplayPlan).
             if step.kind != .typeIntoField && step.label.isEmpty { return .jevTakesIt }
-            guard let target = DottieLooseLabels.bestMatch(forLabel: step.label, role: step.role,
+            let label = labelToFind(for: step, recordedForRequest: oldRequest, newRequest: newRequest)
+            // Another person's row, and the new request doesn't say whose at that spot.
+            if step.kind != .typeIntoField && label.isEmpty { return .jevTakesIt }
+            guard let target = DottieLooseLabels.bestMatch(forLabel: label, role: step.role,
                                                            centerX: step.centerX, centerY: step.centerY, among: candidates) else {
                 return .notOnScreen
             }
@@ -451,6 +585,21 @@ enum DottieAppTaskPlan {
 
     private static func withoutWWW(_ host: String) -> String {
         host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
+    }
+
+    /// What a step clicks this time. A click on the old request's own words
+    /// ("Jane Doe" in a list) goes to the new request's at the same spot; a
+    /// person's name with nothing at that spot is empty, never the old person.
+    static func labelToFind(for step: DottieAppTaskStep, recordedForRequest oldRequest: String, newRequest: String) -> String {
+        guard step.kind != .typeIntoField, step.label.count >= 2, oldRequest != newRequest,
+              textCameFromRequest(step.label, requestText: oldRequest),
+              !textCameFromRequest(step.label, requestText: newRequest) else { return step.label }
+        if let slotText = slotValue(oldRequest: oldRequest, oldText: step.label, newRequest: newRequest) { return slotText }
+        // A button can share a word with the old request ("Patient"), so a
+        // looser match is only tried for a person's name.
+        let isAPerson = DottieScriptRecordCheck.people(in: oldRequest).contains { DottieScriptRecordCheck.holdsName($0, in: [step.label]) }
+        guard isAPerson else { return step.label }
+        return sameSpotWords(oldRequest: oldRequest, oldText: step.label, newRequest: newRequest) ?? ""
     }
 
     /// The text a typing step types this time: its own text, or for the
@@ -539,6 +688,8 @@ enum DottieAppTaskPlan {
         guard !task.steps.isEmpty else { return false }
         // Shown by the user while Dottie watched: tried once before it has worked.
         if task.learnedByWatching == true && task.timesRun == 0 { return true }
+        // A lesson that failed once may only have met a pop-up: three tries.
+        if task.isUntriedLesson && task.timesRun < 3 { return true }
         guard task.timesSucceeded >= 1 else { return false }
         if task.timesRun >= 3 && Double(task.timesSucceeded) / Double(task.timesRun) < 0.5 { return false }
         return true
@@ -585,7 +736,11 @@ enum DottieAppTaskPlan {
         task.lastUsed = now
         task.exampleRequests = keptExamples(task.exampleRequests, adding: request)
         task.places = Array(Set(task.places).union(recording.places)).sorted()
-        if stepsFit {
+        if let taughtSteps = task.taughtSteps, pathProblem == nil || recordedSteps.count * 2 < taughtSteps.count {
+            // What the user taught stays; the run only adds what each step led to.
+            task.steps = withLooks(task.steps, from: recordedSteps)
+            if let pathProblem { task.problems = keptProblems(task.problems, adding: pathProblem) }
+        } else if stepsFit {
             if var pathProblem {
                 pathProblem.fix = fixText(recordedSteps: recordedSteps, fromStep: pathProblem.stepNumber)
                 task.problems = keptProblems(task.problems, adding: pathProblem)
@@ -606,7 +761,38 @@ enum DottieAppTaskPlan {
         task.lastUsed = now
         task.exampleRequests = keptExamples(task.exampleRequests, adding: request)
         if let problem { task.problems = keptProblems(task.problems, adding: problem) }
+        // A way Dottie worked out herself stopped working: back to what the user taught.
+        if let taughtSteps = task.taughtSteps, !isSameWay(task.steps, taughtSteps) {
+            task.steps = taughtSteps
+            task.stepsRecordedFor = task.taughtFor ?? task.stepsRecordedFor
+        }
         return task
+    }
+
+    // MARK: Taught by the user
+
+    static func taughtByUser(_ task: DottieAppTask) -> DottieAppTask {
+        var taughtTask = task
+        taughtTask.taughtSteps = task.steps
+        taughtTask.taughtFor = task.stepsRecordedFor
+        return taughtTask
+    }
+
+    private static func isSameWay(_ first: [DottieAppTaskStep], _ second: [DottieAppTaskStep]) -> Bool {
+        first.count == second.count && zip(first, second).allSatisfy { $0.kind == $1.kind && $0.label == $1.label }
+    }
+
+    /// The same steps, each with what it led to in the newest run.
+    static func withLooks(_ steps: [DottieAppTaskStep], from recordedSteps: [DottieAppTaskStep]) -> [DottieAppTaskStep] {
+        var remainingSteps = recordedSteps[...]
+        return steps.map { step in
+            guard let matchIndex = remainingSteps.firstIndex(where: { $0.kind == step.kind && DottieLooseLabels.similarity($0.label, step.label) >= DottieLooseLabels.sameControlScore }),
+                  let look = remainingSteps[matchIndex].look else { return step }
+            remainingSteps = remainingSteps[(matchIndex + 1)...]
+            var stepWithLook = step
+            stepWithLook.look = look
+            return stepWithLook
+        }
     }
 
     static func keptExamples(_ examples: [String], adding request: String) -> [String] {
@@ -761,30 +947,6 @@ enum DottieAppTaskPlan {
         return updatedTasks
     }
 
-    /// Whether a place's card should be written (again).
-    static func cardIsDue(_ card: DottieAppCard?, taskCountNow: Int, now: Date) -> Bool {
-        guard let card else { return taskCountNow >= 1 }
-        return now.timeIntervalSince(card.madeAt) > cardRefreshInterval
-            || taskCountNow - card.taskCountWhenMade >= newTasksThatRefreshACard
-    }
-
-    /// The card call's prompt, from app memory's pages and the known tasks.
-    static func cardPrompt(appName: String, memoryLines: [String], tasks: [DottieAppTask], userNotes: String = "") -> String {
-        let taskLines = tasks.prefix(15).map { task in
-            "- \(task.name)" + (task.purpose.isEmpty ? "" : ": \(task.purpose)") + " (steps: "
-                + task.steps.prefix(6).map(stepLine).joined(separator: ", ") + ")"
-        }
-        return """
-        Write a short card on how \(appName) works, for an assistant that uses it by clicking, typing and pressing keys: \
-        what it's for, its main pages or areas and how to get to each, and how the tasks below are done. \
-        At most 120 words, plain short lines, nothing else.
-        What Dottie has seen in \(appName):
-        \(memoryLines.prefix(25).joined(separator: "\n"))
-        Tasks Dottie knows there:
-        \(taskLines.joined(separator: "\n"))
-        """ + (userNotes.isEmpty ? "" : "\n\(userNotes)\nKeep what the user said: it's the most reliable part.")
-    }
-
     static func cardKnowledgeText(_ card: DottieAppCard) -> String {
         "How \(card.appName) works (Dottie's card): " + card.text
     }
@@ -810,10 +972,18 @@ final class DottieAppTasks: ObservableObject {
         let taskToReplay: DottieAppTask?
         /// The task's notes (steps, done check, problems), for Jev and its advisor.
         let taskText: String
-        /// The app's card, for the advisor and the step model.
+        /// What the app's guide says that fits the job, the user's notes and
+        /// shortcuts, for the advisor, the guesser and the step model.
         let cardText: String
+        /// The same guide in a few lines for Jev.
+        let jevGuideText: String
 
-        static let nothing = JobStartKnowledge(task: nil, taskToReplay: nil, taskText: "", cardText: "")
+        static let nothing = JobStartKnowledge(task: nil, taskToReplay: nil, taskText: "", cardText: "", jevGuideText: "")
+
+        /// The same, for a job that carries on halfway: the saved steps start at the top.
+        var withoutReplay: JobStartKnowledge {
+            JobStartKnowledge(task: task, taskToReplay: nil, taskText: taskText, cardText: cardText, jevGuideText: jevGuideText)
+        }
 
         /// Everything, for the advisor and the step model.
         var fullText: String {
@@ -821,19 +991,10 @@ final class DottieAppTasks: ObservableObject {
         }
     }
 
-    /// Where a card is written for: the place and how to read app memory about it.
-    private struct CardPlace: Sendable {
-        let placeKey: String
-        let appName: String
-        let bundleIdentifier: String?
-        let siteHost: String?
-    }
-
     @Published private(set) var tasks: [DottieAppTask] = []
     private var cardsByPlace: [String: DottieAppCard] = [:]
     private let folderURL: URL
     private var taskIDsBeingNamed = Set<UUID>()
-    private var placesGettingACard = Set<String>()
 
     private init() {
         let applicationSupportURL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
@@ -860,8 +1021,11 @@ final class DottieAppTasks: ObservableObject {
         var placeKeys = DottieAppTaskPlan.placeKeys(frontPlaceKey: frontPlaceKey, requestText: taskText)
         if startedFromDottie { placeKeys.formUnion(tasks.flatMap(\.places)) }
         let task = DottieAppTaskPlan.bestTask(forRequest: taskText, placeKeys: placeKeys, among: tasks)
-        let cardPlaceKey = task?.places.first(where: { placeKeys.contains($0) }) ?? task?.places.first ?? frontPlaceKey
-        let savedCardText = cardPlaceKey.flatMap { cardsByPlace[$0] }.map(DottieAppTaskPlan.cardKnowledgeText) ?? ""
+        let cardPlaceKey = task?.places.first(where: { placeKeys.contains($0) }) ?? task?.places.first
+            ?? DottieAppGuides.shared.placeNamed(in: taskText) ?? frontPlaceKey
+        let guide = cardPlaceKey.flatMap { DottieAppGuides.shared.guide(forPlace: $0) }
+        let savedCardText = guide.map { DottieAppGuidePlan.jobText($0, forTask: taskText) }
+            ?? cardPlaceKey.flatMap { cardsByPlace[$0] }.map(DottieAppTaskPlan.cardKnowledgeText) ?? ""
         // What the user typed about the place in Home → Admin goes with the card.
         let userNotesText = cardPlaceKey.map { DottieAppNotes.shared.knowledgeText(forPlace: $0) } ?? ""
         // And the keyboard shortcuts the user added for it (DottieUserShortcuts).
@@ -874,7 +1038,8 @@ final class DottieAppTasks: ObservableObject {
             task: task,
             taskToReplay: task.flatMap { DottieAppTaskPlan.isWorthReplaying($0) ? $0 : nil },
             taskText: task.map(DottieAppTaskPlan.knowledgeText) ?? "",
-            cardText: cardText
+            cardText: cardText,
+            jevGuideText: guide.map { DottieAppGuidePlan.jevText($0, forTask: taskText) } ?? ""
         )
     }
 
@@ -892,16 +1057,11 @@ final class DottieAppTasks: ObservableObject {
         }
         keep(updatedTask)
         DottieLog.notice("🗂️ Kept a finished job as a task (\(public: updatedTask.steps.count) steps, worked \(public: updatedTask.timesSucceeded) of \(public: updatedTask.timesRun) times)")
-        let cardPlace = recording.mainPlaceKey.map { placeKey in
-            CardPlace(placeKey: placeKey, appName: recording.mainPlaceName ?? updatedTask.appName,
-                      bundleIdentifier: recording.bundleIdentifiersByPlace[placeKey],
-                      siteHost: placeKey == recording.bundleIdentifiersByPlace[placeKey]?.lowercased() ? nil : placeKey)
+        let studyPlace: @MainActor () -> Void = {
+            guard let placeKey = recording.mainPlaceKey else { return }
+            DottieAppGuides.shared.studyIfDue(placeKey: placeKey, appName: recording.mainPlaceName ?? updatedTask.appName)
         }
-        if updatedTask.isNamed {
-            if let cardPlace { writeCardIfDue(for: cardPlace) }
-        } else {
-            name(updatedTask, thenCardFor: cardPlace)
-        }
+        if updatedTask.isNamed { studyPlace() } else { name(updatedTask, then: studyPlace) }
     }
 
     /// Jev couldn't finish a job it was doing from a saved task.
@@ -929,6 +1089,15 @@ final class DottieAppTasks: ObservableObject {
         saveCards()
     }
 
+    /// What the user answered about a lesson, kept with its tasks.
+    func addTip(_ tip: String, toTasksNamed taskNames: [String], places: [String]) {
+        let wantedNames = Set(taskNames.map { $0.lowercased() })
+        for index in tasks.indices where wantedNames.contains(tasks[index].name.lowercased()) && !Set(tasks[index].places).isDisjoint(with: places) {
+            tasks[index].tips = Array((tasks[index].tips + [tip]).suffix(6))
+        }
+        saveTasks()
+    }
+
     func forget(taskID: UUID) {
         tasks.removeAll { $0.id == taskID }
         saveTasks()
@@ -945,7 +1114,7 @@ final class DottieAppTasks: ObservableObject {
     }
 
     /// One cheap text call names the task the way the app's users would.
-    private func name(_ task: DottieAppTask, thenCardFor cardPlace: CardPlace?) {
+    private func name(_ task: DottieAppTask, then studyPlace: @escaping @MainActor () -> Void) {
         guard !taskIDsBeingNamed.contains(task.id) else { return }
         taskIDsBeingNamed.insert(task.id)
         let knownNames = tasks.filter { $0.isNamed && !Set($0.places).isDisjoint(with: task.places) }.map(\.name)
@@ -963,39 +1132,11 @@ final class DottieAppTasks: ObservableObject {
             } else {
                 DottieLog.notice("🗂️ A finished job couldn't be named this time; it keeps its first name")
             }
-            if let cardPlace { self.writeCardIfDue(for: cardPlace) }
+            studyPlace()
         }
     }
 
-    /// One cheap text call writes how the app works, from app memory's pages
-    /// and the tasks Dottie knows there; again after 30 days or 3 new tasks.
-    private func writeCardIfDue(for cardPlace: CardPlace) {
-        let placeTasks = tasks.filter { $0.places.contains(cardPlace.placeKey) }
-        guard !placesGettingACard.contains(cardPlace.placeKey),
-              DottieAppTaskPlan.cardIsDue(cardsByPlace[cardPlace.placeKey], taskCountNow: placeTasks.count, now: Date()) else { return }
-        placesGettingACard.insert(cardPlace.placeKey)
-        let memoryLines = cardPlace.bundleIdentifier.map {
-            DottieAppMemory.shared.cardMaterial(bundleIdentifier: $0, siteHost: cardPlace.siteHost)
-        } ?? []
-        let prompt = DottieAppTaskPlan.cardPrompt(appName: cardPlace.appName, memoryLines: memoryLines, tasks: placeTasks,
-                                                  userNotes: DottieAppNotes.shared.knowledgeText(forPlace: cardPlace.placeKey))
-        let taskCount = placeTasks.count
-        Task { [weak self] in
-            let answerText = await DottieChat.send(DottieAppTasks.textRequestBody(prompt: prompt, maximumOutputTokens: 260), timeout: 30)
-            guard let self else { return }
-            self.placesGettingACard.remove(cardPlace.placeKey)
-            guard let answerText, !answerText.isEmpty else {
-                DottieLog.notice("🗂️ An app's card couldn't be written this time")
-                return
-            }
-            self.cardsByPlace[cardPlace.placeKey] = DottieAppCard(appName: cardPlace.appName, text: String(answerText.prefix(1200)),
-                                                                  madeAt: Date(), taskCountWhenMade: taskCount)
-            self.saveCards()
-            DottieLog.notice("🗂️ Wrote a card on how an app works")
-        }
-    }
-
-    /// The card for a place, for Home → Admin.
+    /// The old paragraph for a place with no guide yet.
     func card(forPlace placeKey: String) -> DottieAppCard? {
         cardsByPlace[placeKey]
     }
@@ -1003,20 +1144,12 @@ final class DottieAppTasks: ObservableObject {
     /// The places that have a card, for Home → Admin.
     var cardPlaceKeys: Set<String> { Set(cardsByPlace.keys) }
 
-    /// The user taught Dottie about a place in Home → Admin: the model's card
-    /// replaces the old one and the tasks it named are kept. Kept even with
-    /// app memory off, since the user asked for it.
-    func noteTaught(placeKey: String, appName: String, card cardText: String, tasks taughtTasks: [DottieAppTask]) {
-        if !taughtTasks.isEmpty {
-            tasks = DottieAppNotesPlan.tasksAfterTeaching(tasks, adding: taughtTasks)
-            saveTasks()
-        }
-        if !cardText.isEmpty {
-            cardsByPlace[placeKey] = DottieAppCard(appName: appName, text: cardText, madeAt: Date(),
-                                                   taskCountWhenMade: tasks.filter { $0.places.contains(placeKey) }.count)
-            saveCards()
-        }
-        objectWillChange.send()
+    /// The jobs the user explained in their notes. Kept even with app
+    /// memory off, since the user asked for it.
+    func noteTaught(tasks taughtTasks: [DottieAppTask]) {
+        guard !taughtTasks.isEmpty else { return }
+        tasks = DottieAppNotesPlan.tasksAfterTeaching(tasks, adding: taughtTasks)
+        saveTasks()
     }
 
     /// A text-only ask; the Worker sends it to the cheap text model first.

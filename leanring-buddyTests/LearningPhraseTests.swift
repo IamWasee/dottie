@@ -43,6 +43,40 @@ struct LearningPhraseTests {
         #expect(DottieLearningPhrase.startWatching(seconds: 30).toolArguments["mode"] == nil)
     }
 
+    @Test func lettingYouTeachStartsALesson() {
+        #expect(phrase("let me teach you how to add a patient") == .startTeaching(note: "how to add a patient"))
+        #expect(phrase("I'll teach you a task in Notion") == .startTeaching(note: "a task in notion"))
+        #expect(phrase("let me teach you this") == .startTeaching(note: nil))
+        #expect(phrase("let me teach you") == .startTeaching(note: nil))
+        #expect(phrase("teach me how to add a patient") == nil)
+        #expect(phrase("can you teach me spanish") == nil)
+    }
+
+    @Test func aLessonIsPassedToTheWatcherAsTeaching() {
+        let teaching = DottieLearningPhrase.startTeaching(note: "how to add a patient")
+        #expect(teaching.toolName == "watch_and_learn")
+        #expect(teaching.toolArguments["action"] as? String == "start")
+        #expect(teaching.toolArguments["mode"] as? String == "teach")
+        #expect(teaching.toolArguments["note"] as? String == "how to add a patient")
+        #expect(DottieLearningPhrase.startTeaching(note: nil).toolArguments["note"] == nil)
+    }
+
+    @Test func doneTeachingEndsALessonOnlyWhileItRuns() {
+        #expect(phrase("done teaching", watching: true) == .stopWatching)
+        #expect(phrase("done teaching") == nil)
+    }
+
+    @Test func aLessonStartsWithHowToEndIt() {
+        let length = DottieWatchPlan.watchLength(requestedSeconds: nil, isTour: true)
+        let heardLine = DottieWatchPlan.startLine(length: length, isTour: false, onlyFramesReason: nil, looksMedical: false, isLesson: true)
+        let shownLine = DottieLearningPhrase.startTeaching(note: nil).doneText(forToolResult: heardLine)
+        #expect(shownLine.hasPrefix("Watching and listening."))
+        #expect(shownLine.contains("done teaching"))
+        let deafLine = DottieWatchPlan.startLine(length: length, isTour: false, onlyFramesReason: nil, looksMedical: false, isLesson: true,
+                                                 cannotHearReason: "Dottie needs Microphone access")
+        #expect(deafLine.contains("not hear you: Dottie needs Microphone access"))
+    }
+
     @Test func spokenNumbersUpToTwentyAndHoursAreUnderstood() {
         #expect(phrase("watch me for five minutes") == .startWatching(seconds: 300))
         #expect(phrase("watch me for fifteen minutes") == .startWatching(seconds: 900))

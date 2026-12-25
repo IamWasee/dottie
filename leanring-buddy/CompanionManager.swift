@@ -169,7 +169,7 @@ final class CompanionManager: ObservableObject {
     /// The second look at where Live pointed; replaced by the next point request.
     private var livePointingRefinementTask: Task<Void, Never>?
     /// What voice Dottie draws on screen when asked.
-    private let drawingOverlayManager = DottieDrawingOverlayManager()
+    let drawingOverlayManager = DottieDrawingOverlayManager()
     /// Multi-step jobs on the screen ("open opera, find my kaggle rank").
     let screenTaskRunner = DottieScreenTaskRunner()
     /// Web jobs done inside the browser while the Mac is locked.
