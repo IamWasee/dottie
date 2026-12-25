@@ -14,7 +14,7 @@ import Testing
 @MainActor
 struct ScriptRunsTests {
     private typealias Plan = DottieScriptRunsPlan
-    private let request = "Add 3 patients: Jane Doe, 02/03/1985; John Smith, 04/05/1990; Ann Lee, 06/07/1992"
+    private let request = "Add 3 new patients: Jane Doe, 02/03/1985; John Smith, 04/05/1990; Ann Lee, 06/07/1992"
     private let startedAt = Date(timeIntervalSince1970: 1_000_000)
 
     private func stoppedRuns(round: Int = 1) -> [DottieUnfinishedRun] {
