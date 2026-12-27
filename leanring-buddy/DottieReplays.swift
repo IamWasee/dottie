@@ -444,23 +444,57 @@ enum DottieAX {
         return nil
     }
 
+    /// The web area found by the last walk, and the window it was in.
+    private static var lastFoundWebArea: (window: AXUIElement, processIdentifier: Int32, windowTitle: String?, element: AXUIElement, foundAt: Date)?
+
+    /// An element's role and children in one round trip to its app.
+    private static func roleAndChildren(_ element: AXUIElement) -> (role: String?, children: [AXUIElement]) {
+        var valuesArray: CFArray?
+        guard AXUIElementCopyMultipleAttributeValues(element, [kAXRoleAttribute, kAXChildrenAttribute] as CFArray,
+                                                     AXCopyMultipleAttributeOptions(rawValue: 0), &valuesArray) == .success,
+              let values = valuesArray as? [AnyObject], values.count == 2 else { return (nil, []) }
+        return (values[0] as? String, values[1] as? [AXUIElement] ?? [])
+    }
+
+    private static func siteHost(ofWebArea webArea: AXUIElement) -> String? {
+        string(webArea, "AXURL").flatMap { URL(string: $0)?.host }?.replacingOccurrences(of: "www.", with: "")
+    }
+
     /// The page's host in a browser window, from its web area's address.
+    /// Finding the web area walks up to 400 elements on the main thread, and
+    /// every screen-job step asks, so the one found last is asked for its
+    /// address again while the window and its title stay the same. The
+    /// address itself is always read fresh.
     static func siteHost(inWindow window: AXUIElement) -> String? {
         if let document = string(window, kAXDocumentAttribute), let host = URL(string: document)?.host {
             return host.replacingOccurrences(of: "www.", with: "")
         }
+        var processIdentifier: pid_t = 0
+        AXUIElementGetPid(window, &processIdentifier)
+        let windowTitle = string(window, kAXTitleAttribute)
+        let now = Date()
+        if let lastFoundWebArea, CFEqual(lastFoundWebArea.window, window),
+           DottieAppMemoryPlan.canReuseFrontSiteRead(
+               previousProcessIdentifier: lastFoundWebArea.processIdentifier, previousWindowTitle: lastFoundWebArea.windowTitle,
+               previousReadAt: lastFoundWebArea.foundAt, processIdentifier: processIdentifier, windowTitle: windowTitle, now: now),
+           let host = siteHost(ofWebArea: lastFoundWebArea.element) {
+            return host
+        }
+        lastFoundWebArea = nil
         var elementsToVisit = [window]
         var visitedCount = 0
         while !elementsToVisit.isEmpty, visitedCount < 400 {
             let element = elementsToVisit.removeFirst()
             visitedCount += 1
-            if string(element, kAXRoleAttribute) == "AXWebArea" {
-                if let address = string(element, "AXURL"), let host = URL(string: address)?.host {
-                    return host.replacingOccurrences(of: "www.", with: "")
+            let (role, childElements) = roleAndChildren(element)
+            if role == "AXWebArea" {
+                if let host = siteHost(ofWebArea: element) {
+                    lastFoundWebArea = (window, processIdentifier, windowTitle, element, now)
+                    return host
                 }
                 continue
             }
-            elementsToVisit.append(contentsOf: children(element))
+            elementsToVisit.append(contentsOf: childElements)
         }
         return nil
     }
