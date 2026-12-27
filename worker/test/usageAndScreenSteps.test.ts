@@ -52,8 +52,8 @@ function neverAnswering(init?: RequestInit): Promise<Response> {
 /** A fetch that answers Claude at once and never answers GLM. */
 function stubGLMThatNeverAnswers() {
   vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
-    const address = String(input instanceof Request ? input.url : input);
-    return address.includes("anthropic.com") ? claudeAnswer("click Notes") : await neverAnswering(init);
+    const { host } = new URL(input instanceof Request ? input.url : input);
+    return host === "api.anthropic.com" ? claudeAnswer("click Notes") : await neverAnswering(init);
   });
 }
 
