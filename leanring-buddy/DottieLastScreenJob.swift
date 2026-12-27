@@ -49,6 +49,9 @@ struct DottieLastScreenJob: Equatable {
         if !stuckLines.isEmpty {
             lines.append("it got stuck because: " + stuckLines.joined(separator: ", "))
         }
+        if !jevStats.orders.isEmpty {
+            lines.append("the planner's last orders to it were: " + jevStats.orders.map { "\"\($0)\"" }.joined(separator: ", then "))
+        }
         if jevStats.userQuestions > 0 {
             lines.append("it asked the user \(jevStats.userQuestions) question\(jevStats.userQuestions == 1 ? "" : "s") and got \(jevStats.userAnswers) answer\(jevStats.userAnswers == 1 ? "" : "s")")
         }

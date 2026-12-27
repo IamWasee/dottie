@@ -1825,6 +1825,9 @@ final class CompanionManager: ObservableObject {
         /// A helper asked for these on-screen steps (<SCREEN_JOB>): the
         /// result goes back to it instead of being said out loud.
         var returnsToHelperAgentID: UUID?
+        /// What the user said for this job and before it, for Claude while
+        /// it and Jev do the job (DottieBrainTalk).
+        var context = DottieBrainTalkPlan.JobContext.none
     }
 
     /// Jobs asked for while another was running, oldest first. Each starts
@@ -1906,7 +1909,8 @@ final class CompanionManager: ObservableObject {
     /// being asked about once, and no limit they never gave is added.
     private func startScreenTaskAskedInThisTurn(_ taskText: String, referenceImageNames: [String], restart: Bool) -> String {
         guard let userWords = currentTurnUserWords else {
-            return startScreenTask(ScreenJob(text: taskText, referenceImageNames: referenceImageNames, restart: restart))
+            return startScreenTask(ScreenJob(text: taskText, referenceImageNames: referenceImageNames, restart: restart,
+                                             context: .init(conversationText: contextWindow.textForScreenJob())))
         }
         if DottieScreenJobHintPlan.isStopRequest(userWords) {
             DottieLog.notice("🧭 Not starting a screen job: the user only asked to stop")
@@ -1919,7 +1923,8 @@ final class CompanionManager: ObservableObject {
             return askAgainReply
         }
         let wholeTaskText = DottieAskedWords.droppingLimitsTheUserNeverSet(from: taskText, userWords: userWords)
-        return startScreenTask(ScreenJob(text: wholeTaskText, referenceImageNames: referenceImageNames, restart: restart))
+        return startScreenTask(ScreenJob(text: wholeTaskText, referenceImageNames: referenceImageNames, restart: restart,
+                                         context: .init(userWords: userWords, conversationText: contextWindow.textForScreenJob())))
     }
 
     /// Starts a multi-step job, or lines it up behind the running one.
@@ -2031,7 +2036,7 @@ final class CompanionManager: ObservableObject {
                 DottieScreenTaskRunner.ReferenceImage(name: item.name, description: item.description, jpegData: $0)
             }
         }
-        screenTaskRunner.start(task: taskText, referenceImages: referenceImages) { [weak self] outcome in
+        screenTaskRunner.start(task: taskText, referenceImages: referenceImages, context: job.context) { [weak self] outcome in
             self?.finishScreenTask(taskText: taskText, outcome: outcome, repliesToPhone: job.repliesToPhone, closingMessage: job.closingMessage, returnsToHelperAgentID: job.returnsToHelperAgentID)
         }
     }
@@ -2401,7 +2406,8 @@ final class CompanionManager: ObservableObject {
                     repliesToPhone: failedJob.repliesToPhone,
                     restart: true,
                     closingMessage: failedJob.closingMessage,
-                    returnsToHelperAgentID: failedJob.returnsToHelperAgentID
+                    returnsToHelperAgentID: failedJob.returnsToHelperAgentID,
+                    context: failedJob.context
                 )
                 DottieAwayMode.shared.record(.note, title: "Trying again", detail: "\(taskText.prefix(200)) (stopped because: \(reason))")
                 queuedScreenTasks.insert(retryJob, at: 0)

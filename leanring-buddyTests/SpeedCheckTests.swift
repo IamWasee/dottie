@@ -108,6 +108,19 @@ struct SpeedCheckTests {
         #expect(milliseconds < 200, "one Jev step took \(milliseconds) ms")
     }
 
+    @Test func wordingJevsReportOnAPackedScreen() {
+        let screenTexts = packedScreenTexts(count: 400)
+        let namesBefore = DottieScreenNames(controls: [], texts: Array(screenTexts.prefix(50)))
+        let namesAfter = DottieScreenNames(controls: [], texts: screenTexts)
+        let milliseconds = fastestMilliseconds {
+            var moveLog = DottieJevMoveLog()
+            moveLog.noteMove("clicked Row 5")
+            moveLog.noteScreenAfterLastMove(changedNothing: false, newNames: DottieBrainTalkPlan.newNames(before: namesBefore, after: namesAfter))
+            _ = DottieBrainTalkPlan.text(of: DottieBrainTalkPlan.Report(inFront: "Safari", moves: moveLog.entriesSinceReport))
+        }
+        #expect(milliseconds < 50, "one report took \(milliseconds) ms")
+    }
+
     @Test func readingABigFolderAndALongRequestOnEachStep() {
         let itemNames = (0..<3_000).map { "mod number \($0).jar" }
         let longRequest = String(repeating: "open the folder, do not download, move or delete anything, then check it. ", count: 40)

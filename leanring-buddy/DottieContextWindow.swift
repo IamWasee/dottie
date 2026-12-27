@@ -75,6 +75,14 @@ final class DottieContextWindow: ObservableObject {
         return DottieContextWindowPlan.contents(of: talkerWindow)
     }
 
+    /// The newest part of the conversation for a screen job that starts now
+    /// (DottieBrainTalk).
+    func textForScreenJob() -> String {
+        DottieContextWindowPlan.plainText(of: DottieContextWindowPlan.window(
+            liveExchanges: liveExchanges, summary: state.summary, budgetTokens: DottieContextWindowPlan.screenJobTokenBudget
+        ))
+    }
+
     // MARK: Home's buttons
 
     /// Folds everything but the newest exchanges into the summary now.

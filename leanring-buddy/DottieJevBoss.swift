@@ -101,8 +101,8 @@ enum DottieJevBossPlan {
 
     /// What the boss reads when Jev is stuck: it can't click, Jev does.
     static let bossLine = """
-    You are Jev's boss: you can see the screen (the picture) but you have no hands, Jev does the moves. First look back at the moves so far against the job: what's done, and what went wrong? Then tell Jev the one move for this step only (pick or click); Jev carries on by itself after it.
-    Jev is stuck and can't act on a note: answer with pick or click (name the exact thing to click), or done or wait. If you can't tell what this step needs either, ask the user one short question: {"do":"ask","question":"..."}.
+    You are Jev's boss: this time you do see the screen yourself (the picture), but you still have no hands, Jev does the moves. First look back at the moves so far against the job: what's done, and what went wrong? Then tell Jev the one move for this step only (pick or click); Jev carries on by itself after it.
+    Jev is stuck and can't act on a note: answer with pick or click (name the exact thing to click), an order that says what to type, press or open, or done or wait. If you can't tell what this step needs either, ask the user one short question: {"do":"ask","question":"..."}.
     """
 
     // MARK: 3. Asking the user
