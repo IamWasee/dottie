@@ -112,6 +112,11 @@ jobs:
             2>&1 | tee test.log | grep -E "error:|Test (Suite|Case|run)|✔|✘|◇ Test run|passed|failed|TEST (SUCCEEDED|FAILED)|BUILD (SUCCEEDED|FAILED)" || true
           grep -q "TEST SUCCEEDED" test.log
 
+      - name: Speed numbers
+        # The times the speed checks measured on this Mac, before and after.
+        if: always()
+        run: cat "$(getconf DARWIN_USER_TEMP_DIR)"/dottie-speed-numbers/*.txt || true
+
       - name: Test summary
         if: always()
         run: |

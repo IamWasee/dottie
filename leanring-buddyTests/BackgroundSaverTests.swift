@@ -74,6 +74,14 @@ struct BackgroundSaverTests {
         return Double(duration.components.seconds) * 1_000 + Double(duration.components.attoseconds) / 1_000_000_000_000_000
     }
 
+    /// Leaves a measured time for the Build workflow to show: what a test
+    /// prints doesn't reach its log.
+    private func noteSpeed(_ speedLine: String) {
+        let folderURL = FileManager.default.temporaryDirectory.appendingPathComponent("dottie-speed-numbers", isDirectory: true)
+        try? FileManager.default.createDirectory(at: folderURL, withIntermediateDirectories: true)
+        try? Data((speedLine + "\n").utf8).write(to: folderURL.appendingPathComponent("\(UUID().uuidString).txt"))
+    }
+
     @Test func nothingIsWrittenWhileChangesAreGathered() {
         let writeLog = WriteLog()
         let saver = quietSaver(writeLog)
@@ -189,8 +197,8 @@ struct BackgroundSaverTests {
         }
         let backgroundMilliseconds = milliseconds { saver.finishSaving() }
 
-        print("App memory speed check passed on: \(fileKilobytes) KB file, \(changeCount) changes,",
-              "main thread before \(oldMilliseconds) ms, now \(handOverMilliseconds) ms, background write \(backgroundMilliseconds) ms")
+        noteSpeed("App memory, \(fileKilobytes) KB file, \(changeCount) changes: main thread before \(oldMilliseconds) ms, "
+            + "now \(handOverMilliseconds) ms, one background write \(backgroundMilliseconds) ms")
         #expect(handOverMilliseconds * 10 < oldMilliseconds,
                 "handing over took \(handOverMilliseconds) ms, the old way \(oldMilliseconds) ms")
     }
@@ -251,7 +259,7 @@ struct BackgroundSaverTests {
             }
         }
         let nowMilliseconds = milliseconds { _ = DottieAppMemoryPlan.optionsNotingMisses(options, on: page, now: now) }
-        print("Wrong click notes speed check passed on: before \(fromScratchMilliseconds) ms a step, now \(nowMilliseconds) ms")
+        noteSpeed("Wrong click notes, one step: before \(fromScratchMilliseconds) ms, now \(nowMilliseconds) ms")
         #expect(nowMilliseconds < fromScratchMilliseconds)
     }
 
