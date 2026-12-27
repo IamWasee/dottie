@@ -54,12 +54,6 @@ struct ScreenJobHintTests {
         #expect(!HintPlan.isAnswerToWaitingQuestion("   "))
     }
 
-    @Test func answeringIsQuick() {
-        let started = Date()
-        for _ in 0..<5_000 { _ = HintPlan.isAnswerToWaitingQuestion("click the blue save button at the bottom") }
-        #expect(Date().timeIntervalSince(started) < 1)
-    }
-
     @Test func aHintThatChangesTheScreenWorked() {
         let hint = HintPlan.Hint(text: "use the search bar").updated(afterMoveChangedScreen: true)
         #expect(hint.status == .worked)

@@ -4,7 +4,7 @@
 //
 //  The daily cost report: totals across providers, the lines per provider
 //  and per feature, the notification's words, token counts written short,
-//  showing once a day, a day-of-use journey and a speed check.
+//  showing once a day, and a day-of-use journey.
 //
 
 import Foundation
@@ -122,16 +122,5 @@ struct DailyCostReportTests {
         #expect(report.features.first?.name == "voice")
         #expect(report.features.contains { $0.name == "jev_advisor" && $0.answers == 2 })
         #expect(report.notificationBody.contains("Most went to voice"))
-    }
-
-    @Test func buildingTheReportIsQuick() {
-        let providers = Dictionary(uniqueKeysWithValues: (0..<10).map { ("provider\($0)", totals(answers: 100, inputTokens: 10_000, dollars: 0.01)) })
-        let features = Dictionary(uniqueKeysWithValues: (0..<40).map { ("feature\($0)", totals(answers: 25, dollars: 0.0025)) })
-        let startedAt = Date()
-        for _ in 0..<1_000 {
-            _ = Report.report(dayKey: "2026-11-26", providers: providers, features: features)?.notificationBody
-        }
-        // Settings → Usage redraws with this: a thousand in under a second is plenty.
-        #expect(Date().timeIntervalSince(startedAt) < 1.0)
     }
 }

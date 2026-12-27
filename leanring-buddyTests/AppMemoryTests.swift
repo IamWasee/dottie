@@ -222,6 +222,14 @@ struct AppMemoryTests {
         #expect(noted[2].textForModels == DottieJevDriverPlan.Move.scrollDown.description)
     }
 
+    @Test func aButtonThatOpenedDifferentPagesNotesTheUsualOne() {
+        let memoryPage = page("home", clicks: [click("Reports", to: "old reports", timesSeen: 1),
+                                               click("Reports", to: "monthly reports", timesSeen: 4)])
+        let options = [DottieJevDriverPlan.Option(key: "o1", move: .click(label: "Reports", centerX: 1, centerY: 1))]
+        let noted = Plan.optionsNotingRememberedClicks(options, on: memoryPage)
+        #expect(noted[0].memoryNote == "Dottie clicked this here before and it opened \"monthly reports\"")
+    }
+
     @Test func aPagesKeySaysItsSite() {
         #expect(Plan.siteHost(ofPageKey: "com.google.chrome|youtube.com|home") == "youtube.com")
         #expect(Plan.siteHost(ofPageKey: "com.apple.mail||inbox") == nil)

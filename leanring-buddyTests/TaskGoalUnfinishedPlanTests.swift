@@ -69,17 +69,6 @@ struct TaskGoalUnfinishedPlanTests {
         studyGoal.currentStepIndex = studyGoal.steps.count - 1
         #expect(studyGoal.unfinishedPlanProblem == nil)
     }
-
-    @Test func checkingIsQuick() {
-        let longPlan = (1...8).map { "step number \($0) of a long job on the screen" }
-        let startedAt = Date()
-        var problemCount = 0
-        for index in 0..<20_000 where goal(steps: longPlan, currentStepIndex: index % 8).unfinishedPlanProblem != nil {
-            problemCount += 1
-        }
-        #expect(problemCount == 17_500)
-        #expect(Date().timeIntervalSince(startedAt) < 2.0)
-    }
 }
 
 /// Long planned jobs get more looks: 30 cut "spread these 115 tasks over

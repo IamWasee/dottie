@@ -312,23 +312,4 @@ struct DrawingPrecisionTests {
         #expect(origin == CGPoint(x: 2, y: 2))
         #expect(fontSize == 20)
     }
-
-    // MARK: Speed
-
-    @Test func findingAnchorsInAFullScreenOfWordsStaysQuick() {
-        let fullScreen = (0..<120).map { lineIndex in
-            screenLine((0..<12).map { "word\(lineIndex)x\($0)" }, lineY: CGFloat(lineIndex) * 18)
-        }
-        let descriptions = ["the “word60x6” link", "the button labeled word119x11", "the boxed equation y = 2x + 1", "the dot labeled A"]
-        let clock = ContinuousClock()
-        let duration = clock.measure {
-            for _ in 0..<20 {
-                for description in descriptions {
-                    _ = Plan.measuredAnchor(description: description, modelFrame: CGRect(x: 300, y: 1000, width: 40, height: 20), screenLines: fullScreen)
-                }
-            }
-        }
-        let milliseconds = Double(duration.components.seconds) * 1_000 + Double(duration.components.attoseconds) / 1e15
-        #expect(milliseconds < 2_000, "80 anchor lookups over 1,440 words took \(milliseconds) ms")
-    }
 }

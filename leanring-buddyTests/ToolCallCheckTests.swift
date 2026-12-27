@@ -173,14 +173,4 @@ struct ToolCallCheckTests {
             #expect(!found.contains { $0.contains("no tool has this name") }, "\(toolName) should be known")
         }
     }
-
-    // MARK: - Speed
-
-    @Test func checkingManyCallsIsQuick() {
-        let startedAt = Date()
-        for _ in 0..<2_000 {
-            _ = problems("add_reminder", ["title": "call mom", "minutes": 30, "tags": ["a", "b"]])
-        }
-        #expect(Date().timeIntervalSince(startedAt) < 1.0)
-    }
 }

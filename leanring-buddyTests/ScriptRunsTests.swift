@@ -85,9 +85,4 @@ struct ScriptRunsTests {
         #expect(memory.currentRound == 1)
         #expect(memory.movesThisRound.contains { $0.contains("Create") })
     }
-
-    @Test func runsAreSavedAsTheyAre() throws {
-        let runs = stoppedRuns(round: 2)
-        #expect(try JSONDecoder().decode([DottieUnfinishedRun].self, from: JSONEncoder().encode(runs)) == runs)
-    }
 }

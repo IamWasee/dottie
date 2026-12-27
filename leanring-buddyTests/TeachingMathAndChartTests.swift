@@ -4,8 +4,9 @@
 //
 //  Unit tests for the numbers behind Dottie's teaching: the function of x
 //  she plots (DottieMathExpression) and the chart data she reads from what
-//  the user said or circled (DottieChartData). A mistake here draws a curve
-//  or a bar that looks right and is wrong.
+//  the user said or circled (DottieChartData), and typed math and chemistry
+//  turned into what she writes by hand (DottieMathText). A mistake here draws
+//  a curve or a bar that looks right and is wrong.
 //
 
 import Foundation
@@ -16,6 +17,30 @@ import Testing
 private func isClose(_ actualValue: Double?, _ expectedValue: Double) -> Bool {
     guard let actualValue else { return false }
     return abs(actualValue - expectedValue) < 1e-9
+}
+
+@MainActor
+struct HandwrittenMathTextTests {
+
+    @Test func typedMathAndFormulasAreWrittenTheWayYouWould() {
+        let handwrittenByTypedText = [
+            "x^2 + sqrt(y) >= \\theta and H2O -> 2H2 + O2": "x² + √(y) ≥ θ and H₂O → 2H₂ + O₂",
+            "C6H12O6": "C₆H₁₂O₆",
+            "Ca(OH)2": "Ca(OH)₂",
+            "Na+ + Cl- -> NaCl": "Na⁺ + Cl⁻ → NaCl",
+            "Fe3+": "Fe³⁺",
+            "SO4^2-": "SO₄²⁻"
+        ]
+        for (typedText, handwrittenText) in handwrittenByTypedText {
+            #expect(DottieMathText.pretty(typedText) == handwrittenText)
+        }
+    }
+
+    @Test func wordsAndLabelsThatLookLikeFormulasAreLeftAlone() {
+        for ordinaryText in ["MP3 player", "Q3 sales", "Page 3 of 10", "Grade C-", "COVID"] {
+            #expect(DottieMathText.pretty(ordinaryText) == ordinaryText)
+        }
+    }
 }
 
 @MainActor

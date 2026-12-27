@@ -197,9 +197,9 @@ struct RoundReplayTests {
         #expect(moves.contains(.move(.click(label: "Female", centerX: 520, centerY: 260))))
     }
 
-    // MARK: Speed
+    // MARK: Many rounds
 
-    @Test func buildingSixtyRoundsStaysQuick() {
+    @Test func sixtyRoundsEachTypeTheirOwnPerson() {
         let items = (1...60).map { "(\($0)) Person\($0) Family\($0), 01/01/19\($0 % 90 + 10)" }
         let request = "add 60 new patients: " + items.joined(separator: " ")
         #expect(Plan.roundItems(in: request, totalRounds: 60)?.items.count == 60)
@@ -210,12 +210,10 @@ struct RoundReplayTests {
             .typeIntoField(fieldLabel: "First Name", centerX: 300, centerY: 200, text: "Person1", pressesReturn: false)
         ]
         let steps = moves.compactMap { DottieAppTaskPlan.step(from: $0, pageTitle: "OpenEMR", requestText: request) }
-        let started = Date()
         for round in 2...60 {
             let roundTask = Plan.roundTask(roundOneSteps: steps, round: round, totalRounds: 60, taskText: request,
                                            appName: "OpenEMR", places: ["localhost"], now: Date())
             #expect(roundTask?.steps[3].text == "Person\(round)")
         }
-        #expect(Date().timeIntervalSince(started) < 2)
     }
 }

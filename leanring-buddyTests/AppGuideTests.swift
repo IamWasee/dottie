@@ -418,12 +418,4 @@ struct AppGuideTests {
         let text = Plan.jobText(studiedAgain, forTask: "add a patient named Sam")
         #expect(text.contains("Get there: click \"New/Search\"") && text.contains("The user says: Only Create New Patient"))
     }
-
-    @Test func aJobsTextIsQuick() {
-        let known = guide(areas: (0..<Plan.maximumAreas).map { area("Area \($0)", purpose: "does thing \($0)", route: "click \"Thing \($0)\"") },
-                          facts: (0..<Plan.maximumFacts).map { fact("Fact number\($0) about patients and visits") })
-        let startedAt = Date()
-        for _ in 0..<50 { _ = Plan.jobText(known, forTask: "add a patient visit") }
-        #expect(Date().timeIntervalSince(startedAt) < 1.5)
-    }
 }

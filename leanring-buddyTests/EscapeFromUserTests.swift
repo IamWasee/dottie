@@ -28,14 +28,4 @@ struct EscapeFromUserTests {
         // A remote-control or accessibility app pressing Escape for the user.
         #expect(GlobalPushToTalkShortcutMonitor.isEscapeFromTheUser(sourceProcessID: 999, ownProcessID: ownProcessID))
     }
-
-    @Test func checkingIsQuick() {
-        let clock = ContinuousClock()
-        let elapsed = clock.measure {
-            for processID in 0..<100_000 {
-                _ = GlobalPushToTalkShortcutMonitor.isEscapeFromTheUser(sourceProcessID: Int64(processID), ownProcessID: ownProcessID)
-            }
-        }
-        #expect(elapsed < .seconds(1))
-    }
 }

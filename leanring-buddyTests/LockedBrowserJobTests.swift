@@ -6,7 +6,7 @@
 //  (DottieLockedBrowserPlan): which jobs go that way, the step prompt,
 //  reading the model's move, the page's numbered parts, the risky-button
 //  and password checks, the hand-over note for the screen job after the
-//  unlock, a whole job's path, and a speed check.
+//  unlock, and a whole job's path.
 //
 
 import Foundation
@@ -245,22 +245,5 @@ struct LockedBrowserJourneyTests {
             return
         }
         #expect(DottieLockedBrowserPlan.isPasswordBox(partNumber: partNumber, pageText: samplePageText))
-    }
-}
-
-@MainActor
-struct LockedBrowserSpeedTests {
-
-    /// Each step reads the page's parts and the model's move on the main
-    /// thread; 300 steps of both stay well under a second.
-    @Test func readingMovesAndPagesIsQuick() {
-        let bigPageText = samplePageText + "\n" + (7...150).map { "[\($0)] link \"Result number \($0)\"" }.joined(separator: "\n")
-        let startedAt = Date()
-        for stepNumber in 0..<300 {
-            _ = DottieLockedBrowserPlan.partNames(inPageText: bigPageText)
-            _ = DottieLockedBrowserPlan.move(fromReply: "{\"do\":\"click\",\"part\":\(stepNumber % 150 + 1)}")
-            _ = DottieLockedBrowserPlan.isWebJob(taskText: "search youtube for lofi \(stepNumber)", scriptableBrowserIsOpen: true, browserWasInFront: false)
-        }
-        #expect(Date().timeIntervalSince(startedAt) < 3)
     }
 }

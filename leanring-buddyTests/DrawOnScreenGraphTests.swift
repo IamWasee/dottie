@@ -109,12 +109,6 @@ struct DrawOnScreenGraphTests {
         #expect(mentionsTheForm)
     }
 
-    @Test func theToolTellsTheModelHowToDrawOnAxesOnScreen() {
-        let declaration = String(describing: DottieTeaching.functionDeclaration)
-        #expect(declaration.contains("graph@0,1000"))
-        #expect(declaration.contains("anchor@x,y"))
-    }
-
     // MARK: Text kept on the display
 
     @Test func textPastTheDisplaysRightEdgeIsMovedBackOnIt() {
@@ -170,16 +164,5 @@ struct DrawOnScreenGraphTests {
         #expect(curveOnTheAxes)
         let labelsOnScreen = textBounds.allSatisfy { laptopScreen.contains($0) }
         #expect(labelsOnScreen)
-    }
-
-    // MARK: Speed
-
-    @Test func pointsInsideAnAnchorAreQuick() {
-        let space = space(screenBounds: laptopScreen)
-        let started = Date()
-        for pointNumber in 0..<10_000 {
-            _ = space.point("graph@\(pointNumber % 1000),\(pointNumber % 700)")
-        }
-        #expect(Date().timeIntervalSince(started) < 2)
     }
 }

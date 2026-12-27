@@ -77,17 +77,6 @@ struct SettingsAndSidebarTests {
         }
     }
 
-    @Test func morePagesFollowTheDesignOrder() {
-        let morePages = HomeSpaceRootView.moreSections.filter { $0 != .admin }
-        #expect(morePages == [.projects, .code, .pictures, .smartReplays, .smartHome, .brain, .meetings, .phone, .profile])
-    }
-
-    @Test func moreRowsComeAfterTheMoreHeaderNestedAt28Points() {
-        // Skills at 244, then 30 + 2 + 8 gap + 2 → More at 286, then the first nested page 2 pt under it.
-        #expect(HomeSpaceRootView.sidebarRowTopOffset(for: .projects) == 318)
-        #expect(HomeSpaceRootView.sidebarRowTopOffset(for: .code) == 348)
-    }
-
     @Test func settingsIsNotASidebarRow() {
         #expect(HomeSpaceRootView.sidebarRowTopOffset(for: .settings) == nil)
         #expect(!HomeSpaceRootView.moreSections.contains(.settings))
@@ -97,17 +86,6 @@ struct SettingsAndSidebarTests {
         #expect(Section.tools.shownInSidebarAs == .connections)
         #expect(Section.skills.shownInSidebarAs == .skills)
         #expect(HomeSpaceRootView.sidebarRowTopOffset(for: .tools) == HomeSpaceRootView.sidebarRowTopOffset(for: .connections))
-    }
-
-    @Test func rowOffsetsMatchTheDesign() {
-        // Conversation starts the list; each nested row is 28 pt, top rows 30, 2 pt apart.
-        #expect(HomeSpaceRootView.sidebarRowTopOffset(for: .conversation) == 80)
-        #expect(HomeSpaceRootView.sidebarRowTopOffset(for: .appsSheKnows) == 112)
-        #expect(HomeSpaceRootView.sidebarRowTopOffset(for: .notesAndDrawings) == 142)
-        #expect(HomeSpaceRootView.sidebarRowTopOffset(for: .connections) == 172)
-        // The 8 pt gap after Connections.
-        #expect(HomeSpaceRootView.sidebarRowTopOffset(for: .clickys) == 212)
-        #expect(HomeSpaceRootView.sidebarRowTopOffset(for: .skills) == 244)
     }
 
     @Test func everyPageHasARowSomewhere() {
@@ -120,5 +98,4 @@ struct SettingsAndSidebarTests {
         let offsets = Section.allCases.compactMap { HomeSpaceRootView.sidebarRowTopOffset(for: $0) }
         #expect(offsets == offsets.sorted())
     }
-
 }

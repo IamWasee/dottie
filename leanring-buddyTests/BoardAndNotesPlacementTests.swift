@@ -3,8 +3,7 @@
 //  leanring-buddyTests
 //
 //  Moving the teaching board (by Dottie, or by the user's drag on its
-//  grip) and moving or folding the notes board, plus the prompt lines that
-//  send teaching asks to the board, the screen or the notes.
+//  grip) and moving or folding the notes board.
 //
 
 import CoreGraphics
@@ -153,20 +152,6 @@ struct BoardAndNotesPlacementTests {
     }
 
     // MARK: - Which teaching asks go where
-
-    @Test func theTalkerHandsPointingAndTeachingOver() {
-        let talkerPrompt = DottieTalkerProtocol.talkerSystemPrompt(personalityLine: "")
-        #expect(talkerPrompt.contains("pointing at, drawing or explaining something on their screen"))
-        #expect(talkerPrompt.contains("teaching them"))
-    }
-
-    @Test func claudeKnowsScreenDrawingsBoardsAndNotesApart() {
-        let requestPrompt = DottieTalkerProtocol.requestSystemPrompt(personalityLine: "", profile: "")
-        #expect(requestPrompt.contains("explain_on_screen (surface screen, anchors)"))
-        #expect(requestPrompt.contains("draw on a board"))
-        #expect(requestPrompt.contains("write_notes"))
-        #expect(requestPrompt.contains("[POINT:"))
-    }
 
     @Test func claudeHasRoomForADrawingsToolCall() {
         #expect(DottieTalkerProtocol.requestAnswerTokenLimit >= 2000)

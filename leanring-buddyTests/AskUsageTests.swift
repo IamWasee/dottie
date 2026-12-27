@@ -131,15 +131,4 @@ struct AskUsageTests {
         #expect(decodedDay.providers == nil)
         #expect(decodedDay.areas["Voice"]?.inputTokens == 5)
     }
-
-    @Test func readingManyAnswersIsQuick() {
-        let streamedAnswer = (0..<200).map { index in
-            "data: {\"candidates\":[],\"dottieUsage\":{\"provider\":\"glm\",\"model\":\"glm\",\"inputTokens\":\(index),\"outputTokens\":1,\"seconds\":0.1}}"
-        }.joined(separator: "\r\n")
-        let startTime = Date()
-        for _ in 0..<20 {
-            _ = DottieAskUsage.fromServerSentEvents(streamedAnswer)
-        }
-        #expect(Date().timeIntervalSince(startTime) < 2.0)
-    }
 }

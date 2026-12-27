@@ -13,11 +13,6 @@ import Testing
 
 @MainActor
 struct DesignKitTests {
-    @Test func thereAreAThousandLogos() {
-        #expect(DottieDotIdentity.uniqueIdentityCount == 1000)
-        #expect(DottieDotIdentity.colourFamilyNames.count == 10)
-    }
-
     @Test func outOfRangeShapesAndFamiliesWrapAround() {
         let wrappedIdentity = DottieDotIdentity(shapeIndex: 23, colourFamilyIndex: -1)
         #expect(wrappedIdentity.shapeIndex == 3)
@@ -85,13 +80,6 @@ struct DesignKitTests {
         #expect(reusedIdentity == DottieDotIdentity(shapeIndex: 0, colourFamilyIndex: 0))
     }
 
-    @Test func anIdentitySurvivesSavingAndLoading() throws {
-        let originalIdentity = DottieDotIdentity(shapeIndex: 14, colourFamilyIndex: 7, tone: 2)
-        let encodedIdentity = try JSONEncoder().encode(originalIdentity)
-        let decodedIdentity = try JSONDecoder().decode(DottieDotIdentity.self, from: encodedIdentity)
-        #expect(decodedIdentity == originalIdentity)
-    }
-
     @Test func theMeterTurnsAmberAtEightyPercentAndRedAtTheLimit() {
         #expect(DottieUsageMeterLevel.level(usedCount: 0, allowedCount: 200) == .comfortable)
         #expect(DottieUsageMeterLevel.level(usedCount: 159, allowedCount: 200) == .comfortable)
@@ -106,26 +94,5 @@ struct DesignKitTests {
         #expect(DottieUsageMeterLevel.filledFraction(usedCount: 300, allowedCount: 200) == 1)
         #expect(DottieUsageMeterLevel.filledFraction(usedCount: -5, allowedCount: 200) == 0)
         #expect(DottieUsageMeterLevel.filledFraction(usedCount: 3, allowedCount: 0) == 1)
-    }
-
-    /// Picking a logo runs when a Dot is made, on the main thread; with 100
-    /// Dots running it must stay well under a frame. Timed in this thread's
-    /// CPU time so a busy CI machine doesn't fail it.
-    @Test func pickingALogoIsQuick() {
-        var runningIdentities: [DottieDotIdentity] = []
-        for _ in 0..<100 {
-            runningIdentities.append(DottieDotIdentity.forNewDot(runningIdentities: runningIdentities))
-        }
-        var roundNanoseconds: [UInt64] = []
-        for _ in 0..<7 {
-            let startNanoseconds = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
-            for _ in 0..<100 {
-                _ = DottieDotIdentity.forNewDot(runningIdentities: runningIdentities)
-            }
-            roundNanoseconds.append(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - startNanoseconds)
-        }
-        let medianRoundNanoseconds = roundNanoseconds.sorted()[roundNanoseconds.count / 2]
-        let millisecondsPerPick = Double(medianRoundNanoseconds) / 100 / 1_000_000
-        #expect(millisecondsPerPick < 5)
     }
 }

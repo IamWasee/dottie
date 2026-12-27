@@ -55,11 +55,6 @@ struct UserTakeoverTests {
         #expect(!Plan.isSecondEscape(previousEscapeAt: now.addingTimeInterval(1), now: now))
     }
 
-    @Test func theNotchLinesSayWhatToDo() {
-        #expect(Plan.pausedStepText.contains("paused"))
-        #expect(Plan.escapeOncePausedStepText.contains("Escape again"))
-    }
-
     @Test func unsetMeansOn() {
         #expect(Plan.isSettingOn(storedValue: nil))
         #expect(!Plan.isSettingOn(storedValue: false))

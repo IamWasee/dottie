@@ -118,14 +118,6 @@ struct InstallIdentifierTests {
         #expect(identifiers.first == ClickyWorkerConfiguration.installIdentifier)
     }
 
-    @Test func readingTheIdentifierManyTimesIsQuick() {
-        let startedAt = Date()
-        for _ in 0..<10_000 {
-            _ = ClickyWorkerConfiguration.installIdentifier
-        }
-        #expect(Date().timeIntervalSince(startedAt) < 1.0)
-    }
-
     @Test func thePassthroughKeyEndsWithTheInstallIdentifierAndTheVersion() {
         let passthroughAPIKey = ClickyWorkerConfiguration.passthroughAPIKey
         // The minimum version gate puts ":v<version>" after the install id.

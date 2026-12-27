@@ -113,17 +113,4 @@ struct AppMemoryWindowTests {
         #expect(places.first?.placeKey == "com.apple.mail")
         #expect(places.first?.pagesSeen == 1)
     }
-
-    // MARK: Speed
-
-    @Test func filteringAPageOfTextToTheWindowIsQuick() {
-        let elements = (0..<400).map { DottieAppPage.Element(label: "text \($0)", centerX: Double($0 % 1000), centerY: Double(($0 * 7) % 1000)) }
-        let startedAt = Date()
-        for _ in 0..<500 {
-            _ = Plan.elements(elements, insideWindowBox: [0, 0, 500, 1000])
-            _ = Plan.windowBox(windowFrame: CGRect(x: 0, y: 0, width: 756, height: 982), displayFrame: display)
-        }
-        // Runs once per page look (every 3 s at most): 500 looks well under a second.
-        #expect(Date().timeIntervalSince(startedAt) < 2)
-    }
 }

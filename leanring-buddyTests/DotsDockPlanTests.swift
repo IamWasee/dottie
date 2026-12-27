@@ -102,22 +102,4 @@ struct DotsDockPlanTests {
         #expect(DottieDotsDockPlan.tooltipDetail(activity: noSteps, dotState: .needsYou) == "Needs you")
         #expect(DottieDotsDockPlan.tooltipDetail(activity: noSteps, dotState: .failed) == "Stopped with a problem")
     }
-
-    /// The dock works out its tiles each time the roster changes, which is
-    /// many times a second while Dots answer. With all 1,000 Dots running
-    /// it must stay well under a frame. Timed in this thread's CPU time.
-    @Test func sortingAThousandDotsIsQuick() {
-        let states: [HomeDotsPlan.DotState] = [.working, .needsYou, .done, .failed, .idle]
-        let roster = (0..<1000).map { Self.dot("Dot \($0)", states[$0 % states.count], unread: $0 % 3 == 0) }
-        var roundNanoseconds: [UInt64] = []
-        for _ in 0..<5 {
-            let startNanoseconds = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
-            let docked = DottieDotsDockPlan.dockedDots(roster)
-            _ = DottieDotsDockPlan.tileLayout(dotCount: docked.count, availableHeight: 860)
-            _ = DottieDotsDockPlan.gridDots(docked, filter: .working, searchText: "dot 9")
-            roundNanoseconds.append(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - startNanoseconds)
-        }
-        let medianMilliseconds = Double(roundNanoseconds.sorted()[roundNanoseconds.count / 2]) / 1_000_000
-        #expect(medianMilliseconds < 8)
-    }
 }

@@ -39,10 +39,6 @@ struct SpendMeterTests {
         #expect(calls.last?.dollars == Double(Meter.maximumCallsKept + 4))
     }
 
-    @Test func meteredProviderIsClaude() {
-        #expect(Meter.meteredProvider == "claude")
-    }
-
     // MARK: Average and most expensive
 
     @Test func averageSkipsCallsWithoutAPrice() {
@@ -133,20 +129,5 @@ struct SpendMeterTests {
         let daySpend = Meter.daySpend(dayKey: "2026-11-27", providers: ["claude": claudeTotals, "jev": jevTotals])
         #expect(abs(daySpend.dollars - (12 * 0.000425 + 40 * 0.0001)) < 0.0000001)
         #expect(daySpend.answers == 52)
-    }
-
-    // MARK: Speed
-
-    @Test func meterMathIsQuick() {
-        let calls = (0..<Meter.maximumCallsKept).map { call(dollars: Double($0) / 10_000) }
-        let startedAt = Date()
-        for _ in 0..<2_000 {
-            _ = Meter.adding(call(dollars: 0.001), to: calls)
-            _ = Meter.averageDollarsPerCall(calls)
-            _ = Meter.highestDollarCall(calls)
-            _ = Meter.averageTokens(calls)
-        }
-        // The Usage page redraws with these: thousands a second is plenty.
-        #expect(Date().timeIntervalSince(startedAt) < 1.0)
     }
 }

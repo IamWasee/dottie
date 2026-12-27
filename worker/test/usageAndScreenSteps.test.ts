@@ -31,18 +31,29 @@ function claudeAnswer(text: string) {
   return jsonAnswer({ type: "message", role: "assistant", content: [{ type: "text", text }], stop_reason: "end_turn", usage: { input_tokens: 1000, output_tokens: 100 } });
 }
 
-/** A fetch that answers Claude at once and never answers GLM, failing only when GLM's try is aborted. */
-function stubGLMThatNeverAnswers(abortedAfter: number[]) {
+/** Notes the time limit each try is given, and lets it run out after 5 ms instead, so no test waits for a real one. */
+function limitsRunningOutAtOnce(): number[] {
+  const givenLimits: number[] = [];
+  const realTimeout = AbortSignal.timeout.bind(AbortSignal);
+  vi.spyOn(AbortSignal, "timeout").mockImplementation((milliseconds) => {
+    givenLimits.push(milliseconds);
+    return realTimeout(5);
+  });
+  return givenLimits;
+}
+
+/** A provider that never answers: its try ends only when its time limit runs out. */
+function neverAnswering(init?: RequestInit): Promise<Response> {
+  return new Promise<Response>((_resolve, reject) => {
+    init?.signal?.addEventListener("abort", () => reject(new DOMException("The operation was aborted", "AbortError")));
+  });
+}
+
+/** A fetch that answers Claude at once and never answers GLM. */
+function stubGLMThatNeverAnswers() {
   vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
-    const address = String(input instanceof Request ? input.url : input);
-    if (address.includes("anthropic.com")) return claudeAnswer("click Notes");
-    const startedAt = Date.now();
-    return await new Promise<Response>((_resolve, reject) => {
-      init?.signal?.addEventListener("abort", () => {
-        abortedAfter.push(Date.now() - startedAt);
-        reject(new DOMException("The operation was aborted", "AbortError"));
-      });
-    });
+    const { host } = new URL(input instanceof Request ? input.url : input);
+    return host === "api.anthropic.com" ? claudeAnswer("click Notes") : await neverAnswering(init);
   });
 }
 
@@ -108,20 +119,19 @@ describe("screen step tries", () => {
   });
 
   it("never hands a screen step to Claude when SCREEN_PROVIDER_ORDER is GLM only, even when GLM is slow", async () => {
-    const abortedAfter: number[] = [];
-    stubGLMThatNeverAnswers(abortedAfter);
+    const givenLimits = limitsRunningOutAtOnce();
+    stubGLMThatNeverAnswers();
     const response = await callChat(
       { provider: "screen", contents: [screenshotTurn()] },
       { ZAI_API_KEY: "zai", ANTHROPIC_API_KEY: "claude", SCREEN_STEP_ATTEMPT_SECONDS: "1", SCREEN_PROVIDER_ORDER: "glm" }
     );
     expect(response.status).toBe(503);
-    expect(abortedAfter).toHaveLength(1);
+    expect(givenLimits).toEqual([1000]);
   });
 
   it("hands a screen step to Claude when GLM doesn't answer within the limit and SCREEN_PROVIDER_ORDER says so", async () => {
-    const abortedAfter: number[] = [];
-    stubGLMThatNeverAnswers(abortedAfter);
-    const startedAt = Date.now();
+    const givenLimits = limitsRunningOutAtOnce();
+    stubGLMThatNeverAnswers();
     const response = await callChat(
       { provider: "screen", contents: [screenshotTurn()] },
       { ZAI_API_KEY: "zai", ANTHROPIC_API_KEY: "claude", SCREEN_STEP_ATTEMPT_SECONDS: "1", SCREEN_PROVIDER_ORDER: "glm,claude" }
@@ -130,41 +140,28 @@ describe("screen step tries", () => {
     const answer = await sseJSON(response);
     expect(answer.modelVersion).toBe("claude/claude-haiku-5-5");
     expect(answer.candidates[0].content.parts[0].text).toBe("click Notes");
-    expect(abortedAfter).toHaveLength(1);
-    expect(abortedAfter[0]).toBeGreaterThanOrEqual(900);
-    expect(Date.now() - startedAt).toBeLessThan(5000);
+    // GLM's try, then Claude's, each with the screen step's limit.
+    expect(givenLimits).toEqual([1000, 1000]);
   });
 
   it("leaves other asks with pictures on GLM's own longer try", async () => {
-    let glmSignal: AbortSignal | null | undefined;
-    vi.stubGlobal("fetch", async (_input: RequestInfo | URL, init?: RequestInit) => {
-      glmSignal = init?.signal;
-      return chatAnswer({ role: "assistant", content: "there" });
-    });
+    const givenLimits = limitsRunningOutAtOnce();
+    vi.stubGlobal("fetch", async () => chatAnswer({ role: "assistant", content: "there" }));
     const response = await callChat({ contents: [screenshotTurn()] }, { ZAI_API_KEY: "zai", SCREEN_STEP_ATTEMPT_SECONDS: "1", PICTURE_PROVIDER_ORDER: "glm" });
     expect(response.status).toBe(200);
-    // Still answering after the screen limit would have fired: not cut.
-    await new Promise((resolve) => setTimeout(resolve, 1100));
-    expect(glmSignal?.aborted).toBe(false);
+    expect(givenLimits).toEqual([zaiProvider("key").attemptTimeoutMilliseconds]);
   });
 
   it("answers 503 when no provider answers a screen step in time", async () => {
-    const abortedAfter: number[] = [];
-    vi.stubGlobal("fetch", async (_input: RequestInfo | URL, init?: RequestInit) => {
-      return await new Promise<Response>((_resolve, reject) => {
-        init?.signal?.addEventListener("abort", () => {
-          abortedAfter.push(1);
-          reject(new DOMException("aborted", "AbortError"));
-        });
-      });
-    });
+    const givenLimits = limitsRunningOutAtOnce();
+    vi.stubGlobal("fetch", async (_input: RequestInfo | URL, init?: RequestInit) => await neverAnswering(init));
     const response = await callChat(
       { provider: "screen", contents: [screenshotTurn()] },
       { ZAI_API_KEY: "zai", ANTHROPIC_API_KEY: "claude", GROQ_API_KEY: "groq", SCREEN_STEP_ATTEMPT_SECONDS: "1", SCREEN_PROVIDER_ORDER: "claude,glm" }
     );
     expect(response.status).toBe(503);
     // Claude, then GLM: each cut to the limit, and no Groq after them.
-    expect(abortedAfter.length).toBe(2);
+    expect(givenLimits).toEqual([1000, 1000]);
   });
 });
 

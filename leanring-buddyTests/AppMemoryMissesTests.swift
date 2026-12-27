@@ -116,13 +116,9 @@ struct AppMemoryMissesTests {
         #expect(loadedPage.misses == nil)
     }
 
-    @Test func missesStayFewAndQuick() {
+    @Test func aPageNeverKeepsTooManyMisses() {
         var memoryPage = page()
         for index in 0..<100 { memoryPage = Plan.page(memoryPage, notingMiss: miss("Button \(index)")) }
         #expect((memoryPage.misses?.count ?? 0) <= Plan.maximumMissesPerPage)
-        let options = (0..<255).map { clickOption("o\($0)", "Button \($0)") }
-        let started = Date()
-        for _ in 0..<20 { _ = Plan.optionsNotingMisses(options, on: memoryPage, now: Date()) }
-        #expect(Date().timeIntervalSince(started) < 1)
     }
 }

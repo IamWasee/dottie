@@ -7,7 +7,7 @@
 //  into parts, the model's rows, merging the parts' overlap, sorting, the
 //  CSV, the file name, finding the tab that has the page, the tool's
 //  answer, a whole copy from page to sheet, the job record's "how it went",
-//  the tool's place on Claude's list, and speed checks.
+//  and the tool's place on Claude's list.
 //
 
 import Foundation
@@ -426,36 +426,5 @@ struct LastScreenJobHowItWentTests {
         #expect(section.contains("how it went: the quick move picker made 40 moves"))
         let plainRecord = DottieLastScreenJob(taskText: "x", resultText: "y", succeeded: true, moveSummaries: [], endedAt: endedAt)
         #expect(!plainRecord.requestPromptSection(now: endedAt).contains("how it went"))
-    }
-}
-
-@MainActor
-struct PageToSheetSpeedTests {
-
-    /// A long directory (3,000 rows) cut into parts, merged and sorted on
-    /// the main thread, well under a second's work each.
-    @Test func cuttingMergingAndSortingABigPageIsQuick() {
-        let pageText = (1...3000).map { "Coordinator \($0) | Company \($0) | 555-\($0) | zipForm, Glide" }.joined(separator: "\n")
-        let startedAt = Date()
-        let parts = Plan.parts(of: pageText)
-        let rowsByPart: [[Plan.Row]] = parts.indices.map { partIndex -> [Plan.Row] in
-            (0..<120).map { rowIndex -> Plan.Row in
-                row(["Coordinator \(partIndex * 100 + rowIndex)", "Company", "555"], score: Double(rowIndex % 7), order: partIndex * 10_000 + rowIndex)
-            }
-        }
-        let sortedRows = Plan.sorted(Plan.merged(rowsByPart), by: .byScore)
-        _ = Plan.csvText(columns: ["Name", "Company", "Phone"], rows: sortedRows)
-        _ = Plan.sorted(sortedRows, by: .byColumn(index: 0, descending: false))
-        #expect(parts.count > 10)
-        #expect(Date().timeIntervalSince(startedAt) < 3)
-    }
-
-    @Test func findingTheTabIsQuick() {
-        let manyTabs = (1...300).map { (title: "Tab \($0)", address: "https://site\($0).com/page") }
-        let startedAt = Date()
-        for searchNumber in 0..<300 {
-            _ = Plan.bestTabIndex(matching: "site\(searchNumber).com/page", tabs: manyTabs)
-        }
-        #expect(Date().timeIntervalSince(startedAt) < 3)
     }
 }

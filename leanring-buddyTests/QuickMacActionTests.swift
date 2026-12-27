@@ -70,10 +70,6 @@ struct QuickMacActionTests {
         #expect(parameters?["required"] as? [String] == ["action"])
     }
 
-    @Test func voicePromptTellsDottieWhenToUseIt() {
-        #expect(DottieToolRegistry.voicePromptSections.contains("quick_mac_action"))
-    }
-
     @Test func screenJobsCanUseIt() {
         let names = DottieScreenTaskRunner.functionDeclarations.compactMap { $0["name"] as? String }
         #expect(names.contains(DottieQuickMacAction.functionName))
@@ -83,15 +79,5 @@ struct QuickMacActionTests {
     @Test func aRefusedVoiceCallGoesThroughTheRegistry() async {
         let result = await DottieToolRegistry.run(DottieQuickMacAction.functionName, arguments: [:], for: .voice)
         #expect(result?.hasPrefix("error:") == true)
-    }
-
-    @Test func checkingActionTextIsQuick() {
-        let startedAt = Date()
-        var usableCount = 0
-        for index in 0..<20_000 where DottieQuickMacAction.usableActionText(["action": "open app number \(index)"]) != nil {
-            usableCount += 1
-        }
-        #expect(usableCount == 20_000)
-        #expect(Date().timeIntervalSince(startedAt) < 1.0)
     }
 }

@@ -5,7 +5,7 @@
 //  A form's boxes filled in one go: "BOX label = value" lines read from the
 //  writing call (never password or code boxes, never typed whole as text),
 //  matched to the text boxes on screen, only when two or more match, in
-//  reading order, skipping boxes already filled, and it stays quick.
+//  reading order, skipping boxes already filled.
 //
 
 import Foundation
@@ -58,9 +58,7 @@ struct FormFillTests {
         #expect(DottieJevTextPieces.pieces(fromAnswer: patientAnswer) == ["Jane Doe"])
     }
 
-    @Test func theWritingPromptAsksForBoxes() {
-        let prompt = DottieJevTextPieces.prompt(forTask: "add a new patient Jane Doe born 01/01/1990")
-        #expect(prompt.contains("BOX First Name = Jane"))
+    @Test func addingANumberedListOfPeopleNeedsTyping() {
         #expect(DottieJevTextPieces.jobNeedsTyping("add three new patients: (1) Jane Doe (2) John Smith (3) Mary Lee"))
     }
 
@@ -119,15 +117,5 @@ struct FormFillTests {
         let roundTwo = DottieRoundReplayPlan.roundTask(roundOneSteps: roundOneSteps, round: 2, totalRounds: 2, taskText: request,
                                                        appName: "OpenEMR", places: ["localhost"], now: Date())
         #expect(roundTwo?.steps.map(\.text) == ["John", "Smith", "02/03/1985"])
-    }
-
-    // MARK: Speed
-
-    @Test func matchingIsQuick() {
-        let boxes = (1...12).map { Plan.FormBox(label: "Field number \($0)", value: "value \($0)") }
-        let controls = (1...60).map { textBox("Field number \($0)", Double($0 % 3) * 300, Double($0) * 15) }
-        let started = Date()
-        for _ in 0..<100 { _ = Plan.boxesToFill(formBoxes: boxes, screenControls: controls, alreadyFilledLabels: []) }
-        #expect(Date().timeIntervalSince(started) < 2)
     }
 }

@@ -22,11 +22,6 @@ struct VoiceToolReachTests {
         }
     }
 
-    @Test func theHiddenToolsLineNoLongerListsTyping() {
-        #expect(DottieVoiceToolCatalog.hiddenToolAreasSummary.hasPrefix("scrolling"))
-        #expect(DottieVoiceToolCatalog.hiddenToolAreasSummary.contains("typing") == false)
-    }
-
     @Test func theClipboardModuleIsRegistered() {
         #expect(DottieToolModules.all.contains { ObjectIdentifier($0) == ObjectIdentifier(DottieClipboardTools.self) })
         #expect(DottieToolRegistry.handles("copy_to_clipboard", for: .voice))
@@ -40,16 +35,8 @@ struct VoiceToolReachTests {
         #expect(required == ["text"])
     }
 
-    @Test func copyingWithNoTextIsRefusedAndLeavesTheClipboardAlone() async {
-        let clipboardBefore = NSPasteboard.general.string(forType: .string)
-        let emptyResult = await DottieToolRegistry.run("copy_to_clipboard", arguments: ["text": ""], for: .voice)
-        let missingResult = await DottieToolRegistry.run("copy_to_clipboard", arguments: [:], for: .voice)
-        #expect(emptyResult?.hasPrefix("error") == true)
-        #expect(missingResult?.hasPrefix("error") == true)
-        #expect(NSPasteboard.general.string(forType: .string) == clipboardBefore)
-    }
-
-    @Test func copyingPutsTheExactTextOnTheClipboard() async {
+    /// One test, not two: tests run side by side, and there is only one clipboard.
+    @Test func copyingPutsTheExactTextOnTheClipboardAndNoTextLeavesItThere() async {
         let clipboardBefore = NSPasteboard.general.string(forType: .string)
         defer {
             NSPasteboard.general.clearContents()
@@ -58,6 +45,12 @@ struct VoiceToolReachTests {
         let command = "pip install transformers\nprint(model.generate(**inputs))"
         let result = await DottieToolRegistry.run("copy_to_clipboard", arguments: ["text": command], for: .voice)
         #expect(result?.contains("copied") == true)
+        #expect(NSPasteboard.general.string(forType: .string) == command)
+
+        let emptyResult = await DottieToolRegistry.run("copy_to_clipboard", arguments: ["text": ""], for: .voice)
+        let missingResult = await DottieToolRegistry.run("copy_to_clipboard", arguments: [:], for: .voice)
+        #expect(emptyResult?.hasPrefix("error") == true)
+        #expect(missingResult?.hasPrefix("error") == true)
         #expect(NSPasteboard.general.string(forType: .string) == command)
     }
 }

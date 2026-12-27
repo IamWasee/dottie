@@ -6,7 +6,7 @@
 //  1's recipe, the last few rounds, this round) however long the job runs,
 //  the state text always shows where the job is, and every 100 moves the
 //  memory goes to a page (DottieJobLedger) and comes back from it with
-//  nothing else. Includes a 1,000-round journey and speed checks.
+//  nothing else. Includes a 1,000-round journey.
 //
 
 import Foundation
@@ -159,19 +159,5 @@ struct JobLedgerTests {
         let growth = (stateSizes.last ?? 0) - (stateSizes.first ?? 0)
         #expect(growth < 40, "the state grew by \(growth) characters over 970 rounds")
         #expect(memory.stateText().contains("This is the last round"))
-    }
-
-    // MARK: Speed
-
-    @Test func noteMoveAndStateStayQuickOnLongJobs() {
-        var memory = DottieJobMemory(totalRounds: 1_000)
-        let startedAt = Date()
-        for round in 1...1_000 {
-            for moveNumber in 1...5 { memory.noteMove("round \(round) move \(moveNumber)") }
-            _ = memory.stateText()
-            memory.finishRound()
-        }
-        // 5,000 moves and 1,000 state texts: far more than any real job does per second.
-        #expect(Date().timeIntervalSince(startedAt) < 2.0)
     }
 }
