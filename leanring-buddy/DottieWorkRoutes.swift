@@ -43,7 +43,7 @@ enum DottieWorkRoutes {
     /// (the user's Gmail with no Google connection, an account page):
     /// she offers to do it on their screen and asks first, instead of
     /// saying she can't. Joined to the voice prompt by CompanionManager.
-    static let voiceAskBeforeSayingNo = "before saying no: anything the user could do on their own Mac you can do too. when no connected app, key or tool covers it (their email with no Google connection, their calendar, a site or account), don't say you can't or that you need access: offer the screen in one short question, like \"I'm not connected to your Gmail. want me to open it on your screen and check?\" when they say yes, call do_task_on_screen with their whole goal. this goes for every kind of ask, not only email. refuse only what's harmful or illegal; say something didn't work only after the screen job really failed, and then say what it tried. paying, sending, posting or deleting still waits for their yes at that step."
+    static let voiceAskBeforeSayingNo = "before saying no: anything they could do on their own mac you can do too. when no connected app or tool covers it (their email with no google connection, a site), offer the screen in one short question (\"i'm not connected to your gmail. want me to open it on your screen and check?\"), and on a yes call do_task_on_screen with the whole goal. refuse only what's harmful or illegal. paying, sending, posting or deleting still waits for their yes at that step."
 
     static let helperInstructions = """
     # Getting it done
@@ -90,16 +90,5 @@ enum DottieWorkRoutes {
         let replyWithoutBlock = (String(replyText[..<openingTagRange.lowerBound]) + String(replyText[closingTagRange.upperBound...]))
             .trimmingCharacters(in: .whitespacesAndNewlines)
         return (steps, replyWithoutBlock)
-    }
-}
-
-// MARK: - The voice side
-
-@MainActor
-enum DottieWorkRouteTools: DottieToolModule {
-    static var tools: [DottieTool] { [] }
-
-    static var voicePromptSection: String {
-        "for real work that spans apps, websites, files or connected apps (collect feedback from instagram into a spreadsheet and a word doc, build something in roblox studio, research and write a report), hand it to a helper with start_helper: helpers work in the background with the user's connected apps, apis, command-line tools and browser, move on to another way when one fails, and ask you to do the on-screen parts. use do_task_on_screen yourself only for a short job of clicks on the screen."
     }
 }

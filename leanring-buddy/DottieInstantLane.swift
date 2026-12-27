@@ -234,6 +234,18 @@ final class DottieInstantLane {
         let result: String
     }
 
+    /// A tool call of a finished turn, with use_tool's own call taken out
+    /// of its wrapper. Nil when the wrapper can't be read.
+    static func finishedToolCall(functionName: String, arguments: [String: Any], response: [String: Any]) -> FinishedToolCall? {
+        let resultText = response["error"].map { "error: \($0)" } ?? response["result"].map { "\($0)" } ?? ""
+        guard functionName == DottieVoiceToolCatalog.useToolFunctionName else {
+            return FinishedToolCall(functionName: functionName, arguments: arguments, result: resultText)
+        }
+        guard let innerName = arguments.dottieString("name"),
+              let innerArguments = DottieVoiceToolCatalog.parsedToolArguments(from: arguments["arguments_json"]) else { return nil }
+        return FinishedToolCall(functionName: innerName, arguments: innerArguments, result: resultText)
+    }
+
     /// Tools whose saved calls can be run again later and do the same thing.
     private static let replayableFunctionNames: Set<String> = [
         "open_url", "press_keys", "run_shortcut", "run_applescript", "control_device",
@@ -643,10 +655,6 @@ enum DottieInstantLaneTools: DottieToolModule {
                 run: { arguments in learnedShortcuts(arguments) }
             )
         ]
-    }
-
-    static var voicePromptSection: String {
-        "when the user says 'when i say X, do Y' (and Y isn't a saved replay), do Y now with your tools; the app saves what you did as the shortcut X by itself, so don't call remember for it."
     }
 
     private static func learnedShortcuts(_ arguments: [String: Any]) -> String {

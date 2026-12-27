@@ -16,6 +16,7 @@ struct HomeAdminView: View {
     @ObservedObject private var adminMode = DottieAdminMode.shared
     @ObservedObject private var levels = DottieLevels.shared
     @ObservedObject private var autoTyper = DottieAutoTyper.shared
+    @AppStorage(DottieExtraFeatures.shownDefaultsKey) private var showsExtraFeatures = false
     @AppStorage("dottieAutoTyperDraftText") private var draftText = ""
 
     var body: some View {
@@ -27,6 +28,16 @@ struct HomeAdminView: View {
                 DottieBadge(title: "Beta", tone: .premium)
             }
             HomeMorePageColumn(contentWidth: 720) {
+                HomeMoreGroup(title: "Extra features") {
+                    HomeMoreRow(
+                        title: "Show the extra features",
+                        subtitle: "Smart Home, Code, games, levels and cursor shapes. Hidden from everyone else; nothing saved is deleted.",
+                        trailing: {
+                            DottieToggle(isOn: $showsExtraFeatures, accessibilityTitle: "Show the extra features")
+                        }
+                    )
+                }
+
                 HomeMoreGroup(title: "Admin unlocks") {
                     HomeMoreRow(
                         title: "Unlock every profile cosmetic",

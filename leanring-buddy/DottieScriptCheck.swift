@@ -515,9 +515,9 @@ enum DottieScriptRecordCheck {
 
     static func saysYes(_ answer: String) -> Bool {
         let answerWords = words(in: answer)
-        let noWords: Set<String> = ["no", "nope", "don", "dont", "not", "wrong", "stop", "wait"]
+        let noWords: Set<String> = ["no", "nope", "don", "dont", "not", "wrong", "stop", "wait", "deny", "cancel"]
         guard !answerWords.contains(where: noWords.contains) else { return false }
-        let yesWords: Set<String> = ["yes", "yeah", "yep", "yup", "sure", "ok", "okay", "right", "correct", "go", "press", "do"]
+        let yesWords: Set<String> = ["yes", "yeah", "yep", "yup", "sure", "ok", "okay", "right", "correct", "go", "press", "do", "allow"]
         return answerWords.contains(where: yesWords.contains)
     }
 }

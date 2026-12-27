@@ -122,8 +122,4 @@ enum DottieReadCloselyTools: DottieToolModule {
             )
         ]
     }
-
-    static var voicePromptSection: String {
-        "reading math or small print: before explaining or solving anything with exponents, fractions, formulas, signs or small text on screen, call read_closely on that part and work from what it returns; the frame you see is shrunk and small digits and signs get misread."
-    }
 }

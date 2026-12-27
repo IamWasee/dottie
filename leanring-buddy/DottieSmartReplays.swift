@@ -634,10 +634,6 @@ enum DottieSmartReplayTools: DottieToolModule {
     /// CompanionManager.
     static var startSmartReplayJob: ((DottieSmartReplay, String?) -> String)?
 
-    static var voicePromptSection: String {
-        "smart replays: \"create a smart replay of me doing this\" or \"create a commercial replay of me doing this\" → use_tool smart_replays {\"action\": \"start\", \"kind\": \"smart\" or \"commercial\"}, then say you're watching. while one is being recorded, \"done\" or \"stop\" → smart_replays stop. \"when I say X, run replay Y\" → smart_replays shortcut (or replays shortcut for an instant replay), never remember."
-    }
-
     static var tools: [DottieTool] {
         [
             DottieTool(

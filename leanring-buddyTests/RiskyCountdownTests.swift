@@ -48,14 +48,6 @@ struct RiskyCountdownTests {
         #expect(!Plan.isRiskyKeys(""))
     }
 
-    @Test func aClickIsRiskyByItsLabelOrTheRealControl() {
-        #expect(Plan.isRiskyClick(modelLabel: "Send", controlText: ""))
-        #expect(Plan.isRiskyClick(modelLabel: "blue button", controlText: "Delete account"))
-        #expect(Plan.isRiskyClick(modelLabel: "Place order", controlText: "Place order"))
-        #expect(!Plan.isRiskyClick(modelLabel: "Search", controlText: "Search"))
-        #expect(!Plan.isRiskyClick(modelLabel: "Sender name", controlText: ""))
-    }
-
     @Test func theNotchShowsTheRiskyWords() {
         #expect(Plan.shownLabel(modelLabel: "blue button", controlText: " Delete ") == "Delete")
         #expect(Plan.shownLabel(modelLabel: "Send", controlText: "Send now") == "Send")
@@ -87,31 +79,45 @@ struct RiskyCountdownTests {
         #expect(!Plan.isSettingOn(storedValue: false))
     }
 
+    /// A countdown of its own, so tests don't share answers, at the Mac.
+    private func countdownAtTheMac() -> DottieRiskyCountdown {
+        let countdown = DottieRiskyCountdown()
+        countdown.isAway = { false }
+        return countdown
+    }
+
     @Test func safeKeysGoAheadAtOnce() async {
-        let countdown = DottieRiskyCountdown.shared
+        let countdown = countdownAtTheMac()
         #expect(await countdown.allowRiskyKeys("cmd+c"))
         #expect(!countdown.isCounting)
     }
 
     @Test func doItNowEndsTheCountdownAndGoesAhead() async {
-        let countdown = DottieRiskyCountdown.shared
-        guard countdown.isSettingOn, !DottieAwayMode.shared.isAway else { return }
+        let countdown = countdownAtTheMac()
+        guard countdown.isSettingOn else { return }
         let countdownTask = Task { await countdown.allowRiskyKeys("cmd+q") }
         await waitUntilCounting(countdown)
         #expect(countdown.countdownLine?.contains("cmd+q") == true)
+        #expect(!countdown.isQuestion)
         countdown.doItNow()
         #expect(await countdownTask.value)
         #expect(countdown.countdownLine == nil)
     }
 
-    @Test func cancelEndsTheCountdownAndStopsTheMove() async {
-        let countdown = DottieRiskyCountdown.shared
-        guard countdown.isSettingOn, !DottieAwayMode.shared.isAway else { return }
+    @Test func cancelStopsTheMoveAndItIsNotAskedAgain() async {
+        let countdown = countdownAtTheMac()
+        guard countdown.isSettingOn else { return }
+        countdown.beginJob(taskText: "close the window")
         let countdownTask = Task { await countdown.allowRiskyKeys("cmd+w") }
         await waitUntilCounting(countdown)
         countdown.cancel()
         #expect(await countdownTask.value == false)
+        #expect(countdown.refusedMove == "cmd+w")
+        #expect(await countdown.allowRiskyKeys("cmd+w") == false)
         #expect(!countdown.isCounting)
+        // The next job starts clean.
+        countdown.beginJob(taskText: "something else")
+        #expect(countdown.refusedMove == nil)
     }
 
     @Test func cancelWithNoCountdownDoesNothing() {

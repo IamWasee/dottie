@@ -239,7 +239,8 @@ final class DottieLevels: ObservableObject {
         totalXP += earned
         save()
         let levelAfter = level
-        guard levelAfter > levelBefore else { return }
+        // XP is still counted while levels are hidden, but nothing celebrates.
+        guard levelAfter > levelBefore, DottieExtraFeatures.isShown(.gamesAndLevels) else { return }
         let unlocked = Self.unlockables.filter { $0.level > levelBefore && $0.level <= levelAfter }
         celebration = Celebration(
             level: levelAfter,

@@ -2446,7 +2446,7 @@ enum DottieJevDriver {
             actions.progress(stepNumber, "dragging \(fromLabel) onto \(toLabel)")
             await DottieScreenActionPerformer.drag(from: snappedPoint(centerX: fromX, centerY: fromY), to: screen.globalPoint(normalizedX: toX, normalizedY: toY))
         case .pressKeys(let keys, _):
-            // Quitting, closing or deleting waits a few seconds with Cancel in the notch.
+            // Quitting, closing, sending or deleting is checked first.
             guard await DottieRiskyCountdown.shared.allowRiskyKeys(keys) else { return }
             actions.progress(stepNumber, "pressing \(keys)")
             // "g then i": keys pressed one after another (a user's own shortcut).
@@ -2481,6 +2481,7 @@ enum DottieJevDriver {
             let typing = await DottieTypingCheck.type(text)
             if pressesReturn, typing != .didNotLand {
                 try? await Task.sleep(nanoseconds: 150_000_000)
+                guard await DottieRiskyCountdown.shared.allowRiskyKeys("return") else { return }
                 DottieScreenActionPerformer.press(keyCombination: "enter")
             }
         case .typeText(let text, let pressesReturn):
@@ -2488,9 +2489,11 @@ enum DottieJevDriver {
             let typing = await DottieTypingCheck.type(text)
             if pressesReturn, typing != .didNotLand {
                 try? await Task.sleep(nanoseconds: 150_000_000)
+                guard await DottieRiskyCountdown.shared.allowRiskyKeys("return") else { return }
                 DottieScreenActionPerformer.press(keyCombination: "enter")
             }
         case .pressReturn:
+            guard await DottieRiskyCountdown.shared.allowRiskyKeys("return") else { return }
             actions.progress(stepNumber, "pressing Return")
             DottieScreenActionPerformer.press(keyCombination: "enter")
         case .scrollDown, .scrollUp:

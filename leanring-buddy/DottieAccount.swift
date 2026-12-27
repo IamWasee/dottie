@@ -264,6 +264,7 @@ final class DottieAccount: ObservableObject {
             planRefusalMessage = nil
         }
         accountSummary = summary
+        DottieAdminMode.shared.lockUnlessOwner(isOwner: summary.isOwner)
     }
 
     /// Dottie's owner is signed in, so dollars, tokens and the daily cost

@@ -51,7 +51,8 @@ final class DottieAdminMode: ObservableObject {
     /// holds the secret phrase, the Admin tab unlocks and opens, and this
     /// returns true so the caller keeps the phrase out of history.
     func handleSecretPhraseIfSaid(_ userMessageText: String, companionManager: CompanionManager?) -> Bool {
-        guard Self.containsSecretPhrase(userMessageText) else { return false }
+        guard Self.mayUnlock(isOwner: DottieAccount.shared.isOwner, isDevelopmentBuild: Self.isDevelopmentBuild),
+              Self.containsSecretPhrase(userMessageText) else { return false }
         let wasAlreadyUnlocked = isUnlocked
         unlock()
         companionManager?.notchPresenter.showAgentUpdate(
@@ -61,6 +62,28 @@ final class DottieAdminMode: ObservableObject {
         companionManager?.openHomeWindow()
         DottieHomeNavigator.shared.requestedSection = .admin
         return true
+    }
+
+    /// Only Dottie's owner has the tab in the copies people download: fake
+    /// typos and a hidden phrase have no place in front of a customer.
+    nonisolated static func mayUnlock(isOwner: Bool, isDevelopmentBuild: Bool) -> Bool {
+        isOwner || isDevelopmentBuild
+    }
+
+    nonisolated private static var isDevelopmentBuild: Bool {
+        #if DEBUG
+        return true
+        #else
+        return false
+        #endif
+    }
+
+    /// Once the Worker has said who's signed in: a copy unlocked earlier by
+    /// someone who isn't the owner loses the tab.
+    func lockUnlessOwner(isOwner: Bool) {
+        guard isUnlocked, !Self.mayUnlock(isOwner: isOwner, isDevelopmentBuild: Self.isDevelopmentBuild) else { return }
+        DottieLog.notice("The Admin tab was locked: this account isn't the owner's")
+        lock()
     }
 
     func unlock() {
@@ -126,9 +149,4 @@ final class DottieAdminMode: ObservableObject {
 enum DottieAdminTools: DottieToolModule {
     static var tools: [DottieTool] { [] }
 
-    /// Dottie hears the phrase before the app does, so she shouldn't try to
-    /// make sense of it. The phrase itself is never in the prompt.
-    static var voicePromptSection: String {
-        "if the user says an odd sentence that sounds like a secret passphrase or code words, don't explain or question it; just say something short and mysterious like 'hmm... interesting.'"
-    }
 }

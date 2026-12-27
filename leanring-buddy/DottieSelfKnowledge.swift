@@ -60,22 +60,11 @@ enum DottieSelfKnowledge: DottieToolModule {
         [aboutMeTool(for: .voice)]
     }
 
-    static var voicePromptSection: String {
-        let pageNames = HomeSpaceRootView.HomeSection.allCases.map { $0.rawValue.lowercased() }.joined(separator: ", ")
-        var section = """
-        about yourself: you're dottie \(appVersion), a mac companion in the notch and the menu bar, with a home window (\(pageNames)). never guess about yourself, your settings or your state: use_tool about_me (action features, how_to, status, troubleshoot, open, guide, ask_permission or fix; about for the topic). when one of your own things fails, say so plainly and offer the fix.
-        """
-        if isNewUser {
-            section += "\nthis user is new to you: after your first answer, offer a quick tour of what you can do in a few words."
-        }
-        return section
-    }
-
     // No helper section: helpers don't get the about_me tool (it's
     // voice-only), so telling them about it only leads to failed calls.
 
     /// Nobody has had the tour offered yet and there's barely any history.
-    private static var isNewUser: Bool {
+    static var isNewUser: Bool {
         if UserDefaults.standard.bool(forKey: tourOfferedDefaultsKey) { return false }
         return (companionManager?.conversationStore.entries.count ?? 0) < 3
     }
@@ -219,7 +208,7 @@ extension DottieSelfKnowledge {
         .brain: "Brain: what I remember about you, and the timeline of what we did.",
         .meetings: "Meetings: meeting mode and your saved notes.",
         .phone: "Phone: text me from Telegram.",
-        .profile: "Profile: my level, streak, unlocks and 24/7 jobs.",
+        .profile: "Profile: the details I fill into forms, and 24/7 jobs.",
         .settings: "Settings: its own window, from the gear beside your name. Permissions, voice, shortcuts, usage and more."
     ]
 
@@ -239,7 +228,7 @@ extension DottieSelfKnowledge {
         .brain: ["memory", "memories", "screen journal", "journal", "timeline", "second brain"],
         .meetings: ["meeting", "meeting mode", "notes", "meeting notes"],
         .phone: ["telegram", "phone bridge", "texting", "bot"],
-        .profile: ["level", "levels", "xp", "streak", "unlocks", "24 7 jobs", "notch effect"],
+        .profile: ["level", "levels", "24 7 jobs", "form details", "my details"],
         .settings: ["preferences", "options"]
     ]
 
@@ -373,8 +362,18 @@ extension DottieSelfKnowledge {
     /// Settings sections, the notch, CompanionManager's tools). Built on
     /// each call so shortcut names and state are current.
     static func features() -> [Feature] {
-        talkingFeatures() + helperFeatures() + meetingPhoneAndHomeFeatures() + macAndToolFeatures()
-            + profileAndPlayFeatures() + textAndMemoryFeatures() + lookAndSoundFeatures() + setupFeatures()
+        let hiddenFeatureIDs = hiddenFeatureIDs(shown: DottieExtraFeatures.shownNow)
+        return (talkingFeatures() + helperFeatures() + meetingPhoneAndHomeFeatures() + macAndToolFeatures()
+            + profileAndPlayFeatures() + textAndMemoryFeatures() + lookAndSoundFeatures() + setupFeatures())
+            .filter { !hiddenFeatureIDs.contains($0.id) }
+    }
+
+    /// The features Dottie doesn't talk about while they're hidden.
+    static func hiddenFeatureIDs(shown: Set<DottieExtraFeatures.Feature>) -> Set<String> {
+        var hiddenIDs: Set<String> = []
+        if !shown.contains(.smartHome) { hiddenIDs.insert("smarthome") }
+        if !shown.contains(.gamesAndLevels) { hiddenIDs.formUnion(["profile", "games"]) }
+        return hiddenIDs
     }
 
     private static var currentTalkShortcutText: String {
@@ -807,8 +806,8 @@ extension DottieSelfKnowledge {
             Feature(
                 id: "cursor",
                 title: "My cursor",
-                keywords: ["cursor", "shape", "cat", "pet", "costume", "emoji", "roam", "walk around", "hide cursor"],
-                summary: "My cursor points at things. Say \"turn into a cat\" (any emoji works) and it can roam your screen like a pet. Keep it always visible or only while we talk in Settings → Appearance.",
+                keywords: ["cursor", "hide cursor"],
+                summary: "My cursor points at things. Keep it always visible or only while we talk in Settings → Appearance.",
                 whereToFind: "Settings → Appearance, or by voice.",
                 place: .settings("Appearance"),
                 steps: [
@@ -951,7 +950,7 @@ extension DottieSelfKnowledge {
 
         // Tools other features added through the registry, so new features
         // show up here without anyone editing this file.
-        var seenToolNames: Set<String> = ["about_me"]
+        var seenToolNames = DottieExtraFeatures.hiddenToolNames(shown: DottieExtraFeatures.shownNow).union(["about_me"])
         var registryLines: [String] = []
         for tool in DottieToolRegistry.tools(for: .voice) where !seenToolNames.contains(tool.name) {
             seenToolNames.insert(tool.name)

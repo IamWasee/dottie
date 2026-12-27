@@ -60,14 +60,11 @@ struct DottieTool {
 @MainActor
 protocol DottieToolModule {
     static var tools: [DottieTool] { get }
-    /// Lines added to the voice prompt (keep them short), or "".
-    static var voicePromptSection: String { get }
     /// Lines added to every helper's instructions, or "".
     static var helperPromptSection: String { get }
 }
 
 extension DottieToolModule {
-    static var voicePromptSection: String { "" }
     static var helperPromptSection: String { "" }
 }
 
@@ -108,10 +105,6 @@ enum DottieToolRegistry {
     static func run(_ name: String, arguments: [String: Any], for audience: DottieTool.Audience) async -> String? {
         guard let registeredTool = tool(named: name, for: audience) else { return nil }
         return await registeredTool.run(arguments)
-    }
-
-    static var voicePromptSections: String {
-        joinedSections(DottieToolModules.all.map { $0.voicePromptSection })
     }
 
     static var helperPromptSections: String {

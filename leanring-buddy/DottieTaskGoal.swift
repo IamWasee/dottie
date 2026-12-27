@@ -437,10 +437,4 @@ enum DottieScreenGoalTools: DottieToolModule {
             }
         ]
     }
-
-    static var voicePromptSection: String {
-        """
-        finishing the whole job: work out what the user really wants done, not just the first click. "sign in with this account" means get them signed in, not click the account; "send this to sam" means sent. if getting there takes more than one action, call do_task_on_screen once with the whole goal in their words (plus names and details from the conversation). don't split one goal into several calls, don't do its first step yourself, and don't narrate its steps. the job works out the steps and asks only when it must; when it asks the user something, pass their reply to answer_screen_job.
-        """
-    }
 }

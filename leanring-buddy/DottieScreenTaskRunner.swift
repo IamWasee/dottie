@@ -159,9 +159,6 @@ final class DottieScreenTaskRunner {
     private var lastTypedIntoSecureField = false
     /// How long a question waits for the user before the job stops.
     private static let answerWaitSeconds: Double = 180
-    /// Risky buttons the user allowed from their phone during this job, so
-    /// a second click on the same one doesn't ask again.
-    private var approvedRiskyLabels: Set<String> = []
 
     var isRunning: Bool { runTask != nil }
     /// The running job's turn with the pointer (DottieScreenJobPointer).
@@ -193,7 +190,7 @@ final class DottieScreenTaskRunner {
         jevHeldBackAFinish = false
         lastFinishWasDoubted = false
         userSecrets = [:]
-        approvedRiskyLabels = []
+        DottieRiskyCountdown.shared.beginJob(taskText: taskText)
         lastTypedIntoSecureField = false
         pendingExtraImageParts = []
         referenceImageParts = referenceImages.enumerated().flatMap { index, referenceImage -> [[String: Any]] in
@@ -372,6 +369,7 @@ final class DottieScreenTaskRunner {
                     replayedStepCount = playedSteps.count
                     lessonsText += "\nDottie already did every step of this job from memory: \(playedSteps.map(\.summary).joined(separator: "; ")). Check the screen: if the task is done, call finish with the answer, read fresh from the screen. If not, carry on from here."
                 case .handedOver(let playedSteps, let note):
+                    if let refusedMove = DottieRiskyCountdown.shared.refusedMove { return Self.stoppedBefore(refusedMove) }
                     replayUsed = replay
                     recordedSteps = playedSteps
                     replayedStepCount = playedSteps.count
@@ -446,7 +444,7 @@ final class DottieScreenTaskRunner {
                 askUser: { [weak self] question, stepNumber in
                     await self?.waitForUserAnswer(question: question, kind: "missing_info", stepNumber: stepNumber)
                 },
-                mayGoOn: { [weak self] in self?.refusedFinalButton == nil },
+                mayGoOn: { [weak self] in self?.refusedFinalButton == nil && DottieRiskyCountdown.shared.refusedMove == nil },
                 roundStarted: { [weak self] round, totalRounds in self?.showRoundProgress(round: round, totalRounds: totalRounds) }
             )
             let jevOutcome = await DottieJevDriver.run(taskText: taskText, knownHowTo: lessonsText, startKnowledge: startKnowledge,
@@ -458,7 +456,7 @@ final class DottieScreenTaskRunner {
             jevPathProblem = DottieJevDriver.lastPathProblem
             missedClicks = DottieJevDriver.lastMissedClicks
             taskKeptThisJob = guessDidSteps || earlierRun != nil || DottieJevDriver.lastRunKeptItsTask
-            if let refusedFinalButton { return Self.stoppedBefore(refusedFinalButton) }
+            if let refusedMove = refusedFinalButton ?? DottieRiskyCountdown.shared.refusedMove { return Self.stoppedBefore(refusedMove) }
             // The step model goes on from the round Jev got to.
             jobMemory = DottieJevDriver.lastJobMemory
             if Task.isCancelled { return .stopped }
@@ -496,7 +494,7 @@ final class DottieScreenTaskRunner {
         var stepLimit = Self.stepLimit(isLongJob: isLongJob)
         for stepNumber in 1...Self.maximumLongJobSteps {
             if Task.isCancelled { return .stopped }
-            if let refusedFinalButton { return Self.stoppedBefore(refusedFinalButton) }
+            if let refusedMove = refusedFinalButton ?? DottieRiskyCountdown.shared.refusedMove { return Self.stoppedBefore(refusedMove) }
             stepLimit = Self.stepLimit(isLongJob: isLongJob)
             if stepNumber > stepLimit { break }
             jobReport.stepModelSteps += 1
@@ -813,29 +811,11 @@ final class DottieScreenTaskRunner {
                 // new tab each time) piles up tabs, so the third click in a
                 // row is refused.
                 let modelClickLabel = arguments.dottieString("label") ?? ""
-                // While away, the words on the real control (read on the Mac)
-                // count too, so an empty or vague label can't hide a Send.
-                var clickLabel = modelClickLabel
-                if functionName == "click", DottieAwayMode.shared.isAway,
-                   let awayClickPoint = Self.clickPoint(arguments: arguments, screen: screen) {
-                    let controlText = DottieAX.controlText(atAppKitPoint: awayClickPoint)
-                    if DottieAwayMode.isRiskyLabel(controlText), !DottieAwayMode.isRiskyLabel(modelClickLabel) {
-                        clickLabel = modelClickLabel.isEmpty ? controlText : "\(modelClickLabel) (\(controlText))"
-                    }
-                }
                 if functionName == "click",
                    recentActionSignatures.suffix(4).filter({ $0 == actionSignature }).count >= 3 {
                     result = "not clicked: you've already clicked this 3 times. It probably worked and opened somewhere else (a new tab, a new window or another app), or it doesn't do what you think. Look at the window title and the tab bar, switch to the tab or app it opened, or try a different way. Don't click it again."
                 } else if functionName == "click", missedClicks.struckOff.contains("click:" + modelClickLabel.lowercased()) {
                     result = "not clicked: clicking \"\(modelClickLabel)\" already did nothing twice in this job. Check the right app is in front (open_app brings it there), then take another way."
-                } else if functionName == "click", DottieAwayMode.shared.isAway,
-                          DottieAwayMode.isRiskyLabel(clickLabel), !approvedRiskyLabels.contains(clickLabel.lowercased()),
-                          !(await confirmRiskyClickWhileAway(label: clickLabel, taskText: taskText, screen: screen, stepNumber: stepNumber)) {
-                    // Away, nothing that pays, sends, posts or deletes is
-                    // clicked without a yes from the user's phone. With no
-                    // phone to ask, it waits for the user at the Mac.
-                    if Task.isCancelled { return .stopped }
-                    result = "not clicked: the user said no, didn't answer, or can't be asked right now about clicking \"\(clickLabel)\". Don't click it or anything that does the same. Finish now, saying what's done and that this step is waiting for them."
                 } else {
                     // What it takes to do this step again without Gemini.
                     // Passwords and codes the user gave are never saved.
@@ -1173,27 +1153,6 @@ final class DottieScreenTaskRunner {
             }
             return "the user answered: \(answer). Carry on with that; don't ask again."
         }
-    }
-
-    /// Away mode: asks the phone, with the screenshot, before clicking a
-    /// button that pays, sends, posts or deletes. True when allowed. False
-    /// when no phone is paired or it can't be reached, so the click waits
-    /// for the user at the Mac instead of going ahead.
-    private func confirmRiskyClickWhileAway(label: String, taskText: String, screen: DottieDisplayCapture.Screenshot, stepNumber: Int) async -> Bool {
-        guard DottieAwayMode.shared.questionsGoToPhone else {
-            onProgress?(stepNumber, "leaving \"\(label)\" for you: no phone to ask")
-            DottieAwayMode.shared.record(.asked, title: "Waiting for you at the Mac", detail: "For \"\(taskText.prefix(160))\", didn't click \"\(label)\" because no phone could be asked.", screenshotJPEG: screen.jpegData)
-            return false
-        }
-        onProgress?(stepNumber, "asking your phone before \"\(label)\"")
-        let isAllowed = await DottieAwayMode.shared.confirmOnPhone(
-            "For \"\(taskText.prefix(160))\", I'm about to click \"\(label)\". Go ahead?",
-            screenshotJPEG: screen.jpegData
-        )
-        if isAllowed {
-            approvedRiskyLabels.insert(label.lowercased())
-        }
-        return isAllowed
     }
 
     /// Why a finish can't count yet, or nil when it can: the done-when has
@@ -1534,12 +1493,14 @@ final class DottieScreenTaskRunner {
         guard let point = clickPoint else { return "error: box_2d must be [ymin, xmin, ymax, xmax] from 0 to 1000" }
         await waitWhileUserIsBusy(stepNumber: stepNumber)
         if Task.isCancelled { return "stopped" }
+        let lessonWasUntried = untriedLessonName != nil
         if !isRightClick, !(await userAllowsFirstTry(of: label, stepNumber: stepNumber)) {
             return "not clicked: the user didn't say yes. Do nothing else."
         }
-        // Sending, deleting, paying or quitting waits a few seconds with
-        // Cancel and Do it now in the notch (DottieRiskyCountdown).
-        if !(await DottieRiskyCountdown.shared.allowRiskyClick(modelLabel: label, at: point)) {
+        let justSaidYes = lessonWasUntried && untriedLessonName == nil
+        // Sending, deleting, paying or agreeing waits for a yes or a few
+        // seconds with Cancel in the notch, or for the phone (DottieRiskyCountdown).
+        if !justSaidYes, !(await DottieRiskyCountdown.shared.allowRiskyClick(modelLabel: label, at: point)) {
             return Task.isCancelled ? "stopped" : DottieRiskyCountdownPlan.cancelledResult(label: label)
         }
         onProgress?(stepNumber, "clicking \(label)")
@@ -1623,6 +1584,9 @@ final class DottieScreenTaskRunner {
         }
         if pressesEnter {
             try? await Task.sleep(nanoseconds: 150_000_000)
+            guard await DottieRiskyCountdown.shared.allowRiskyKeys("return") else {
+                return Task.isCancelled ? "stopped" : "typed it, but Return was " + DottieRiskyCountdownPlan.cancelledResult(label: "Return")
+            }
             DottieScreenActionPerformer.press(keyCombination: "enter")
         }
         return pressesEnter ? "typed it and pressed return" : "typed it"

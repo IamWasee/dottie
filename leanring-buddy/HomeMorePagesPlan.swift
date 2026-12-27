@@ -18,8 +18,10 @@ enum HomeMorePagesPlan {
 
     /// The pages under More, top to bottom (`MORE_PAGES` in 35-home-kit.js).
     /// Admin is last and only once the secret phrase unlocked it.
-    static func morePageTitles(adminIsUnlocked: Bool) -> [String] {
+    /// Pages of the extra features are left out while those are hidden.
+    static func morePageTitles(adminIsUnlocked: Bool, hiddenPageTitles: Set<String> = []) -> [String] {
         let pageTitles = ["Projects", "Code", "Pictures", "Smart Replays", "Smart Home", "Brain", "Meetings", "Phone", "Profile"]
+            .filter { !hiddenPageTitles.contains($0) }
         return adminIsUnlocked ? pageTitles + ["Admin"] : pageTitles
     }
 

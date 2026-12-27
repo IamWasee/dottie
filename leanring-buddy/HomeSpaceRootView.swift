@@ -38,7 +38,14 @@ struct HomeSpaceRootView: View {
         /// give it away.
         case admin = "Admin"
 
+        /// Pages of the hidden extra features are left out too, so nothing
+        /// that lists Home's pages sends the user to one.
         static var allCases: [HomeSection] {
+            let hiddenPageTitles = DottieExtraFeatures.hiddenHomePageTitles(shown: DottieExtraFeatures.shownNow)
+            return everySection.filter { !hiddenPageTitles.contains($0.rawValue) }
+        }
+
+        private static var everySection: [HomeSection] {
             [.conversation, .appsSheKnows, .notesAndDrawings, .connections, .clickys, .skills,
              .projects, .code, .pictures, .smartReplays, .smartHome, .brain, .meetings, .phone, .profile, .settings]
         }
@@ -79,7 +86,10 @@ struct HomeSpaceRootView: View {
     /// `MORE_PAGES` in 35-home-kit.js), nested under it. Admin is last and
     /// only once the secret phrase unlocked it.
     static var moreSections: [HomeSection] {
-        HomeMorePagesPlan.morePageTitles(adminIsUnlocked: DottieAdminMode.isUnlockedInDefaults)
+        HomeMorePagesPlan.morePageTitles(
+            adminIsUnlocked: DottieAdminMode.isUnlockedInDefaults,
+            hiddenPageTitles: DottieExtraFeatures.hiddenHomePageTitles(shown: DottieExtraFeatures.shownNow)
+        )
             .compactMap { HomeSection(rawValue: $0) }
     }
 
@@ -151,6 +161,8 @@ struct HomeSpaceRootView: View {
     @ObservedObject var conversationStore: ConversationStore
     @ObservedObject var clickyRoster: ClickyRoster
     @ObservedObject private var adminMode = DottieAdminMode.shared
+    /// Redraws the sidebar when Admin shows or hides the extra features.
+    @AppStorage(DottieExtraFeatures.shownDefaultsKey) private var showsExtraFeatures = false
     @ObservedObject private var dottieAccount = DottieAccount.shared
     @State private var selectedSection: HomeSection = .conversation
     /// Whether the user opened "More" themselves. More is also open while

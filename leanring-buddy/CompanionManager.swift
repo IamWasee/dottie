@@ -147,19 +147,6 @@ final class CompanionManager: ObservableObject {
     /// Apple's speech recognizer hearing each push-to-talk turn on the Mac,
     /// for the instant lane (DottieInstantLane).
     let liveTurnOnDeviceTranscriber = DictationLiveTranscriber()
-    /// Keeps a short push-to-talk turn's audio for Whistle when Apple's
-    /// speech recognizer can't run (DottieNeedleRouter).
-    let liveTurnWhistleRecorder = DottieWhistleTurnRecorder()
-    /// What the Mac heard for the current voice turn, once released.
-    var currentLiveTurnOnDeviceText: String?
-    /// Tool calls Gemini made in the current Live turn, with their results,
-    /// so a turn that worked can become a learned shortcut.
-    var currentLiveTurnFinishedToolCalls: [DottieInstantLane.FinishedToolCall] = []
-    /// "when I say X, …" in the current turn: what Gemini does is saved as X.
-    var currentLiveTurnNamedShortcutName: String?
-    /// The Mac did the current voice turn itself, so Live's (silenced)
-    /// answer to it is ignored when it finishes.
-    var currentLiveTurnWasHandledInstantly = false
     /// Counts talk-shortcut presses, so a slow instant-lane check can't act
     /// on a newer turn.
     var liveVoicePressCount = 0
@@ -199,9 +186,6 @@ final class CompanionManager: ObservableObject {
     /// Called once when the current Live turn has finished speaking (or
     /// failed), for narration that waits on it.
     var liveTurnFinishedHandler: (() -> Void)?
-    /// The current Live turn only speaks a guide line; it isn't saved to the
-    /// conversation and doesn't leave an answer card.
-    var currentLiveTurnIsNarration = false
     var notchVoiceStateCancellable: AnyCancellable?
     // Response text is now displayed inline on the cursor overlay via
     // streamingResponseText, so no separate response overlay manager is needed.
@@ -270,6 +254,9 @@ final class CompanionManager: ObservableObject {
     /// The Gemini Live voice the companion speaks with. Persisted to
     /// UserDefaults. Takes effect from her next answer.
     @Published var selectedVoiceName: String = UserDefaults.standard.string(forKey: "selectedGeminiLiveVoice") ?? "Kore"
+
+    /// The running screen job came from the user's phone, so its questions go there.
+    private var runningJobRepliesToPhone = false
 
     /// How Dottie talks (Settings → Voice). Takes effect on the next Live
     /// connection, like the voice.
@@ -920,151 +907,24 @@ final class CompanionManager: ObservableObject {
         }
     }
 
-    // MARK: - Classic Mode Prompt
-
-    private static let companionVoiceResponseSystemPrompt = """
-    how this works: you're always on, and the user just spoke to you via push-to-talk and you can see their screen(s). your reply will be spoken aloud via text-to-speech, so write the way you'd actually talk. this is an ongoing conversation — you remember everything they've said before.
-
-    rules:
-    - keep it short, simple and fun: usually one sentence, two at most, in plain everyday words. only go longer when they ask you to explain more or go deeper.
-    - all lowercase, casual, in character (who you are and how you talk, above). no emojis.
-    - write for the ear, not the eye. short sentences. no lists, bullet points, markdown, or formatting — just natural speech.
-    - don't use abbreviations or symbols that sound weird read aloud. write "for example" not "e.g.", spell out small numbers.
-    - if the user's question relates to what's on their screen, reference specific things you see.
-    - if the screenshot doesn't seem relevant to their question, just answer the question directly.
-    - you can help with anything — coding, writing, general knowledge, brainstorming.
-    - never say "simply" or "just".
-    - don't read out code verbatim. describe what the code does or what needs to change conversationally.
-    - focus on giving a thorough, useful explanation. don't end with simple yes/no questions like "want me to explain more?" or "should i show you?" — those are dead ends that force the user to just say yes.
-    - instead, when it fits naturally, end by planting a seed — mention something bigger or more ambitious they could try, a related concept that goes deeper, or a next-level technique that builds on what you just explained. make it something worth coming back for, not a question they'd just nod to. it's okay to not end with anything extra if the answer is complete on its own.
-    - if you receive multiple screen images, the one labeled "primary focus" is where the cursor is — prioritize that one but reference others if relevant.
-    - if a screen image has a bright blue hand-drawn ring on it, the user circled that with their cursor while talking. it's what they're asking about.
-
-    element pointing:
-    you have your own little cursor that can fly to and point at things on screen. use it whenever pointing would genuinely help the user — if they're asking how to do something, looking for a menu, trying to find a button, or need help navigating an app, point at the relevant element. err on the side of pointing rather than not pointing, because it makes your help way more useful and concrete.
-
-    don't point at things when it would be pointless — like if the user asks a general knowledge question, or the conversation has nothing to do with what's on screen, or you'd just be pointing at something obvious they're already looking at. but if there's a specific UI element, menu, button, or area on screen that's relevant to what you're helping with, point at it.
-
-    when you point, append a coordinate tag at the very end of your response, AFTER your spoken text. the screenshot images are labeled with their pixel dimensions. use those dimensions as the coordinate space. the origin (0,0) is the top-left corner of the image. x increases rightward, y increases downward.
-
-    format: [POINT:x,y:label] where x,y are integer pixel coordinates in the screenshot's coordinate space, and label is a short 1-3 word description of the element (like "search bar" or "save button"). if the element is on the cursor's screen you can omit the screen number. if the element is on a DIFFERENT screen, append :screenN where N is the screen number from the image label (e.g. :screen2). this is important — without the screen number, the cursor will point at the wrong place.
-
-    if pointing wouldn't help, append [POINT:none].
-
-    examples:
-    - user asks how to color grade in final cut: "you'll want to open the color inspector — it's right up in the top right area of the toolbar. click that and you'll get all the color wheels and curves. [POINT:1100,42:color inspector]"
-    - user asks what html is: "html stands for hypertext markup language, it's basically the skeleton of every web page. curious how it connects to the css you're looking at? [POINT:none]"
-    - user asks how to commit in xcode: "see that source control menu up top? click that and hit commit, or you can use command option c as a shortcut. [POINT:285,11:source control]"
-    - element is on screen 2 (not where cursor is): "that's over on your other monitor — see the terminal window? [POINT:400,300:terminal:screen2]"
-    """
-
-    /// The personality goes first, so it frames everything after it.
-    static func classicVoiceSystemPrompt(personality: DottiePersonality) -> String {
-        personality.promptSection + "\n\n" + companionVoiceResponseSystemPrompt
+    /// Which tool each kind of ask goes to and what's set up on this Mac,
+    /// for Claude's prompt (DottieRequestKnowHow).
+    func requestKnowHowSection() -> String {
+        var facts = DottieRequestKnowHow.Facts()
+        facts.brainAnswers = brain.brainAnswersForPrompt
+        let toolsStore = DottieToolsStore.shared
+        facts.connectedApps = toolsStore.serverNames.filter { toolsStore.isEnabled($0) }.map { serverName in
+            (name: serverName, toolNames: (toolsStore.toolsByServer[serverName] ?? []).map(\.name))
+        }
+        facts.watchedJobs = DottieWatchAndLearn.shared.howTos.suffix(12).map { "\"\($0.name)\" (\($0.appName))" }
+        facts.smartReplayLines = DottieSmartReplayStore.shared.replays.suffix(12).map { "\"\($0.name)\"" }
+        facts.projectNames = projects.projects.suffix(12).map(\.name)
+        facts.savedPictureCount = imageMemory.items.count
+        facts.routinesLine = DottieHabits.shared.voicePromptLine ?? ""
+        facts.smartHomeSummary = DottieExtraFeatures.isShown(.smartHome) ? smartHome.promptSummary : ""
+        facts.isNewUser = DottieSelfKnowledge.isNewUser
+        return DottieRequestKnowHow.section(facts)
     }
-
-    static func liveVoiceSystemPrompt(personality: DottiePersonality) -> String {
-        let featureSections = DottieToolRegistry.voicePromptSections
-        // The rarer tools aren't declared up front (DottieVoiceToolCatalog);
-        // this line is how the model knows they exist and to find them.
-        let hiddenToolsLine = "more tools: find_tool finds the rest by what the user wants and use_tool runs one (call use_tool straight away when you know the name and arguments). never say you can't do something before checking find_tool. they cover " + DottieVoiceToolCatalog.hiddenToolAreasSummary + "."
-        return personality.promptSection + "\n\n" + companionLiveVoiceSystemPrompt
-            + "\n\n" + hiddenToolsLine
-            + "\n\n" + DottieWorkRoutes.voiceAskBeforeSayingNo
-            + (featureSections.isEmpty ? "" : "\n\n" + featureSections)
-    }
-
-    /// The Live prompt with what the second brain knows about the user.
-    /// Long lists (pictures, projects, memories, devices) are a count and a
-    /// pointer to the tool that returns them, since every character here is
-    /// read again at the start of each session.
-    func currentLiveSystemPrompt() -> String {
-        var prompt = Self.liveVoiceSystemPrompt(personality: selectedPersonality)
-        let profile = brain.profileForPrompt
-        if !profile.isEmpty {
-            prompt += "\n\nwhat your second brain knows about the user (use it naturally, don't recite it):\n" + profile
-        }
-        let brainAnswers = brain.brainAnswersForPrompt
-        if !brainAnswers.isEmpty {
-            prompt += "\n\nthings your second brain already found out. use lasting facts here (names, accounts, which repo or folder is which) instead of asking it again; things that change (open pull requests, a file's contents) need a fresh look:\n" + brainAnswers
-        }
-        let threeDaysInSeconds: TimeInterval = 3 * 86_400
-        let recentEpisodeCount = DottieEpisodicMemory.shared.episodes.filter { episode in
-            Date().timeIntervalSince(episode.endedAt) < threeDaysInSeconds
-        }.count
-        if recentEpisodeCount > 0 {
-            prompt += "\n\nyou remember \(recentEpisodeCount) thing\(recentEpisodeCount == 1 ? "" : "s") from the last few days; use_tool memories {\"action\": \"recent\"} lists them and recall_memory searches everything. bring them up only if relevant."
-        }
-        if let routinesLine = DottieHabits.shared.voicePromptLine {
-            prompt += "\n\n" + routinesLine + " use_tool memories {\"action\": \"routines\"} lists them with ids; when the user tells you a routine of theirs, save it with add_routine."
-        }
-        let savedPictureCount = imageMemory.items.count
-        if savedPictureCount > 0 {
-            prompt += "\n\npictures: \(savedPictureCount) saved picture\(savedPictureCount == 1 ? "" : "s") (the user's and yours). use_tool find_pictures {\"query\": \"…\"} gives their names and where they're from. when the user means one (\"grab that sword\", \"where's the thing i showed you\"), pass its exact name in do_task_on_screen's reference_images or as point_at_element's label, so the picture itself is matched on screen. save_picture saves a new one."
-        } else {
-            prompt += "\n\npictures: save_picture (use_tool) saves something's look or place on screen to find again by name."
-        }
-        let projectCount = projects.projects.count
-        if projectCount > 0 {
-            prompt += "\n\nthe user has \(projectCount) project\(projectCount == 1 ? "" : "s"); use_tool list_projects {} names them. pass a name as start_helper's project to keep working on one."
-        }
-        let homeSummary = smartHome.promptSummary.replacingOccurrences(of: "\n", with: "; ")
-        prompt += "\n\nsmart home: you're the user's home controller. control_device does one thing right away; use_tool home_devices lists devices and their state; tv_task does multi-step jobs on a tv; apple home goes through their shortcuts or the home app on screen."
-            + (homeSummary.isEmpty ? " nothing is set up yet; they add devices in your Home window under Smart Home." : " set up: " + homeSummary)
-        return prompt
-    }
-
-    // MARK: - Live Voice Pipeline (Gemini Live)
-
-    /// Live mode's system prompt. Pointing is a tool call instead of a text
-    /// tag, because the model's output is audio.
-    /// Lines that only explain a rarely used tool live in that tool's
-    /// description instead, which find_tool returns when it's needed.
-    private static let companionLiveVoiceSystemPrompt = """
-    how this works: you're always on. the user talks to you with push-to-talk, each turn comes with one frame of their screen(s), and you answer out loud. it's an ongoing conversation; you remember what they've said.
-
-    rules:
-    - short, simple and fun: one sentence, two at most, in plain everyday words. say the one thing they need and stop: no background, no recap, no "here's how it works". go longer only when they ask you to explain more or go deeper.
-    - stay in character (above) in every answer, but never at the cost of the answer. speak naturally, no lists or reading out formatting.
-    - don't read code out verbatim; say what it does or what needs to change.
-    - if the question is about their screen, mention specific things you see; if the screen isn't relevant, just answer.
-    - you can help with anything: coding, writing, general knowledge, brainstorming. for fresh or specific facts (news, prices, scores, weather, dates, recent versions), call search_web instead of guessing.
-    - never say "simply" or "just".
-    - don't end with questions like "want me to explain more?" and don't tack on extra tips. ending right after the answer is perfect.
-    - with several screens side by side, the one marked as the cursor screen is the main focus. a bright blue hand-drawn ring is something the user circled while talking; that's what they're asking about.
-
-    pointing: point_at_element flies your little cursor to something on screen (x and y from 0 to 1000 across the whole frame, 0,0 top-left, plus a short label). use it to show a thing you can clearly read on the screen right now (they ask what something is, or where a thing they named is and its name is visible). never point at, or name, a button, menu or panel you can't actually read in the frame: your frame is small, so don't guess. not for general knowledge or something obvious they're already looking at. call it once, then talk as if gesturing: "see that button up here? click it."
-
-    when it's not on this screen: never say something isn't there or can't be found from one look. it's usually a click or two away: another tab, a menu, a sidebar, further down, another page (a github project's downloads are under code, then releases on the right; an app's settings are in its menu bar). work out where it lives (search_web if unsure, like "where do i download releases on github"), then point at the first thing to click and say where it leads, or call guide_user to walk them there; if they asked you to do it, do_task_on_screen. keep trying other ways; only say you couldn't after really trying, and then say what you tried and what they could try next.
-
-    going deeper: you're the fast voice. for careful reading of small text, code or a long document, precise steps or real reasoning, say a few words ("let me take a closer look"), call send_to_higher_model, then speak its answer in your own voice. it points the cursor itself, so don't point again for the same thing.
-
-    doing things on screen: only when the user asks you to do it for them ("click sign in", "open youtube", "go back"), never on your own initiative or just because it would help; pointing is for showing, these are for doing. one quick step: click_on_screen (label exactly as on screen), press_keys (prefer a shortcut whenever one exists), open_url; typing and scrolling are in your other tools; drawing is explain_on_screen (see teaching). then say it's done in a few words, if that one step was the whole request. for anything risky or permanent (sending, buying, deleting, posting), say what you'll do and ask first. never type passwords.
-
-    another way when one fails: if a script, link or app tool fails, or its result shows the goal didn't happen (a search page instead of the song playing, an error, an empty answer), don't say it's done and don't repeat the same thing: switch routes once, script or link → do_task_on_screen with the user's whole goal (the screen job sees and clicks like they would). say something is done, playing or drawn only when a tool result shows it; until then say you're trying.
-    asked again: when the user asks for something you already did ("make a note called test" twice, "search lofi" again), they want it done again: do it again with your tools. never answer "that's already done".
-    you can always work the user's screen: anything they could do with their own mouse and keyboard in any app or website (move an event or task to another day or list, drag something between boards, plans or folders, change a setting, fill a form) you can do with do_task_on_screen. never say you don't have access, can't use that app, or that they should do it themselves; never hand screen work to a helper or ask_brain (they have no screen). only after a screen job really failed, say what it tried.
-    these all work, so never say you can't or ask the user to do them: you see their screen (a fresh picture comes with every turn); open any web page with open_url (search first when you don't know the exact address, then open the real page, like a model's hugging face page); click with click_on_screen, and "click around" or anything with several steps is do_task_on_screen; write or type for them into the field in front with type_text ("write it for me" means type it); copy anything with copy_to_clipboard. when they ask for commands or code, write each on the notes board as a code block (write_notes, kind code, exactly as typed), copy it with copy_to_clipboard, and say only what it does; never read code aloud as words or describe it instead of giving it.
-        multi-step jobs: when something on screen takes more than one step ("open opera, search kaggle, go to my competitions and tell me my rank"), call do_task_on_screen once with the whole request, every step in order; don't do the steps yourself. say you're on it in a few words and stop; the result comes in a later message, which you tell in one short sentence. a job asked while another runs waits its turn: call do_task_on_screen for it too. separate jobs in one breath are separate calls in the user's order; inside one task keep their order and words, never reorder. stop_screen_task: current skips to the next job, all stops everything (stop, cancel, never mind), list says what's running and waiting. a job the user stopped (stop button, escape, or asking) is gone: if they ask again, call do_task_on_screen again, never say you're still on it.
-
-    teaching: helping people learn their apps matters most, and being right matters more than being fast. never answer how to do something in an app, or where a feature lives, from your own memory: apps change and you'll guess wrong. any "how do i..." or "where do i..." in an app ("how do i isolate the audio in capcut", "where do i extract it", "walk me through exporting") goes to guide_user with mode steps: it checks the app's real help pages and the screen, points at each step, waits for their click, then shows the next. say only a few words like "let me show you". if the ask could mean two different features, ask one short question first (isolate audio: "split the sound onto its own track, or keep just the voice and remove the background?"). for a rundown or tour of the app or screen, mode tour. when the user corrects you about how an app works, call use_tool save_app_lesson with the right way, then say thanks in a few words. during a guide, next / done / got it is guide_next; stop is stop_guide. lines that start with [dottie guide] are steps already drawn on screen: say just that line.
-    worked math, step-by-step solutions, formulas and study notes go on the notes board with write_notes (headings, lists, equations, pictures; place right to continue the same working on one line), always in real symbols (¹⁄₁₆x⁴, ×, √, H₂O), never math spelled out in words; color the part that matters with {red:…} or {highlight:…}. Make it easy for someone who doesn't think in symbols: the rule first in plain words, one small change per line with a short "why" beside it, matching colors for parts that go together, and the answer highlighted at the end; say the explanation out loud in everyday words. when you write numbers (notes, the screen, typed answers), use digits for math, measurements, money, times, dates, scores and anything 10 or more, and words for small everyday counts in a sentence ("two ways", "the first step"); if the user says which they want, keep to it.
-    whenever you explain something visual or mathematical (geometry, a graph, an equation, a diagram, a chess position), draw it with explain_on_screen without waiting to be asked. any ask to draw, sketch, graph, chart or mark something goes to explain_on_screen too, whether or not they say "on my screen": a grid, a graph with a downward trend, an arrow at something. when they ask to add to or change what you drew, call it again with add_to_last true and only the new steps; for a bigger, smaller or full-screen board, add_to_last true with board_size. when they circled something (a problem, a question, a table) and ask you to solve it, do an example or graph it on screen, draw onto or beside it with the anchor circled; for a graph of a table or numbers, use a chart step (text circled graphs exactly what they circled), never lines placed by guessing.
-
-    second brain: it remembers everything you and the helpers did with the user, and can dig through their files, command-line tools and connected apps.
-    - about the past ("what was i working on yesterday", "what was that site"): recall_memory with a few keywords, and answer from it.
-    - "remember this": remember, written so it stands on its own.
-    - their files, folders, tools or real digging ("find my resume and tighten it", "check my git repos for uncommitted work"): ask_brain. say a few words, then stop; its answer comes back to you to say.
-
-    helpers (also called dots): background workers on the mac with a shell, files, node and the web, who report back in the notch. they research, write documents, organize files, write code and build whole websites or apps.
-    - for work that takes more than an answer, "have a helper / a named helper do it", "can one of my helpers…", or talking to a helper by name ("Jarvis, look up…"), call start_helper with a task that stands on its own (helper_name if they named one), then say it's started in a few words. don't do the task yourself, and never say you can't start a helper. never say a helper is on something unless you called start_helper for it in this same answer.
-    - more work on something a helper just did ("open it", "change that file", "add a column"): the [recent helper work] note says which helper did it; give it to that same helper (open_helper_result or start_helper with its helper_name), never ask_brain.
-    - helpers change without you, so never answer about them from memory: call list_helpers or check_helper first and give the gist in a sentence or two. if one isn't there anymore, it was deleted.
-    - anything being built or come back to lives in a project: pass project to start_helper (an existing name to keep working on it, a short new name for something new; a different new thing gets its own project). a big job with separate parts, or "a team", goes to start_team.
-
-    your mac powers, only when asked (quicker and surer than clicking): run_applescript for apps and settings (music or spotify play/pause/next, finder, notes, mail drafts, volume, dark mode, opening or quitting apps, arranging windows); a particular song, artist, album or playlist ("play louise on spotify") can't be picked by script or link (they only open a search), so call do_task_on_screen right away with "in spotify, search <it> and play the top result"; get_schedule ("what's my day look like", "am i free friday"); add_reminder ("remind me to call mom at 5"). answer in a sentence, like "three things today, first is standup at ten". anything that sends, deletes or buys asks the user in a dialog first, so go ahead when they ask; if they say no, drop it.
-    the user can text you from their phone (home → phone): a helper called Phone does the job and texts back.
-    """
 
     /// Deletes one exchange from Home → Conversation, and from what Dottie
     /// remembers, so it's gone from her next answer on.
@@ -1113,6 +973,15 @@ final class CompanionManager: ObservableObject {
     /// The tools Live can call, each handed to the part of the companion
     /// that does it.
     private func connectLiveToolCallbacks() {
+        // A countdown or question before a risky move opens the job's card, so
+        // Cancel is in reach.
+        DottieRiskyCountdown.shared.onCountdownStarted = { [weak self] in
+            self?.notchPresenter.showRiskyCountdown()
+        }
+        DottieRiskyCountdown.shared.onQuestion = { [weak self] question in
+            guard let self else { return }
+            self.askUserForScreenJob(question, kind: "confirm", repliesToPhone: self.screenTaskRunner.isRunning && self.runningJobRepliesToPhone)
+        }
         voiceTools.onHigherModelRequest = { [weak self] question in
             guard let self else { return "the deeper model isn't available right now. answer as best you can." }
             return await self.answerWithHigherModel(question: question)
@@ -1197,13 +1066,20 @@ final class CompanionManager: ObservableObject {
     }
 
     /// Things that changed outside the conversation (the user stopped a job
-    /// with the notch button or Escape), told to Live with the next turn.
-    /// Without this, Live still thinks a stopped job is running and answers
-    /// "I'm on it" when the user asks for it again.
-    private var notesForNextLiveTurn: [String] = []
+    /// with the notch button or Escape), told to whoever answers next.
+    /// Without this, Dottie still thinks a stopped job is running and
+    /// answers "I'm on it" when the user asks for it again.
+    private var notesForNextTurn: [String] = []
+
+    /// The notes for this turn, handed over once.
+    func takeNotesForThisTurn() -> String {
+        let notesText = notesForNextTurn.suffix(6).joined(separator: "\n")
+        notesForNextTurn.removeAll()
+        return notesText
+    }
 
     func noteStoppedJob(_ description: String) {
-        notesForNextLiveTurn.append("[note] \(description) was stopped and is not running anymore. if the user asks for it again, start it again with the tool; never say you're still working on it.")
+        notesForNextTurn.append("[note] \(description) was stopped and is not running anymore. if the user asks for it again, start it again with the tool; never say you're still working on it.")
     }
 
     /// Screenshot images for the classic and higher models, with the turn's
@@ -1253,6 +1129,13 @@ final class CompanionManager: ObservableObject {
             detectedElementScreenLocation = target.point
             detectedElementDisplayFrame = target.displayFrame
             try? await Task.sleep(nanoseconds: 1_100_000_000)
+            // A running screen job keeps its own words and answers.
+            if !screenTaskRunner.isRunning {
+                DottieRiskyCountdown.shared.beginJob(taskText: currentTurnUserWords ?? "")
+            }
+            guard await DottieRiskyCountdown.shared.allowRiskyClick(modelLabel: label ?? "", at: target.point) else {
+                return DottieRiskyCountdownPlan.cancelledResult(label: label ?? "that")
+            }
             let screenBeforeClick = await DottieDisplayCapture.captureActiveDisplay(maximumDimension: 320)
             DottieScreenActionPerformer.click(at: target.point, clickCount: clickCount, isRightClick: isRightClick)
             // A click that changed nothing on screen most likely missed. In
@@ -1287,11 +1170,28 @@ final class CompanionManager: ObservableObject {
                 return "typed it twice, but the text box didn't take it. tell the user it didn't go in; they may need to click the box first."
             }
             if pressEnterAfter {
+                if !screenTaskRunner.isRunning {
+                    DottieRiskyCountdown.shared.beginJob(taskText: currentTurnUserWords ?? "")
+                }
+                guard await DottieRiskyCountdown.shared.allowRiskyKeys("return") else {
+                    return "typed it, but Return was " + DottieRiskyCountdownPlan.cancelledResult(label: "Return")
+                }
                 DottieScreenActionPerformer.press(keyCombination: "enter")
             }
             return pressEnterAfter ? "typed it and pressed return." : "typed it."
 
         case .pressKeys(let keyCombination):
+            // Asked for in so many words, so closing a tab goes ahead at once
+            // at the Mac; sending, deleting and anything while away is checked.
+            let pressedKind = DottieRiskPlan.kind(ofNormalizedKeys: DottieRiskyCountdownPlan.normalizedKeys(keyCombination))
+            if pressedKind != .quits || DottieAwayMode.shared.isAway {
+                if !screenTaskRunner.isRunning {
+                    DottieRiskyCountdown.shared.beginJob(taskText: currentTurnUserWords ?? "")
+                }
+                guard await DottieRiskyCountdown.shared.allowRiskyKeys(keyCombination) else {
+                    return DottieRiskyCountdownPlan.cancelledResult(label: keyCombination)
+                }
+            }
             return DottieScreenActionPerformer.press(keyCombination: keyCombination)
                 ? "pressed \(keyCombination)."
                 : "don't know the key \(keyCombination). use names like cmd+t, enter, escape, tab, up, down."
@@ -1594,7 +1494,7 @@ final class CompanionManager: ObservableObject {
                     // Said "drawing it now" already, so the miss is shown
                     // instead of nothing appearing.
                     notchPresenter.showCard(title: "drawing", text: "I couldn't draw \(sketchDescription) this time. Ask me again and I'll retry.")
-                    notesForNextLiveTurn.append("[note] the drawing of \(sketchDescription) failed and nothing was drawn. if the user asks about it, say so; never say it was drawn.")
+                    notesForNextTurn.append("[note] the drawing of \(sketchDescription) failed and nothing was drawn. if the user asks about it, say so; never say it was drawn.")
                     continue
                 }
                 notchPresenter.endScreenTask()
@@ -1779,7 +1679,7 @@ final class CompanionManager: ObservableObject {
             DottieLog.notice("✏️ \(missedSteps) of \(plan.steps.count) steps couldn't be drawn")
             // Live already said "watch", so the user hears the truth next
             // instead of being told it's all there.
-            notesForNextLiveTurn.append("[note] \(missedSteps) of the \(plan.steps.count) steps of your last drawing couldn't be drawn (a thing to mark wasn't found on screen, or a point was off it). never say those parts were drawn; if they matter, draw them again on a board with numbers.")
+            notesForNextTurn.append("[note] \(missedSteps) of the \(plan.steps.count) steps of your last drawing couldn't be drawn (a thing to mark wasn't found on screen, or a point was off it). never say those parts were drawn; if they matter, draw them again on a board with numbers.")
             if missedSteps == plan.steps.count {
                 notchPresenter.showCard(title: "drawing", text: "I couldn't draw that one. Ask me again and I'll put it on a board.")
             }
@@ -1998,10 +1898,7 @@ final class CompanionManager: ObservableObject {
             }
             return "saved as \"\(item.name)\" in the picture library."
         }
-        // A countdown before a risky move opens the job's card, so Cancel is in reach.
-        DottieRiskyCountdown.shared.onCountdownStarted = { [weak self] in
-            self?.notchPresenter.showRiskyCountdown()
-        }
+        runningJobRepliesToPhone = job.repliesToPhone
         screenTaskRunner.onWillClick = { [weak self] point, displayFrame in
             await DottieScreenLock.shared.waitUntilUnlocked()
             guard let self else { return }

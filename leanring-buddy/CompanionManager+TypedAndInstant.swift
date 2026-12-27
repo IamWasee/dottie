@@ -163,12 +163,10 @@ extension CompanionManager {
                     self.runTypedInstantPlan(needlePlan, messageText: trimmedMessageText)
                     return
                 }
-                self.currentLiveTurnNamedShortcutName = DottieInstantLane.shared.namedShortcutRequest(in: trimmedMessageText)?.name
                 self.sendTypedMessageToGemini(trimmedMessageText, turnText: nil)
             }
             return
         }
-        if turnText == nil { currentLiveTurnNamedShortcutName = DottieInstantLane.shared.namedShortcutRequest(in: trimmedMessageText)?.name }
         sendTypedMessageToGemini(trimmedMessageText, turnText: turnText)
     }
 

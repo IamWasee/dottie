@@ -128,13 +128,14 @@ final class GeminiAPI {
         conversationHistory: [(userPlaceholder: String, assistantResponse: String)] = [],
         userPrompt: String,
         modelOverride: String? = nil,
+        provider: String? = nil,
         maxOutputTokens: Int = 1024,
         onTextChunk: @MainActor @Sendable (String) -> Void
     ) async throws -> (text: String, duration: TimeInterval) {
         let startTime = Date()
 
         var request = makeAPIRequest()
-        let body = buildRequestBody(
+        var body = buildRequestBody(
             images: images,
             systemPrompt: systemPrompt,
             conversationHistory: conversationHistory,
@@ -142,6 +143,8 @@ final class GeminiAPI {
             maxOutputTokens: maxOutputTokens,
             modelOverride: modelOverride
         )
+        // Which of the Worker's models answers, when it isn't the usual one.
+        if let provider { body["provider"] = provider }
         let bodyData = try JSONSerialization.data(withJSONObject: body)
         request.httpBody = bodyData
         DottieLog.notice("🌐 Gemini streaming request: \(String(format: "%.1f", Double(bodyData.count) / 1_048_576.0))MB, \(images.count) image(s)")
