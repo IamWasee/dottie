@@ -24,7 +24,7 @@ struct RiskPlanTests {
         ("Enviar", .sends), ("Supprimer", .deletes), ("Jetzt kaufen", .pays), ("Löschen", .deletes),
         ("পাঠান", .sends), ("মুছে ফেলুন", .deletes), ("भेजें", .sends), ("حذف", .deletes), ("删除邮件", .deletes), ("送信する", .sends), ("결제하기", .pays)
     ])
-    func riskyButtonsAreKnown(label: String, kind: Plan.Kind) {
+    func riskyButtonsAreKnown(label: String, kind: DottieRiskPlan.Kind) {
         #expect(Plan.kind(ofLabel: label) == kind)
     }
 
