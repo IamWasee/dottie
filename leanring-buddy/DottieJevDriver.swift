@@ -2459,7 +2459,7 @@ enum DottieJevDriver {
     private static func fillFormBox(_ boxToFill: DottieFormFillPlan.BoxToFill, screen: DottieDisplayCapture.Screenshot,
                                     stepNumber: Int, actions: Actions) async -> Bool {
         let control = boxToFill.control
-        await actions.click(screen.globalPoint(normalizedX: control.centerX, normalizedY: control.centerY), control.label, 1, false, screen, stepNumber)
+        guard await actions.click(screen.globalPoint(normalizedX: control.centerX, normalizedY: control.centerY), control.label, 1, false, screen, stepNumber) else { return false }
         try? await Task.sleep(nanoseconds: 150_000_000)
         if DottieScreenActionPerformer.isFocusedFieldSecure { return false }
         // A box that already holds something (an edit form) is replaced, not added to.
