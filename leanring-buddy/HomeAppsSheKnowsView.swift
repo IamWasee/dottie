@@ -29,6 +29,8 @@ struct HomeAppsSheKnowsView: View {
     @State private var openTaskIDs = Set<UUID>()
     @State private var draftNotesByPlace: [String: String] = [:]
     @State private var placeToForget: DottieKnownPlace?
+    /// Read again when the page shows: the Brain's switches change it too.
+    @State private var isLearningApps = DottieAppMemory.shared.isEnabled
 
     private var knownPlaces: [DottieKnownPlace] {
         HomeConversationSectionsPlan.placesInListOrder(
@@ -49,6 +51,9 @@ struct HomeAppsSheKnowsView: View {
                     startWatching(openingPlace: nil)
                 }
             }
+            if !isLearningApps {
+                learnAppsBanner
+            }
             if knownPlaces.isEmpty {
                 emptyState
             } else {
@@ -63,7 +68,10 @@ struct HomeAppsSheKnowsView: View {
                 }
             }
         }
-        .onAppear { memoryPlaces = DottieAppMemory.shared.knownPlacesForAdmin() }
+        .onAppear {
+            memoryPlaces = DottieAppMemory.shared.knownPlacesForAdmin()
+            isLearningApps = DottieAppMemory.shared.isEnabled
+        }
         .confirmationDialog(
             "Forget everything Dottie learned about \(placeToForget?.appName ?? "this")?",
             isPresented: Binding(get: { placeToForget != nil }, set: { if !$0 { placeToForget = nil } }),
@@ -77,6 +85,23 @@ struct HomeAppsSheKnowsView: View {
         } message: {
             Text("Its remembered pages, tasks, how it works, watched how-tos and your notes are removed. Dottie learns it again only if she uses it or you teach her.")
         }
+    }
+
+    /// Shown until the user lets Dottie learn as they go.
+    private var learnAppsBanner: some View {
+        HStack(spacing: 12) {
+            Text("I\u{2019}m not learning your apps as you use them.")
+                .dottieTextStyle(.body)
+                .foregroundColor(DS.Colors.textSecondary)
+            Spacer(minLength: 0)
+            DottieKitButton(title: "Learn as I go", systemImageName: "eye", kind: .secondary) {
+                DottieAppMemory.shared.setLearnsAppsAsUserGoes(true)
+                isLearningApps = true
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+        .background(DS.Colors.surface1)
     }
 
     // MARK: Empty page

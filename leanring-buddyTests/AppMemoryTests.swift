@@ -14,6 +14,13 @@ import Testing
 @testable import Dottie
 
 struct AppMemoryTests {
+    @Test func appsAreWatchedOnlyAfterAYesAndNeverWithTheSwitchOff() {
+        #expect(!DottieAppMemory.mayWatch(isSwitchedOn: true, isScreenJournalOn: false, hasUserConsent: false))
+        #expect(DottieAppMemory.mayWatch(isSwitchedOn: true, isScreenJournalOn: false, hasUserConsent: true))
+        #expect(DottieAppMemory.mayWatch(isSwitchedOn: true, isScreenJournalOn: true, hasUserConsent: false))
+        #expect(!DottieAppMemory.mayWatch(isSwitchedOn: false, isScreenJournalOn: true, hasUserConsent: true))
+    }
+
     private typealias Plan = DottieAppMemoryPlan
 
     private func click(_ label: String, to resultPageKey: String, timesSeen: Int = 1, lastSeen: Date = Date()) -> DottieAppPage.Click {

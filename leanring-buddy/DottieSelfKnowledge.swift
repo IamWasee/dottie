@@ -565,7 +565,7 @@ extension DottieSelfKnowledge {
                 id: "meetings",
                 title: "Meeting mode",
                 keywords: ["meeting", "meetings", "meeting mode", "notes", "take notes", "transcript", "record", "call", "zoom", "action items"],
-                summary: "Off until you turn it on. Click Start taking notes in Home → Meetings, or tell me \"take notes\". I listen to your mic and your Mac's audio, and when you stop I save notes with the decisions and action items. The audio is sent to be turned into words and isn't saved, but the words are: the transcript is kept with the notes.",
+                summary: "Off until you turn it on. Click Start taking notes in Home → Meetings, or tell me \"take notes\". I listen to your mic and your Mac's audio, and when you stop I save notes with the decisions and action items. Apple's speech recognition writes the words down, on your Mac when it can, and the audio isn't saved. When you stop, the transcript goes to my AI once for the summary, and it's kept with the notes.",
                 whereToFind: "Home → Meetings, or by voice.",
                 place: Place(section: .meetings),
                 steps: [

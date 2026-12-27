@@ -16,8 +16,6 @@ nonisolated enum ScreenJobStopReason: String, Sendable, CaseIterable {
     case escape
     /// The user asked Dottie to stop (stop_screen_task).
     case askedToStop = "asked to stop"
-    /// A guide started, which takes over the screen.
-    case guideStarted = "a guide started"
 
     /// The notch card for a stopped job: a title and one line on where it got to.
     static func summary(taskText: String?, lastStepText: String, reason: ScreenJobStopReason) -> (title: String, text: String) {
@@ -27,7 +25,6 @@ nonisolated enum ScreenJobStopReason: String, Sendable, CaseIterable {
         switch reason {
         case .stopButton, .escape: whyText = "You stopped it"
         case .askedToStop: whyText = "Stopped because you asked"
-        case .guideStarted: whyText = "Stopped so the guide could start"
         }
         let trimmedStepText = lastStepText.trimmingCharacters(in: .whitespacesAndNewlines)
         let text = trimmedStepText.isEmpty

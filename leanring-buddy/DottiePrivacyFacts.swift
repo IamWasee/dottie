@@ -21,6 +21,8 @@ nonisolated enum DottiePrivacyFacts {
     - what the user says or types goes, as words, through dottie's own server to the ai companies that answer: mostly anthropic and groq. helpers also use z.ai.
     - when an ask needs the screen, pictures of every connected display go the same way. a screen job sends a picture at almost every step with no keys held, to anthropic and to typesafe, which finds what to click.
     - turning speech into words is apple's speech recognition, on the mac when the mac can do it. everyday commands like "open notes" can run on the mac alone.
+    - meeting notes: the call is turned into words by apple's speech recognition too and the audio isn't kept. the words go to the ai for the summary, and during the call when live help is on. the whole transcript is saved with the notes on this mac.
+    - if they let dottie learn their apps, the words and buttons on pages they open are kept on this mac, and parts of them go to the ai when she does a job there or studies that app.
     - kept on this mac: the conversation, memories of what dottie did, tasks she learned and saved replays. names and details from a job can be in all of them, and parts are sent along with later asks so she can answer.
     - to clear them: settings, privacy and memory (the conversation and replays), home, brain, tools and privacy, forget everything (memories), and home, apps she knows, forget (what she learned in an app).
     - nobody has checked dottie for medical privacy rules like hipaa, so real patient records shouldn't go through her.

@@ -2,9 +2,9 @@
 //  DottieMeetingLiveHelp.swift
 //  leanring-buddy
 //
-//  Live help during a meeting. While meeting mode runs, Apple's speech
-//  recognizer writes down both sides of the call as they talk, kept apart
-//  ("You" is the mic, "Them" is the Mac's own audio). When the other side
+//  Live help during a meeting. DottieMeetingRecorder writes down both sides
+//  of the call with Apple's speech recognizer, kept apart ("You" is the
+//  mic, "Them" is the Mac's own audio), and hands each line over. When the other side
 //  finishes a question, Dottie asks the AI what the user could say and
 //  shows two or three short lines in the notch, without being asked and
 //  without saying anything out loud. Every 30 seconds it also refreshes a
@@ -14,8 +14,7 @@
 //  Answers come from Groq first (very fast; the Worker's "provider": "groq")
 //  and from Gemini when Groq isn't set up or is busy. A screenshot goes
 //  along only when the screen changed since the last one sent (a new
-//  slide, a shared doc). Nothing here is saved: the audio is only heard,
-//  and the saved notes still come from DottieMeetingRecorder.
+//  slide, a shared doc). Nothing here is saved.
 //
 
 import AppKit
@@ -69,10 +68,8 @@ final class DottieMeetingLiveHelp: ObservableObject {
     var microphonePartialText: String { microphoneSide.partialText }
     var computerPartialText: String { computerSide.partialText }
 
-    private static let youSpeakerName = "You"
-    private static let themSpeakerName = "Them"
-    /// Quiet this long after someone speaks ends what they said.
-    private static let pauseSecondsEndingSpeech: TimeInterval = 0.7
+    private static let youSpeakerName = DottieMeetingTranscript.youSpeakerName
+    private static let themSpeakerName = DottieMeetingTranscript.themSpeakerName
     /// How much of the call goes with each ask.
     private static let transcriptWindowSeconds: TimeInterval = 120
     private static let maximumTranscriptCharacters = 4000
@@ -88,9 +85,9 @@ final class DottieMeetingLiveHelp: ObservableObject {
     /// Return, for ⌘⇧Return.
     private static let helpShortcutKeyCode: UInt16 = 36
 
-    private let microphoneSide = MeetingLiveSpeechSide(speakerName: DottieMeetingLiveHelp.youSpeakerName)
-    private let computerSide = MeetingLiveSpeechSide(speakerName: DottieMeetingLiveHelp.themSpeakerName)
-    private var pauseCheckTimer: Timer?
+    /// The recorder's, which starts and stops them.
+    private let microphoneSide: MeetingLiveSpeechSide
+    private let computerSide: MeetingLiveSpeechSide
     private var talkingPointsTimer: Timer?
     private var askTimesInLastMinute: [Date] = []
     private var askInFlight: Task<Void, Never>?
@@ -101,10 +98,15 @@ final class DottieMeetingLiveHelp: ObservableObject {
     private var globalShortcutMonitor: Any?
     private var localShortcutMonitor: Any?
 
+    init(microphoneSide: MeetingLiveSpeechSide, computerSide: MeetingLiveSpeechSide) {
+        self.microphoneSide = microphoneSide
+        self.computerSide = computerSide
+    }
+
     // MARK: - Start and stop
 
-    func start(audioMixer: MeetingAudioMixer) {
-        stop(audioMixer: audioMixer)
+    func start() {
+        stop()
         liveLines = []
         latestSuggestion = nil
         talkingPointsText = nil
@@ -114,42 +116,11 @@ final class DottieMeetingLiveHelp: ObservableObject {
         isRunning = true
 
         installHelpShortcut()
-        startTimers()
+        startTalkingPointsTimer()
         onDisplayChanged?()
-
-        Task { [weak self] in
-            guard let self else { return }
-            guard await Self.speechRecognitionIsAllowed() else {
-                self.statusNote = "Live help needs Speech Recognition: allow Dottie in System Settings → Privacy & Security → Speech Recognition. Notes are still being taken."
-                self.onDisplayChanged?()
-                return
-            }
-            guard self.isRunning else { return }
-            self.microphoneSide.onSpeechEnded = { [weak self] spokenText in
-                self?.handleFinishedSpeech(spokenText, speakerName: Self.youSpeakerName)
-            }
-            self.computerSide.onSpeechEnded = { [weak self] spokenText in
-                self?.handleFinishedSpeech(spokenText, speakerName: Self.themSpeakerName)
-            }
-            self.microphoneSide.start()
-            self.computerSide.start()
-            let microphoneForwarder = self.microphoneSide.audioForwarder
-            let computerForwarder = self.computerSide.audioForwarder
-            audioMixer.setLiveListeners(
-                // Sendable so they aren't tied to the main actor: they run
-                // on the audio threads.
-                microphone: { @Sendable samples in microphoneForwarder.send(samples) },
-                computer: { @Sendable samples in computerForwarder.send(samples) }
-            )
-        }
     }
 
-    func stop(audioMixer: MeetingAudioMixer) {
-        audioMixer.setLiveListeners(microphone: nil, computer: nil)
-        microphoneSide.stop()
-        computerSide.stop()
-        pauseCheckTimer?.invalidate()
-        pauseCheckTimer = nil
+    func stop() {
         talkingPointsTimer?.invalidate()
         talkingPointsTimer = nil
         askInFlight?.cancel()
@@ -174,17 +145,7 @@ final class DottieMeetingLiveHelp: ObservableObject {
 
     // MARK: - Hearing
 
-    private func startTimers() {
-        let pauseTimer = Timer(timeInterval: 0.2, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated {
-                guard let self else { return }
-                self.microphoneSide.finishSpeechIfPaused(pauseSeconds: Self.pauseSecondsEndingSpeech)
-                self.computerSide.finishSpeechIfPaused(pauseSeconds: Self.pauseSecondsEndingSpeech)
-            }
-        }
-        RunLoop.main.add(pauseTimer, forMode: .common)
-        pauseCheckTimer = pauseTimer
-
+    private func startTalkingPointsTimer() {
         let pointsTimer = Timer(timeInterval: Self.talkingPointsIntervalSeconds, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
                 self?.refreshTalkingPointsIfSomethingNew()
@@ -194,7 +155,8 @@ final class DottieMeetingLiveHelp: ObservableObject {
         talkingPointsTimer = pointsTimer
     }
 
-    private func handleFinishedSpeech(_ spokenText: String, speakerName: String) {
+    /// A line the recorder wrote down.
+    func heard(_ spokenText: String, from speakerName: String) {
         let trimmedText = spokenText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard isRunning, !trimmedText.isEmpty else { return }
         liveLines.append(LiveLine(speakerName: speakerName, text: trimmedText, spokenAt: Date()))
@@ -458,24 +420,6 @@ final class DottieMeetingLiveHelp: ObservableObject {
         globalShortcutMonitor = nil
         localShortcutMonitor = nil
     }
-
-    // MARK: - Permission
-
-    private static func speechRecognitionIsAllowed() async -> Bool {
-        switch SFSpeechRecognizer.authorizationStatus() {
-        case .authorized:
-            return true
-        case .notDetermined:
-            // The user just started meeting mode, so asking now makes sense.
-            return await withCheckedContinuation { continuation in
-                SFSpeechRecognizer.requestAuthorization { status in
-                    continuation.resume(returning: status == .authorized)
-                }
-            }
-        default:
-            return false
-        }
-    }
 }
 
 /// One side of the call (the mic or the Mac's audio) through Apple's speech
@@ -593,6 +537,26 @@ final class MeetingLiveSpeechSide {
         }
         audioForwarder.attach(recognitionRequest)
     }
+
+    // MARK: - Permission
+
+    static func speechRecognitionIsAllowed() async -> Bool {
+        switch SFSpeechRecognizer.authorizationStatus() {
+        case .authorized:
+            return true
+        case .notDetermined:
+            // The user just started meeting mode, so asking now makes sense.
+            return await withCheckedContinuation { continuation in
+                SFSpeechRecognizer.requestAuthorization { status in
+                    continuation.resume(returning: status == .authorized)
+                }
+            }
+        default:
+            return false
+        }
+    }
+
+    // MARK: - Recognizer
 
     /// The pinned dictation language when there is one, else the Mac's own.
     private static func makeSpeechRecognizer() -> SFSpeechRecognizer? {

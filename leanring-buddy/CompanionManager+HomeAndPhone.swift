@@ -105,7 +105,7 @@ extension CompanionManager {
         }
         // Projects first (ClickyRoster reads the first as the projects
         // folder); then the user's own folders, when they let helpers in.
-        clickyRoster.sharedFolderURLs = [projects.rootFolderURL] + DottieWorkRoutes.homeFolderURLs
+        clickyRoster.sharedFolderURLs = [projects.rootFolderURL]
         brain.$isScreenJournalEnabled
             .receive(on: DispatchQueue.main)
             .sink { [weak self] isEnabled in
@@ -398,6 +398,10 @@ extension CompanionManager {
         clickyRoster.onAgentTurnFinished = { [weak self] turnResult in
             self?.handleFinishedHelperTurn(turnResult)
         }
+        clickyRoster.onScreenJobAllowed = { [weak self] requestingAgent, screenJobSteps in
+            DottieLog.notice("🧭 The user allowed \(requestingAgent.name)'s on-screen steps")
+            _ = self?.startScreenTask(ScreenJob(text: screenJobSteps, returnsToHelperAgentID: requestingAgent.id))
+        }
 
         dotNotifications.configure()
         dotNotifications.onOpenDot = { [weak self] agentID in
@@ -469,7 +473,8 @@ extension CompanionManager {
         let isPhoneHelper = turnResult.agent.name == Self.phoneHelperName && self.phoneBridge.pairedChatID != nil
         // The helper did what it could in the background and left the
         // on-screen steps to Dottie (DottieWorkRoutes).
-        if turnResult.succeeded, let screenJobRequest = DottieWorkRoutes.screenJobRequest(in: turnResult.finalReply) {
+        // One the user hasn't allowed arrives as a request below instead.
+        if turnResult.succeeded, turnResult.computerUseRequest == nil, let screenJobRequest = DottieWorkRoutes.screenJobRequest(in: turnResult.finalReply) {
             DottieLog.notice("🧭 \(turnResult.agent.name) asked for on-screen steps: \(screenJobRequest.steps)")
             let status = self.startScreenTask(ScreenJob(text: screenJobRequest.steps, returnsToHelperAgentID: turnResult.agent.id))
             let progressText = screenJobRequest.replyWithoutBlock.isEmpty ? "Doing the on-screen part now." : screenJobRequest.replyWithoutBlock

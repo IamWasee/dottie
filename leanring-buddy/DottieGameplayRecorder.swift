@@ -6,7 +6,9 @@
 //  every new frame of the screen (up to 30 a second) and, for each frame,
 //  which keys and mouse buttons were held and how far the mouse moved since
 //  the frame before. Raw input events are kept too, so the data can be
-//  cleaned up and re-labelled later. Nothing leaves the Mac.
+//  cleaned up and re-labelled later. Keys and clicks are written down only
+//  while the game is in front (DottieGameplayInputScope). Nothing leaves
+//  the Mac.
 //
 //  Saved in ~/Library/Application Support/Dottie/GameData/<session>/:
 //    frames/000001.jpg …   the frames, at most 640 px on the long side
@@ -46,6 +48,8 @@ final class DottieGameplayRecorder: ObservableObject {
     private var eventMonitors: [Any] = []
     private var appActivationObserver: NSObjectProtocol?
     private var progressTimer: Timer?
+    /// Which app's keys and clicks this recording may write down.
+    private var inputScope = DottieGameplayInputScope(appInFrontAtStart: nil)
 
     static var gameDataFolderURL: URL {
         let applicationSupportURL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -98,6 +102,7 @@ final class DottieGameplayRecorder: ObservableObject {
         let sessionFolderName = Self.sessionFolderName(for: Date())
         let sessionFolderURL = Self.gameDataFolderURL.appendingPathComponent(sessionFolderName, isDirectory: true)
         let sessionStartUptime = ProcessInfo.processInfo.systemUptime
+        let recordingStartedAt = Date()
         guard let writer = DottieGameplaySessionWriter(sessionFolderURL: sessionFolderURL, sessionStartUptime: sessionStartUptime) else {
             problemMessage = "Couldn't create the folder for the recording."
             return
@@ -154,7 +159,10 @@ final class DottieGameplayRecorder: ObservableObject {
             "frontmost_app": NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "",
         ])
 
-        startWatchingInput(inputState: inputState, sessionWriter: writer)
+        inputScope = DottieGameplayInputScope(
+            appInFrontAtStart: NSWorkspace.shared.frontmostApplication.map { Self.frontApp($0, recordingStartedAt: recordingStartedAt) }
+        )
+        startWatchingInput(inputState: inputState, sessionWriter: writer, recordingStartedAt: recordingStartedAt)
         savedFrameCount = 0
         savedByteCount = 0
         isRecording = true
@@ -201,14 +209,15 @@ final class DottieGameplayRecorder: ObservableObject {
 
     /// Global monitors see input going to other apps (the game). Like
     /// "watch me play", this relies on Dottie's Accessibility permission.
-    private func startWatchingInput(inputState: DottieGameplayInputState, sessionWriter: DottieGameplaySessionWriter) {
+    private func startWatchingInput(inputState: DottieGameplayInputState, sessionWriter: DottieGameplaySessionWriter, recordingStartedAt: Date) {
         let watchedEventTypes: NSEvent.EventTypeMask = [
             .keyDown, .keyUp, .flagsChanged,
             .leftMouseDown, .leftMouseUp, .rightMouseDown, .rightMouseUp, .otherMouseDown, .otherMouseUp,
             .mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged,
             .scrollWheel,
         ]
-        if let globalMonitor = NSEvent.addGlobalMonitorForEvents(matching: watchedEventTypes, handler: { event in
+        if let globalMonitor = NSEvent.addGlobalMonitorForEvents(matching: watchedEventTypes, handler: { [weak self] event in
+            guard self?.inputScope.isRecordedAppInFront == true else { return }
             Self.record(event, inputState: inputState, sessionWriter: sessionWriter)
         }) {
             eventMonitors.append(globalMonitor)
@@ -218,14 +227,41 @@ final class DottieGameplayRecorder: ObservableObject {
             forName: NSWorkspace.didActivateApplicationNotification,
             object: nil,
             queue: .main
-        ) { notification in
+        ) { [weak self] notification in
             let activatedApplication = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+            MainActor.assumeIsolated {
+                self?.updateInputScope(appInFront: activatedApplication, inputState: inputState, recordingStartedAt: recordingStartedAt)
+            }
             inputState.setFrontmostApplication(activatedApplication)
             sessionWriter.appendEvent([
                 "type": "app_switch",
                 "app": activatedApplication?.bundleIdentifier ?? "",
             ], uptime: ProcessInfo.processInfo.systemUptime)
         }
+    }
+
+    private func updateInputScope(appInFront: NSRunningApplication?, inputState: DottieGameplayInputState, recordingStartedAt: Date) {
+        guard let appInFront else { return }
+        let isRecordedAppStillRunning = inputScope.recordedProcessIdentifier
+            .map { NSRunningApplication(processIdentifier: $0)?.isTerminated == false } ?? false
+        inputScope.appCameToFront(
+            Self.frontApp(appInFront, recordingStartedAt: recordingStartedAt),
+            isRecordedAppStillRunning: isRecordedAppStillRunning
+        )
+        // A key held while switching away is let go in another app, which
+        // isn't watched.
+        if !inputScope.isRecordedAppInFront {
+            inputState.releaseEverything()
+        }
+    }
+
+    private static func frontApp(_ application: NSRunningApplication, recordingStartedAt: Date) -> DottieGameplayInputScope.FrontApp {
+        DottieGameplayInputScope.FrontApp(
+            processIdentifier: application.processIdentifier,
+            name: application.localizedName ?? "the game",
+            isDottie: application.processIdentifier == ProcessInfo.processInfo.processIdentifier,
+            openedAfterRecordingStarted: (application.launchDate ?? .distantPast) > recordingStartedAt
+        )
     }
 
     private static func record(_ event: NSEvent, inputState: DottieGameplayInputState, sessionWriter: DottieGameplaySessionWriter) {
@@ -341,6 +377,14 @@ final class DottieGameplayInputState: @unchecked Sendable {
 
     nonisolated func releaseMouseButton(_ buttonName: String) {
         withLock { _ = heldMouseButtons.remove(buttonName) }
+    }
+
+    nonisolated func releaseEverything() {
+        withLock {
+            heldKeys = []
+            heldModifiers = []
+            heldMouseButtons = []
+        }
     }
 
     nonisolated func addMouseMovement(deltaX: CGFloat, deltaY: CGFloat, location: CGPoint) {

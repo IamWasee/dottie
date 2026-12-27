@@ -314,6 +314,13 @@ extension CompanionManager {
             DottieRiskyCountdown.shared.cancel()
             return
         }
+        // Escape during a guide ends the guide; a job waiting for it goes on.
+        if guide.isActive, screenTaskRunner.isRunning {
+            DottieLog.notice("⎋ Escape: the guide ends and the waiting job carries on")
+            stopAllSpeechPlayback()
+            stopGuide()
+            return
+        }
         // A screen job pauses on the first Escape and stops on the second
         // within a second (Esc is an everyday key in the apps it works in).
         if screenTaskRunner.isRunning, DottieUserTakeover.shared.isSettingOn,

@@ -145,6 +145,13 @@ final class ClickyRoster: ObservableObject {
     private var lastTurnSucceededByAgentID: [UUID: Bool] = [:]
     /// The routine a running turn belongs to, if it's a scheduled run.
     private var routineIDByRunningAgentID: [UUID: UUID] = [:]
+    /// Whether the turn that's running (or just ended) was allowed to act.
+    private var isLastTurnApprovedToActByAgentID: [UUID: Bool] = [:]
+    /// On-screen steps a helper asked for in a turn that wasn't allowed to
+    /// act, waiting on the user's Allow.
+    private var screenJobStepsWaitingForAllowByAgentID: [UUID: String] = [:]
+    /// The user allowed the on-screen steps a helper asked for.
+    var onScreenJobAllowed: ((_ agent: ClickyAgent, _ steps: String) -> Void)?
     /// Routines whose watched page is being read before a run.
     private var routineIDsCheckingWatchedPage: Set<UUID> = []
     /// A watched page's new fingerprint, saved once the run it started
@@ -445,13 +452,15 @@ final class ClickyRoster: ObservableObject {
         skillLibrary.linkSkills(named: Set(agent.enabledSkillNames ?? []), intoWorkspace: agentWorkspaceURL)
         skillFolderNamesBeforeTurnByAgentID[agentID] = skillLibrary.skillFolderNamesOnDisk()
         routineIDByRunningAgentID[agentID] = routineID
+        isLastTurnApprovedToActByAgentID[agentID] = isTurnApprovedForComputerUse
 
         lastTurnSucceededByAgentID[agentID] = false
         // Something on screen right away, whichever engine picks it up.
         appendTranscriptItem(.tool, text: "Getting started…", to: agentID, toolID: gettingStartedToolID, persist: false)
 
         var additionalDirectoryURLs = [skillLibrary.libraryURL] + sharedFolderURLs
-        let namedFolderURLs = namedFolders.map(\.folderURL).filter { !sharedFolderURLs.contains($0) }
+            + DottieWorkRoutes.homeFolderURLs(isTurnApprovedToAct: isTurnApprovedForComputerUse)
+        let namedFolderURLs = namedFolders.map(\.folderURL).filter { !additionalDirectoryURLs.contains($0) }
         additionalDirectoryURLs += namedFolderURLs
         if agent.isBrain == true {
             additionalDirectoryURLs += [DottieBrain.defaultBrainFolderURL] + (brainFolderURLsProvider?() ?? [])
@@ -813,7 +822,17 @@ final class ClickyRoster: ObservableObject {
     private func moveComputerUseRequestOutOfLastReply(agentID: UUID) -> String? {
         guard var transcript = transcriptsByAgentID[agentID],
               let lastReplyIndex = transcript.lastIndex(where: { $0.kind == .assistant }) else { return nil }
-        let (replyWithoutRequest, requestDescription) = ClickyComputerUse.extractComputerUseRequest(from: transcript[lastReplyIndex].text)
+        let replyText = transcript[lastReplyIndex].text
+        var (replyWithoutRequest, requestDescription) = ClickyComputerUse.extractComputerUseRequest(from: replyText)
+        screenJobStepsWaitingForAllowByAgentID[agentID] = nil
+        // Steps on the user's screen need the same Allow as clicking does.
+        if requestDescription == nil, let screenJobRequest = DottieWorkRoutes.screenJobRequestNeedingAllow(
+            in: replyText, isTurnApprovedToAct: isLastTurnApprovedToActByAgentID[agentID] ?? false
+        ) {
+            replyWithoutRequest = screenJobRequest.replyWithoutBlock
+            requestDescription = screenJobRequest.steps
+            screenJobStepsWaitingForAllowByAgentID[agentID] = screenJobRequest.steps
+        }
         guard let requestDescription else { return nil }
 
         if replyWithoutRequest.isEmpty {
@@ -867,11 +886,18 @@ final class ClickyRoster: ObservableObject {
             ClickyComputerUse.isAlwaysAllowed = true
         }
         appendTranscriptItem(.status, text: alwaysAllow ? "Always allowed to use your Mac" : "Allowed to use your Mac this time", to: agent.id)
+        // A job for Dottie's own hands starts right away; the helper gets
+        // its result as the next message.
+        if let screenJobSteps = screenJobStepsWaitingForAllowByAgentID.removeValue(forKey: agent.id), let onScreenJobAllowed {
+            onScreenJobAllowed(agent, screenJobSteps)
+            return
+        }
         sendMessage("Go ahead with what you asked to do on screen.", to: agent, isComputerUseApproved: true)
     }
 
     func declineComputerUse(for agent: ClickyAgent) {
         guard pendingComputerUseRequest(for: agent) != nil else { return }
+        screenJobStepsWaitingForAllowByAgentID[agent.id] = nil
         appendTranscriptItem(.status, text: "Not allowed to use your Mac this time", to: agent.id)
     }
 

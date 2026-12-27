@@ -25,7 +25,8 @@ struct FirstRunPlanTests {
         #expect(DottieFirstRunPlan.page(after: .welcome) == .permissions)
         #expect(DottieFirstRunPlan.page(after: .permissions) == .voice)
         #expect(DottieFirstRunPlan.page(after: .reopenNotice) == .permissions)
-        #expect(DottieFirstRunPlan.page(after: .voice) == .sayHi)
+        #expect(DottieFirstRunPlan.page(after: .voice) == .learnApps)
+        #expect(DottieFirstRunPlan.page(after: .learnApps) == .sayHi)
         #expect(DottieFirstRunPlan.page(after: .sayHi) == nil)
     }
 

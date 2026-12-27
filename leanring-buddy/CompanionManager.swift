@@ -1752,31 +1752,17 @@ final class CompanionManager: ObservableObject {
         UserDefaults.standard.removeObject(forKey: Self.openScreenJobsDefaultsKey)
     }
 
-    /// Two requests are the same job when nearly all the words of the
-    /// shorter one (numbers included, so "PR 36" isn't "PR 37") are in both.
-    private static func isSameJob(_ firstText: String, _ secondText: String) -> Bool {
-        func words(_ text: String) -> Set<String> {
-            Set(text.lowercased().components(separatedBy: CharacterSet.alphanumerics.inverted)
-                .filter { $0.count > 2 || $0.contains(where: \.isNumber) })
-        }
-        let firstWords = words(firstText)
-        let secondWords = words(secondText)
-        guard !firstWords.isEmpty, !secondWords.isEmpty else { return false }
-        let sharedFraction = Double(firstWords.intersection(secondWords).count) / Double(min(firstWords.count, secondWords.count))
-        return sharedFraction >= 0.75
-    }
-
     /// What Live should ask before starting a job that matches one that's
     /// running, waiting, or was cut off by a quit. nil when it's new.
     private func repeatedScreenJobQuestion(for job: ScreenJob) -> String? {
         let howToRestart = "if they want it started over, call do_task_on_screen again with the same task and restart true. if not, leave it."
-        if screenTaskRunner.isRunning, let currentScreenTaskText, Self.isSameJob(currentScreenTaskText, job.text) {
+        if screenTaskRunner.isRunning, let currentScreenTaskText, DottieTaskMatching.isSameJob(currentScreenTaskText, job.text) {
             return "that's the same job that's running right now (\"\(currentScreenTaskText)\"). don't start anything yet: ask the user in a few words, like \"you already asked me for that and I'm on it, want me to cancel it and start over?\". \(howToRestart)"
         }
-        if let waitingJob = queuedScreenTasks.first(where: { Self.isSameJob($0.text, job.text) }) {
+        if let waitingJob = queuedScreenTasks.first(where: { DottieTaskMatching.isSameJob($0.text, job.text) }) {
             return "that job is already waiting in the list (\"\(waitingJob.text)\"). ask the user in a few words if they want it started over now instead. \(howToRestart)"
         }
-        if let cutOffJob = screenJobsCutOffByQuit.first(where: { Self.isSameJob($0, job.text) }) {
+        if let cutOffJob = screenJobsCutOffByQuit.first(where: { DottieTaskMatching.isSameJob($0, job.text) }) {
             return "you were doing this same job when Dottie was closed, and it stopped partway (\"\(cutOffJob)\"). ask the user in a few words, like \"you asked me that before I closed, want me to cancel that one and start it again?\". \(howToRestart)"
         }
         return nil
@@ -1788,7 +1774,7 @@ final class CompanionManager: ObservableObject {
         for agent in clickyRoster.agents where agent.isBrain != true {
             let transcript = clickyRoster.transcriptsByAgentID[agent.id] ?? []
             guard let lastUserMessage = transcript.last(where: { $0.kind == .user }),
-                  Self.isSameJob(lastUserMessage.text, taskText) else { continue }
+                  DottieTaskMatching.isSameJob(lastUserMessage.text, taskText) else { continue }
             let gotAnswer = transcript.last.map { $0.kind == .assistant } ?? false
             if clickyRoster.isRunning(agent) {
                 return "\(agent.name) is already doing that task. don't start another: ask the user in a few words if they want \(agent.name) to stop and start it over. if yes, call stop_helper for \(agent.name), then start_helper again with restart true."
@@ -1831,9 +1817,9 @@ final class CompanionManager: ObservableObject {
         if !job.restart, let question = repeatedScreenJobQuestion(for: job) {
             return question
         }
-        screenJobsCutOffByQuit.removeAll { Self.isSameJob($0, job.text) }
-        queuedScreenTasks.removeAll { Self.isSameJob($0.text, job.text) }
-        if job.restart, screenTaskRunner.isRunning, let currentScreenTaskText, Self.isSameJob(currentScreenTaskText, job.text) {
+        screenJobsCutOffByQuit.removeAll { DottieTaskMatching.isSameJob($0, job.text) }
+        queuedScreenTasks.removeAll { DottieTaskMatching.isSameJob($0.text, job.text) }
+        if job.restart, screenTaskRunner.isRunning, let currentScreenTaskText, DottieTaskMatching.isSameJob(currentScreenTaskText, job.text) {
             // Starting over: the old run goes, the new one takes its place.
             screenTaskRunner.stop()
             self.currentScreenTaskText = nil
@@ -1882,8 +1868,11 @@ final class CompanionManager: ObservableObject {
 
         screenTaskRunner.onProgress = { [weak self] stepNumber, stepDescription in
             DottieLog.notice("🧭 Step \(stepNumber): \(stepDescription)")
-            self?.lastScreenJobProgressAt = Date()
-            self?.notchPresenter.showScreenTaskStep(stepDescription)
+            guard let self else { return }
+            self.lastScreenJobProgressAt = Date()
+            // A guide has the notch's card while the job waits for it.
+            guard !self.guide.isActive else { return }
+            self.notchPresenter.showScreenTaskStep(stepDescription)
         }
         screenTaskRunner.onPlanChanged = { [weak self] steps, currentStepIndex in
             self?.notchPresenter.showScreenTaskPlan(steps, currentStepIndex: currentStepIndex)
@@ -2115,7 +2104,7 @@ final class CompanionManager: ObservableObject {
 
     /// Starts the next waiting job, if there is one.
     private func startNextQueuedScreenTask() {
-        guard !screenTaskRunner.isRunning, !lockedBrowserJob.isRunning, !queuedScreenTasks.isEmpty, !DottieScreenLock.shared.isLocked else { return }
+        guard !guide.isActive, !screenTaskRunner.isRunning, !lockedBrowserJob.isRunning, !queuedScreenTasks.isEmpty, !DottieScreenLock.shared.isLocked else { return }
         let nextJob = queuedScreenTasks.removeFirst()
         DottieLog.notice("🧭 Next queued screen task: \(nextJob.text)")
         runScreenTask(nextJob)
@@ -2165,8 +2154,9 @@ final class CompanionManager: ObservableObject {
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: 20_000_000_000)
                 guard let self, self.screenTaskRunner.isRunning, self.currentScreenTaskText == taskText else { return }
-                // Waiting for the user's answer isn't being stuck.
-                if DottieScreenJobQuestions.shared.isWaitingForAnswer {
+                // Waiting for the user's answer or for a guide to end isn't
+                // being stuck.
+                if DottieScreenJobQuestions.shared.isWaitingForAnswer || self.guide.isActive {
                     self.lastScreenJobProgressAt = Date()
                     continue
                 }
@@ -2409,7 +2399,7 @@ final class CompanionManager: ObservableObject {
         modeName: String,
         scriptedNextStep: (@MainActor (Int) async -> DottieGuide.Step?)? = nil
     ) -> String {
-        stopScreenTask(reason: .guideStarted)
+        let isJobWaitingForGuide = screenTaskRunner.isRunning
         let mode = DottieGuide.Mode(rawValue: modeName.lowercased()) ?? .steps
         currentGuideGoal = goal
         DottieLog.notice("🧑‍🏫 Guide (\(mode.rawValue)): \(goal)")
@@ -2440,9 +2430,16 @@ final class CompanionManager: ObservableObject {
         } else {
             guide.start(goal: goal, mode: mode)
         }
-        return mode == .tour
+        // A running job waits where it is and carries on after the guide
+        // (guideDidEnd); it used to be stopped and the whole line dropped.
+        // Set last: starting ends an earlier guide, which lets jobs go on.
+        DottieUserTakeover.shared.isHeldForGuide = true
+        let startedText = mode == .tour
             ? "started the tour. say only a few words like 'okay, let me show you around'; each part's line comes to you next."
             : "started. say only a few words like 'let me show you'; each step's line comes to you next."
+        return isJobWaitingForGuide
+            ? startedText + " the job that was running is paused and carries on by itself when this ends; say that in a few words."
+            : startedText
     }
 
     @discardableResult
@@ -2622,6 +2619,15 @@ final class CompanionManager: ObservableObject {
         clearDetectedElementLocation()
         drawingOverlayManager.clear()
         notchPresenter.endScreenTask()
+        DottieUserTakeover.shared.isHeldForGuide = false
+        if screenTaskRunner.isRunning {
+            notchPresenter.showScreenTaskStep("carrying on", title: screenTaskTitle)
+        }
+        // On the next turn of the main loop: a new guide may be starting in
+        // this one's place.
+        Task { [weak self] in
+            self?.startNextQueuedScreenTask()
+        }
         if let spokenGoodbye {
             Task { [weak self] in
                 await self?.narrate(spokenGoodbye)

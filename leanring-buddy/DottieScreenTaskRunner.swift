@@ -55,9 +55,15 @@ final class DottieScreenTaskRunner {
 
     /// How many looks a job gets. A job can turn long after it starts
     /// (the model plans it), so this is asked again on every step.
-    static func stepLimit(isLongJob: Bool) -> Int {
-        return isLongJob ? maximumLongJobSteps : maximumSteps
+    /// A repeated job handed over with 80 patients still to add gets looks
+    /// for all of them, not 120 for everything that's left.
+    static func stepLimit(isLongJob: Bool, roundsLeft: Int = 1) -> Int {
+        max(isLongJob ? maximumLongJobSteps : maximumSteps, maximumSteps * min(max(roundsLeft, 1), DottieJobMemory.maximumRounds))
     }
+
+    /// The screen was already waited for after the last move.
+    private var hasSettledSinceLastMove = false
+
     /// Fast and on the free tier; the Worker falls back to other Flash
     /// models when it's busy.
     private static let taskModel = DottieModelPicker.normalModelName
@@ -491,11 +497,13 @@ final class DottieScreenTaskRunner {
             return await DottieModelPicker.isSimpleScreenJob(taskText) ? .tiny : .normal
         }
 
-        var stepLimit = Self.stepLimit(isLongJob: isLongJob)
-        for stepNumber in 1...Self.maximumLongJobSteps {
+        let roundsLeftAtHandOver = jobMemory.totalRounds - jobMemory.currentRound + 1
+        var stepLimit = Self.stepLimit(isLongJob: isLongJob, roundsLeft: roundsLeftAtHandOver)
+        // A job can turn long on the way, so the loop runs to the longer limit.
+        for stepNumber in 1...Self.stepLimit(isLongJob: true, roundsLeft: roundsLeftAtHandOver) {
             if Task.isCancelled { return .stopped }
             if let refusedMove = refusedFinalButton ?? DottieRiskyCountdown.shared.refusedMove { return Self.stoppedBefore(refusedMove) }
-            stepLimit = Self.stepLimit(isLongJob: isLongJob)
+            stepLimit = Self.stepLimit(isLongJob: isLongJob, roundsLeft: roundsLeftAtHandOver)
             if stepNumber > stepLimit { break }
             jobReport.stepModelSteps += 1
 
@@ -821,6 +829,7 @@ final class DottieScreenTaskRunner {
                     // Passwords and codes the user gave are never saved.
                     let typesUserSecret = functionName == "type_text" && ((arguments["text"] as? String) ?? "").contains("{{")
                     let replayStep = typesUserSecret ? nil : await replayStep(functionName: functionName, arguments: arguments, screen: screen)
+                    hasSettledSinceLastMove = false
                     result = await perform(functionName: functionName, arguments: arguments, screen: screen, stepNumber: stepNumber)
                     if functionName == "click", !modelClickLabel.isEmpty { clickLabelsSinceLastLook.append(modelClickLabel) }
                     let typedIntoPasswordBox = functionName == "type_text" && lastTypedIntoSecureField
@@ -850,8 +859,8 @@ final class DottieScreenTaskRunner {
 
             // Let pages load and animations finish before the next look. A
             // turn that only planned has nothing to wait for.
-            if actedThisTurn {
-                try? await Task.sleep(nanoseconds: 900_000_000)
+            if actedThisTurn, !hasSettledSinceLastMove {
+                await DottieJevDriver.waitForScreenToSettle(opensSomethingNew: false)
             }
         }
 
@@ -1298,7 +1307,7 @@ final class DottieScreenTaskRunner {
             guard let appName = text("name") else { return "error: no app name" }
             onProgress?(stepNumber, "opening \(appName)")
             let didOpen = await Self.openApplication(named: appName)
-            try? await Task.sleep(nanoseconds: 1_200_000_000)
+            if didOpen { await settleAfterOpening() }
             return didOpen ? "opened \(appName); it's in front now" : "couldn't find an app called \(appName)"
 
         case DottieQuickMacAction.functionName:
@@ -1398,6 +1407,14 @@ final class DottieScreenTaskRunner {
         }
     }
 
+    /// Waits until the app or page just opened has finished drawing, the
+    /// way Jev's moves do, instead of a fixed second or two that was too
+    /// long on quick pages and too short on slow ones.
+    private func settleAfterOpening() async {
+        await DottieJevDriver.waitForScreenToSettle(opensSomethingNew: true)
+        hasSettledSinceLastMove = true
+    }
+
     /// Opens a web address in the browser the model named, or the user's own.
     private func performOpenURL(address givenAddress: String?, browserName: String?, stepNumber: Int) async -> String {
         guard var address = givenAddress else { return "error: no url" }
@@ -1408,7 +1425,7 @@ final class DottieScreenTaskRunner {
         onProgress?(stepNumber, "opening \(url.host ?? address)")
         // The page already open in a tab (in any browser) is used as it is.
         if await DottieBrowser.bringOpenTabForward(address: address) {
-            try? await Task.sleep(nanoseconds: 500_000_000)
+            await settleAfterOpening()
             return "\(address) was already open in a tab, so switched to that tab; it's in front now"
         }
         let didOpen: Bool
@@ -1417,7 +1434,7 @@ final class DottieScreenTaskRunner {
         } else {
             didOpen = await DottieBrowser.openInUsersBrowser(url)
         }
-        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        if didOpen { await settleAfterOpening() }
         return didOpen ? "opened \(address)" : "couldn't open \(address)"
     }
 
@@ -1450,7 +1467,7 @@ final class DottieScreenTaskRunner {
             return await performOpenURL(address: address, browserName: nil, stepNumber: stepNumber)
         }
         _ = DottieScreenActionPerformer.press(keyCombination: "return")
-        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        await settleAfterOpening()
         return "opened \(fullAddress) in the same tab"
     }
 

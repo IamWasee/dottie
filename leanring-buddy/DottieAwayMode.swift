@@ -269,7 +269,7 @@ struct HomeWorkingAloneSettings: View {
     @ObservedObject private var awayMode = DottieAwayMode.shared
     @ObservedObject private var keepAwake = DottieKeepAwake.shared
     @AppStorage(DottieScreenJobGuesser.isEnabledDefaultsKey) private var screenJobsGuessFirst = true
-    @AppStorage(DottieWorkRoutes.helpersCanUseHomeFoldersDefaultsKey) private var helpersCanUseHomeFolders = true
+    @AppStorage(DottieWorkRoutes.helpersCanUseHomeFoldersDefaultsKey) private var helpersCanUseHomeFolders = false
     @AppStorage(DottieMacActions.alwaysAllowsScriptsDefaultsKey) private var alwaysAllowsScripts = false
     @AppStorage(DottieBackgroundInputPlan.settingKey) private var worksWithoutMovingPointer = true
     @AppStorage(DottieUserTakeoverPlan.settingKey) private var pausesWhenUserUsesTheMac = true
@@ -298,10 +298,10 @@ struct HomeWorkingAloneSettings: View {
             Toggle("Pause when I use the Mac", isOn: $pausesWhenUserUsesTheMac)
                 .toggleStyle(.switch)
                 .pointerCursor()
-            Toggle("Count down before sending, deleting or paying", isOn: $countsDownBeforeRiskyMoves)
+            Toggle("Check with me before sending, deleting or paying", isOn: $countsDownBeforeRiskyMoves)
                 .toggleStyle(.switch)
                 .pointerCursor()
-            Toggle("Helpers can use my Documents, Desktop and Downloads", isOn: $helpersCanUseHomeFolders)
+            Toggle("Helpers can change files in Documents, Desktop and Downloads without asking", isOn: $helpersCanUseHomeFolders)
                 .toggleStyle(.switch)
                 .pointerCursor()
             Toggle("Run scripts without asking", isOn: $alwaysAllowsScripts)

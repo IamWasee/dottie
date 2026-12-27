@@ -2276,7 +2276,7 @@ enum DottieJevDriver {
     /// loaded the page and two looks in a row matched the one before.
     /// One match let a page that hadn't started drawing pass, and Jev
     /// pressed keys before a video had loaded (Wasee's tests, 27 Nov).
-    private static func waitForScreenToSettle(opensSomethingNew: Bool) async {
+    static func waitForScreenToSettle(opensSomethingNew: Bool) async {
         let startedAt = Date()
         try? await Task.sleep(nanoseconds: UInt64(DottieScreenSettle.firstLookDelaySeconds * 1_000_000_000))
         var lastThumbnail: [UInt8]?

@@ -277,7 +277,7 @@ final class DottieReplayStore: ObservableObject {
         "me", "my", "a", "an", "to", "in", "on", "of", "it", "go", "do", "get", "some", "quickly"
     ]
 
-    /// Like CompanionManager's isSameJob: words longer than two letters,
+    /// Like DottieTaskMatching.isSameJob: words longer than two letters,
     /// and every number.
     static func words(_ text: String) -> Set<String> {
         Set(text.lowercased().components(separatedBy: CharacterSet.alphanumerics.inverted)

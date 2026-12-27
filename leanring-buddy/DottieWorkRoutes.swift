@@ -26,16 +26,23 @@ import Foundation
 enum DottieWorkRoutes {
     static let helpersCanUseHomeFoldersDefaultsKey = "dottieHelpersCanUseHomeFolders"
 
-    /// On unless the user turned it off in Settings.
+    /// Off unless the user turned it on in Settings: a helper edits files in
+    /// the folders it's given without asking, so the user's own folders wait
+    /// for an Allow.
     static var helpersCanUseHomeFolders: Bool {
-        UserDefaults.standard.object(forKey: helpersCanUseHomeFoldersDefaultsKey) as? Bool ?? true
+        UserDefaults.standard.bool(forKey: helpersCanUseHomeFoldersDefaultsKey)
     }
 
-    /// Documents, Desktop and Downloads, when helpers may use them.
+    /// Documents, Desktop and Downloads.
     static var homeFolderURLs: [URL] {
-        guard helpersCanUseHomeFolders else { return [] }
         let homeURL = FileManager.default.homeDirectoryForCurrentUser
         return ["Documents", "Desktop", "Downloads"].map { homeURL.appendingPathComponent($0, isDirectory: true) }
+    }
+
+    /// The user's own folders one helper turn gets: none until the user
+    /// allowed that turn to act, or switched them on for every turn.
+    static func homeFolderURLs(isTurnApprovedToAct: Bool, areAlwaysOpenToHelpers: Bool = helpersCanUseHomeFolders) -> [URL] {
+        isTurnApprovedToAct || areAlwaysOpenToHelpers ? homeFolderURLs : []
     }
 
     /// Standing instructions for every helper, on Claude and on Gemini CLI.
@@ -56,13 +63,15 @@ enum DottieWorkRoutes {
     3. The user's own browser, already signed in as them (see "The user's web browser"), for websites without an API: open the page there with `open -a`, then read it by running JavaScript in it through osascript (Safari: `tell application "Safari" to do JavaScript "…" in front document`; Chrome, Edge, Brave, Arc: `tell application "Google Chrome" to execute front window's active tab javascript "…"`), for example to collect comments or posts. If the browser blocks scripting, go to the next route.
     4. The screen, last, only for what nothing above can do. Finish everything else first, then end your reply with the on-screen steps in one block:
        <SCREEN_JOB>Open Instagram in Safari, go to the post "summer drop", scroll through every comment, and report each commenter's name and what they asked for.</SCREEN_JOB>
-       Write it so it stands on its own: the app or site, every step in order, and exactly what to report back. Dottie does it with her cursor and sends you the result as your next message; then carry on and finish the task.
+       Write it so it stands on its own: the app or site, every step in order, and exactly what to report back. The user is asked to allow it unless they already did, then Dottie does it with her cursor and sends you the result as your next message; then carry on and finish the task.
     Try every route that fits before saying something can't be done, and then say what you tried.
     A missing key, sign-in or connected app is never the end: the user's signed-in browser (route 3) or a <SCREEN_JOB> (route 4) gets to almost anything they could reach themselves, like their email, calendar or an account page. Never answer that you can't before trying them; only harmful or illegal asks are refused.
 
     ## Live information
 
     Web search and fetching pages give you live, current information. Never tell the user you can't get real-time data, don't have live access, or need a setting turned on just to read the web. For prices, fares, stock, schedules, scores or anything that changes, get today's real numbers: search, then fetch the pages themselves (a booking site's own search page, the airline's or shop's site) and read the figures off them; say which site and when you checked. A page that needs a real browser goes through route 3, then a <SCREEN_JOB>, never back to the user. If, after all of that, a number still can't be confirmed, give what you found with its source and say plainly which part couldn't be confirmed and why.
+
+    The user's Documents, Desktop and Downloads open up once they allow the turn; when the task needs a file there that wasn't given to you, ask with a <COMPUTER_USE_REQUEST> block that says which folder and what you'll change.
 
     Finding the user's files: use the paths the task gives first, then Spotlight (`mdfind -name "…"`), then `find` inside the home folder only (`find ~ -maxdepth 4 …`). Never search the whole disk (`find /`): it takes minutes. If the file or folder the user named isn't there, stop and tell them what you looked for; never quietly use a different copy, an older version or a file with a similar name instead.
 
@@ -79,6 +88,12 @@ enum DottieWorkRoutes {
 
     When you finish a kind of task you had no skill for and it took real figuring out (several steps, a site or app you had to learn, an API, which route worked), save how you did it as a skill in the skills library (see "Skills"), so the next time is quick: what the task was, the route that worked, the exact commands, tools or steps, and the pitfalls. Don't save one for a simple question or a one-off lookup. When a skill you used turned out wrong or you found a better way, update that skill.
     """
+
+    /// The on-screen steps in a reply that still need the user's Allow: nil
+    /// when there are none, or when the user allowed the turn to act.
+    static func screenJobRequestNeedingAllow(in replyText: String, isTurnApprovedToAct: Bool) -> (steps: String, replyWithoutBlock: String)? {
+        isTurnApprovedToAct ? nil : screenJobRequest(in: replyText)
+    }
 
     /// Pulls a <SCREEN_JOB>…</SCREEN_JOB> block out of a helper's reply.
     /// Returns the steps and the reply without the block, or nil.
