@@ -90,6 +90,7 @@ struct JevDriverTests {
     @Test func riskyButtonsNeedTheUsersOwnWord() {
         #expect(Plan.isRiskyLabel("Buy now", forTask: "open the amazon page for airpods"))
         #expect(!Plan.isRiskyLabel("Buy now", forTask: "buy the airpods"))
+        #expect(Plan.isRiskyLabel("Buy now", forTask: "open the airpods page, do not buy them"))
         #expect(Plan.isRiskyLabel("Delete", forTask: "open my notes"))
         #expect(!Plan.isRiskyLabel("Search", forTask: "open youtube"))
     }

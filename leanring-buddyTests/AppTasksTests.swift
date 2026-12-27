@@ -154,6 +154,13 @@ struct AppTasksTests {
         #expect(Plan.bestTask(forRequest: "rename the sales column", placeKeys: ["youtube.com"], among: [task]) == nil)
     }
 
+    @Test func aTaskThatRulesOutWhatIsAskedNowIsntUsed() {
+        var task = savedTask()
+        task.stepsRecordedFor = "search youtube for cats, do not download anything"
+        #expect(Plan.bestTask(forRequest: "search youtube for cats and download one", placeKeys: ["youtube.com"], among: [task]) == nil)
+        #expect(Plan.bestTask(forRequest: "search youtube for cats", placeKeys: ["youtube.com"], among: [task])?.id == task.id)
+    }
+
     @Test func elsewhereTheRequestMustFitBetter() {
         let task = savedTask()
         #expect(Plan.bestTask(forRequest: "search youtube for dogs", placeKeys: ["com.apple.notes"], among: [task]) == nil)

@@ -242,7 +242,7 @@ enum DottieTaskGoals {
 
     /// The ready-made goal for a common request, or nil.
     static func template(for taskText: String) -> DottieTaskGoal? {
-        guard let template = templateMatch(for: taskText.lowercased()) else { return nil }
+        guard let template = templateMatch(for: taskText.lowercased()), !hasSeveralParts(taskText) else { return nil }
         return DottieTaskGoal(
             goal: template.goal,
             doneWhen: template.doneWhen,
@@ -269,7 +269,21 @@ enum DottieTaskGoals {
     }
 
     private static func templateMatch(for lowercasedText: String) -> Template? {
-        templates.first { lowercasedText.range(of: $0.pattern, options: .regularExpression) != nil }
+        // "Do not click any purchase buttons" isn't asking to buy (Wasee, 27 Dec).
+        let askedText = DottieAskedWords.withoutLimits(lowercasedText)
+        return templates.first { askedText.range(of: $0.pattern, options: .regularExpression) != nil }
+    }
+
+    /// A request longer than this is more than one common goal.
+    private static let mostWordsForACommonGoal = 30
+
+    /// Whether a request asks for more than one common goal covers. A
+    /// ready-made plan would drop the rest, so the model writes one.
+    static func hasSeveralParts(_ taskText: String) -> Bool {
+        let askedText = DottieAskedWords.withoutLimits(taskText.lowercased())
+        if askedText.split(whereSeparator: \.isWhitespace).count > mostWordsForACommonGoal { return true }
+        let matchingGoalCount = templates.filter { askedText.range(of: $0.pattern, options: .regularExpression) != nil }.count
+        return matchingGoalCount > 1
     }
 
     /// "hey dottie can you please scroll down" → "scroll down".

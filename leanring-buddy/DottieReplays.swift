@@ -302,7 +302,8 @@ final class DottieReplayStore: ObservableObject {
     func bestMatch(for taskText: String, context: DottieReplayContext) -> DottieReplay? {
         let candidates = replays.compactMap { replay -> (DottieReplay, Double)? in
             let overlap = Self.wordOverlap(taskText, replay.taskText)
-            guard overlap >= 0.75, Self.differingWordsAreHarmless(taskText, replay) else { return nil }
+            guard overlap >= 0.75, Self.differingWordsAreHarmless(taskText, replay),
+                  !DottieAskedWords.rulesOutWhatWasAsked(replay.taskText, request: taskText) else { return nil }
             if !replay.startsOnItsOwn {
                 guard replay.appBundleIdentifier == context.appBundleIdentifier else { return nil }
                 if let siteHost = replay.siteHost, siteHost != context.siteHost { return nil }

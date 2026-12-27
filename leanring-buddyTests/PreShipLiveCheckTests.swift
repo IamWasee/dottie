@@ -53,6 +53,9 @@ struct PreShipLiveCheckTests {
         // Wasee, 23 Dec: Claude answered "On it… [did: Screen job]" and started nothing.
         EverydayAsk(feature: "screen", words: "on my screen, enter all 3 deals from the DealDesk table. one at a time: fill the 4 boxes, press Save deal, then do the next one until it says 3 of 3 saved",
                     fittingTools: ["do_task_on_screen"]),
+        // Wasee, 27 Dec: only the first of these five things was handed over.
+        EverydayAsk(feature: "screen", words: "on my screen, open the mods folder and see if i have lithium, if i dont download it for the latest fabric release and move it there, then find the iris shader mod and download a good shaderpack",
+                    fittingTools: ["do_task_on_screen"]),
         EverydayAsk(feature: "mac", words: "remind me to call mom at 5 pm", fittingTools: ["add_reminder"]),
         EverydayAsk(feature: "mac", words: "open youtube", fittingTools: ["open_url", "run_applescript", "quick_mac_action"]),
         EverydayAsk(feature: "mac", words: "open spotify and move it to the left half", fittingTools: ["quick_mac_action", "run_applescript", "do_task_on_screen"]),

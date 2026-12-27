@@ -207,6 +207,18 @@ struct TaskGoalTemplateTests {
         #expect(DottieTaskGoals.template(for: "scroll down")?.goal == nil)
     }
 
+    @Test func aGoalIsNeverMadeOfWhatTheRequestRulesOut() {
+        #expect(DottieTaskGoals.template(for: "Check for Lithium. Do not download anything yet.") == nil)
+        #expect(DottieTaskGoals.template(for: "Look at the page. Do not click any purchase buttons.") == nil)
+        #expect(DottieTaskGoals.template(for: "Download the report, don't send it")?.goal == "Download what the user asked for")
+    }
+
+    @Test func aRequestWithSeveralPartsGetsNoSinglePlan() {
+        #expect(DottieTaskGoals.template(for: "Download the report and send it to Sam") == nil)
+        #expect(DottieTaskGoals.hasSeveralParts("Download the report and send it to Sam"))
+        #expect(!DottieTaskGoals.hasSeveralParts("Download the report"))
+    }
+
     @Test func signingInComesWithItsNotDoneSigns() {
         let signInNotDoneSigns = DottieTaskGoals.notDoneSigns(for: "Log me back into Slack")
         #expect(signInNotDoneSigns.contains("choose an account"))

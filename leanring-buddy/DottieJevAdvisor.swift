@@ -521,10 +521,11 @@ enum DottieJevAdvisor {
 
     /// A question job's answer, read off the screen's words (text only):
     /// nil when it isn't there or the advisor didn't answer (DottieJevBoss).
-    static func answerFromScreen(taskText: String, screenTexts: [DottieJevDriverPlan.ScreenText]) async -> String? {
+    static func answerFromScreen(taskText: String, screenTexts: [DottieJevDriverPlan.ScreenText], openFolderText: String = "") async -> String? {
         let prompt = DottieJevBossPlan.screenAnswerPrompt(
             taskText: taskText,
-            screenLines: screenTexts.map { (text: $0.text, centerX: $0.centerX / 1000, centerY: $0.centerY / 1000) }
+            screenLines: screenTexts.map { (text: $0.text, centerX: $0.centerX / 1000, centerY: $0.centerY / 1000) },
+            openFolderText: openFolderText
         )
         let requestBody: [String: Any] = [
             "provider": "advisor",

@@ -120,6 +120,21 @@ struct JevQuickCommandsTests {
         #expect(!Commands.isRisky(keys: "k"))
     }
 
+    @Test func minimizingAndHidingComeOnlyWhenAskedAndArentDangerous() throws {
+        let unasked = keys(Commands.commands(forTask: "check my mods folder", isBrowserInFront: true, frontSiteHost: nil, frontAppBundleIdentifier: nil))
+        #expect(!unasked.contains("cmd+m"))
+        #expect(!unasked.contains("cmd+h"))
+        let asked = Commands.commands(forTask: "minimize this window", isBrowserInFront: true, frontSiteHost: nil, frontAppBundleIdentifier: nil)
+        let minimize = try #require(asked.first { $0.keys == "cmd+m" })
+        #expect(!minimize.isRisky)
+    }
+
+    @Test func aShortcutTheRequestRulesOutIsntOffered() {
+        let offered = keys(Commands.commands(forTask: "tidy the list but don't delete anything", isBrowserInFront: false, frontSiteHost: nil,
+                                             frontAppBundleIdentifier: Commands.finderBundleIdentifier))
+        #expect(!offered.contains("cmd+delete"))
+    }
+
     // MARK: Inside Jev's options and decisions
 
     @Test func jevSeesTheDangerLabelInItsOptions() throws {

@@ -118,6 +118,16 @@ struct SpeedCheckTests {
         #expect(milliseconds < 200, "one Jev step took \(milliseconds) ms")
     }
 
+    @Test func readingABigFolderAndALongRequestOnEachStep() {
+        let itemNames = (0..<3_000).map { "mod number \($0).jar" }
+        let longRequest = String(repeating: "open the folder, do not download, move or delete anything, then check it. ", count: 40)
+        let milliseconds = fastestMilliseconds {
+            _ = DottieOpenFolderPlan.text(folderName: "mods", itemNames: itemNames)
+            _ = DottieAskedWords.withoutLimits(longRequest)
+        }
+        #expect(milliseconds < 400, "a 3,000 item folder took \(milliseconds) ms")
+    }
+
     @Test func doingASavedTasksStepOnAPackedScreen() throws {
         let screenTexts = packedScreenTexts(count: 400)
         let savedStep = try #require(DottieAppTaskPlan.step(

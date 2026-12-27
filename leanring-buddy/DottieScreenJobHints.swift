@@ -76,6 +76,46 @@ enum DottieScreenJobHintPlan {
         return !stoppingPhrases.contains(where: { paddedText.hasPrefix(" \($0) ") })
     }
 
+    /// Words said around "stop" that don't make it about anything else.
+    private static let wordsAroundStopping: Set<String> = [
+        "it", "that", "this", "now", "rn", "right", "please", "pls", "everything", "all", "any", "the", "your", "my", "current", "running",
+        "whatever", "what", "whats", "you", "youre", "are", "ur", "u", "doing", "working", "job", "jobs", "task", "tasks", "screen", "dottie",
+        "on", "of", "them", "those", "these", "immediately", "already", "for", "me", "ok", "okay", "and", "stop", "cancel", "at", "once", "no"
+    ]
+    private static let wordsBeforeStopping: Set<String> = [
+        "hey", "dottie", "ok", "okay", "no", "please", "just", "now", "can", "could", "you", "u", "i", "said", "wait"
+    ]
+
+    /// Whether the user only wants the running jobs stopped ("stop any job
+    /// rn"). It's done on the Mac at once: sent to a model, it started a
+    /// new job instead (Wasee, 27 Dec). "Stop the music" and "stop, use the
+    /// search bar" say something else and aren't one.
+    static func isStopRequest(_ text: String) -> Bool {
+        var words = text.lowercased()
+            .replacingOccurrences(of: #"['\u{2019}]"#, with: "", options: .regularExpression)
+            .components(separatedBy: CharacterSet.alphanumerics.inverted).filter { !$0.isEmpty }
+        while let firstWord = words.first, wordsBeforeStopping.contains(firstWord) { words.removeFirst() }
+        guard let stopWord = words.first else { return false }
+        let restOfWords: ArraySlice<String>
+        if ["stop", "cancel", "quit", "abort", "halt", "nevermind"].contains(stopWord) {
+            restOfWords = words.dropFirst()
+        } else if Array(words.prefix(2)) == ["never", "mind"] || Array(words.prefix(2)) == ["forget", "it"] {
+            restOfWords = words.dropFirst(2)
+        } else {
+            return false
+        }
+        return restOfWords.allSatisfy(wordsAroundStopping.contains)
+    }
+
+    /// "Open tlauncher first": what the running job should have started
+    /// with. It was queued as another job behind the stuck one (27 Dec).
+    private static func saysWhatComesFirst(_ paddedText: String) -> Bool {
+        let words = paddedText.split(separator: " ")
+        guard (2...14).contains(words.count),
+              !["what", "which", "who", "when", "where", "why", "how", "is", "are", "was", "did", "does"].contains(String(words[0])) else { return false }
+        return words.joined(separator: " ").range(of: #"\sfirst(?:\s(?:then|and|before)\s.*|\s(?:please|pls))?$"#, options: .regularExpression) != nil
+    }
+
     static func isGuidance(_ text: String) -> Bool {
         let lowercasedText = text.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
         guard lowercasedText.count >= 4, lowercasedText.count <= maximumHintCharacters else { return false }
@@ -85,7 +125,7 @@ enum DottieScreenJobHintPlan {
             return guidanceWords.contains { lowercasedText.contains($0) } || lowercasedText.contains(" use ") || lowercasedText.contains(" try ")
         }
         if lowercasedText.hasSuffix("?") && !guidanceWords.contains(where: { lowercasedText.contains($0) }) { return false }
-        if guidanceOpenings.contains(where: { lowercasedText.hasPrefix($0) }) { return true }
+        if guidanceOpenings.contains(where: { lowercasedText.hasPrefix($0) }) || saysWhatComesFirst(paddedText) { return true }
         return guidanceWords.contains { lowercasedText.contains($0) }
     }
 

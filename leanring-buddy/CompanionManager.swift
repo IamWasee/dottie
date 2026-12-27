@@ -230,6 +230,10 @@ final class CompanionManager: ObservableObject {
     let screenAnnotationManager = ScreenAnnotationManager()
     /// What the user circled during the latest voice turn, if anything.
     var currentTurnAnnotation: ScreenAnnotation?
+    /// The user's own words in the turn being answered; nil in a turn Dottie
+    /// starts herself. A screen job is checked against them.
+    var currentTurnUserWords: String?
+    var hasAskedForTheWholeRequestThisTurn = false
 
     /// True from push-to-talk press until the live answer has finished
     /// playing. Keeps the dictation state observer from flipping the cursor
@@ -1121,7 +1125,7 @@ final class CompanionManager: ObservableObject {
 
         voiceTools.onStartScreenTask = { [weak self] taskText, referenceImageNames, restart in
             guard let self else { return "couldn't start it right now." }
-            return self.startScreenTask(ScreenJob(text: taskText, referenceImageNames: referenceImageNames, restart: restart))
+            return self.startScreenTaskAskedInThisTurn(taskText, referenceImageNames: referenceImageNames, restart: restart)
         }
 
         voiceTools.onStopScreenTask = { [weak self] scope in
@@ -1132,8 +1136,7 @@ final class CompanionManager: ObservableObject {
             case "list":
                 return self.screenTaskQueueSummary()
             default:
-                let didStopTV = self.smartHome.tvTaskRunner.stop()
-                return self.stopScreenTask(reason: .askedToStop) || didStopTV ? "stopped everything; the list is clear." : "nothing was running."
+                return self.stopEveryScreenJob() ? "stopped everything; the list is clear." : "nothing was running."
             }
         }
 
@@ -1897,6 +1900,28 @@ final class CompanionManager: ObservableObject {
         return nil
     }
 
+    /// Starts a job the model asked for while answering the user, checked
+    /// against what the user really said in this turn (Wasee, 27 Dec): a
+    /// "stop" never starts one, nothing they asked for is left out without
+    /// being asked about once, and no limit they never gave is added.
+    private func startScreenTaskAskedInThisTurn(_ taskText: String, referenceImageNames: [String], restart: Bool) -> String {
+        guard let userWords = currentTurnUserWords else {
+            return startScreenTask(ScreenJob(text: taskText, referenceImageNames: referenceImageNames, restart: restart))
+        }
+        if DottieScreenJobHintPlan.isStopRequest(userWords) {
+            DottieLog.notice("🧭 Not starting a screen job: the user only asked to stop")
+            return "not started: the user asked to stop, not to start anything. call stop_screen_task with all if a job is running, then say it's stopped."
+        }
+        if !hasAskedForTheWholeRequestThisTurn,
+           let askAgainReply = DottieScreenJobRequest.askAgainReply(forTask: taskText, userWords: userWords) {
+            hasAskedForTheWholeRequestThisTurn = true
+            DottieLog.notice("🧭 The screen job left out part of what the user asked; asking for all of it")
+            return askAgainReply
+        }
+        let wholeTaskText = DottieAskedWords.droppingLimitsTheUserNeverSet(from: taskText, userWords: userWords)
+        return startScreenTask(ScreenJob(text: wholeTaskText, referenceImageNames: referenceImageNames, restart: restart))
+    }
+
     /// Starts a multi-step job, or lines it up behind the running one.
     /// Returns a short status for Live to relay.
     func startScreenTask(_ job: ScreenJob) -> String {
@@ -2267,6 +2292,25 @@ final class CompanionManager: ObservableObject {
                 return
             }
         }
+    }
+
+    /// Stops the running job, the waiting ones and a job on the TV.
+    private func stopEveryScreenJob() -> Bool {
+        let didStopTV = smartHome.tvTaskRunner.stop()
+        return stopScreenTask(reason: .askedToStop) || didStopTV
+    }
+
+    /// "Stop any job rn" stops the jobs right here on the Mac. It used to
+    /// go to a model, which started a new job instead (Wasee, 27 Dec).
+    /// True when it was that and something was stopped.
+    func stopScreenJobsIfAsked(_ text: String, inputKind: ConversationEntry.InputKind) -> Bool {
+        guard DottieScreenJobHintPlan.isStopRequest(text), stopEveryScreenJob() else { return false }
+        // An answer still being worked out could start the job again.
+        currentResponseTask?.cancel()
+        stopAllSpeechPlayback()
+        voiceState = .idle
+        conversationStore.append(userText: text, clickyText: "Stopped.", inputKind: inputKind)
+        return true
     }
 
     /// The user's words while a screen job waits on its question are the
