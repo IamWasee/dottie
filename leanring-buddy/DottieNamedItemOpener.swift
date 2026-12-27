@@ -18,7 +18,7 @@ nonisolated enum DottieNamedItemPlan {
     static let runnableExtensions: Set<String> = ["app", "jar", "command"]
     private static let minimumKeyLength = 3
     /// Words said around a name ("the tlauncher jar file").
-    private static let wordsAroundAName: Set<String> = ["the", "my", "a", "an", "jar", "file", "app", "application", "called", "named"]
+    private static let wordsAroundAName: Set<String> = ["the", "my", "a", "an", "jar", "file", "folder", "app", "application", "called", "named"]
 
     static func isRunnable(_ itemName: String) -> Bool {
         runnableExtensions.contains((itemName as NSString).pathExtension.lowercased())
@@ -46,6 +46,75 @@ nonisolated enum DottieNamedItemPlan {
         return itemNames
             .filter { isRunnable($0) && nameKey($0) == wantedKey }
             .min { ($0.count, $0) < ($1.count, $1) }
+    }
+
+    private static let partsNeverOpened = ["/Library/", "/.Trash/", "/node_modules/", "/.git/", ".app/"]
+
+    /// The one thing found anywhere in the home folder that a spoken name
+    /// means: something that runs first, else a folder with exactly that
+    /// name, the least deep one. Never a document, whatever its name.
+    static func bestPath(named spokenName: String, among paths: [String], isFolder: (String) -> Bool) -> String? {
+        let wantedKey = spokenKey(spokenName)
+        guard wantedKey.count >= minimumKeyLength else { return nil }
+        let matchingPaths = paths
+            .filter { path in
+                !partsNeverOpened.contains { path.contains($0) } && nameKey((path as NSString).lastPathComponent) == wantedKey
+            }
+            .sorted { ($0.components(separatedBy: "/").count, $0) < ($1.components(separatedBy: "/").count, $1) }
+        return matchingPaths.first { isRunnable($0) } ?? matchingPaths.first(where: isFolder)
+    }
+
+    /// What a search of the whole home folder led to.
+    enum SearchChoice: Equatable {
+        case open(path: String)
+        /// Nothing fits for sure: what was found, for the model or the user to pick from.
+        case pick(paths: [String])
+        case nothingFound
+    }
+
+    private static let maximumPathsToPickFrom = 8
+
+    /// The same for "open X" on its own, where X may be a document too: one
+    /// document with exactly that name is opened, several are picked from.
+    static func searchChoice(named spokenName: String, among paths: [String], isFolder: (String) -> Bool) -> SearchChoice {
+        if let clearestPath = bestPath(named: spokenName, among: paths, isFolder: isFolder) { return .open(path: clearestPath) }
+        let documentPaths = paths.filter { path in !partsNeverOpened.contains { path.contains($0) } && !isFolder(path) }
+            .sorted { ($0.components(separatedBy: "/").count, $0) < ($1.components(separatedBy: "/").count, $1) }
+        guard !documentPaths.isEmpty else { return .nothingFound }
+        let wantedName = spokenName.lowercased()
+        let wantedKey = spokenKey(spokenName)
+        let exactPaths = documentPaths.filter { path in
+            let itemName = (path as NSString).lastPathComponent.lowercased()
+            return itemName == wantedName || nameKey((itemName as NSString).deletingPathExtension) == wantedKey
+        }
+        if exactPaths.count == 1 { return .open(path: exactPaths[0]) }
+        return .pick(paths: Array((exactPaths.isEmpty ? documentPaths : exactPaths).prefix(maximumPathsToPickFrom)))
+    }
+
+    /// "open my tax return" → "my tax return", for an ask that is only that.
+    static func onlyThingToOpen(in actionText: String) -> String? {
+        let pattern = #"(?i)^\s*(?:please\s+)?(?:open up|open|launch|find|show me|show)\s+(\S.{1,80}?)[\s.!?]*$"#
+        guard let expression = try? NSRegularExpression(pattern: pattern),
+              let match = expression.firstMatch(in: actionText, range: NSRange(actionText.startIndex..., in: actionText)),
+              let nameRange = Range(match.range(at: 1), in: actionText) else { return nil }
+        return String(actionText[nameRange])
+    }
+
+    /// What Spotlight is asked for: letters and digits only, so nothing in
+    /// the name can change the question.
+    static func spotlightQuery(for spokenName: String) -> String? {
+        let words = spokenName.lowercased().components(separatedBy: CharacterSet.alphanumerics.inverted)
+            .filter { !$0.isEmpty && !wordsAroundAName.contains($0) }
+        guard words.joined().count >= minimumKeyLength else { return nil }
+        return words.map { "kMDItemFSName == \"*\($0)*\"cd" }.joined(separator: " && ")
+    }
+
+    /// Whether a request calls `spokenName` a file or a folder ("the
+    /// tlauncher.jar folder"), so a site or app name isn't searched for on the disk.
+    static func isCalledAFileOrFolder(_ spokenName: String, in requestText: String) -> Bool {
+        if isRunnable(spokenName) { return true }
+        let pattern = #"(?i)(?<![\p{L}\p{N}])"# + NSRegularExpression.escapedPattern(for: spokenName) + #"\s+(?:jar|file|folder)\b"#
+        return requestText.range(of: pattern, options: .regularExpression) != nil
     }
 
     /// The items a longer request names anywhere in it, for Jev's "open" moves.
@@ -81,7 +150,7 @@ nonisolated enum DottieNamedItemPlan {
     static func thingToOpen(in text: String) -> String? {
         let askedText = DottieAskedWords.withoutLimits(text)
         let pattern = #"(?i)\b(?:open|launch|start|run)\s+(?:up\s+)?(?:(?:the|my|a|that|this)\s+)*([\p{L}\p{N}][\p{L}\p{N} ._'\-]{1,40}?)"#
-            + #"(?=\s+(?:first|instead|now|please|then|and|before|from|on|in|jar|file|app|application|to|so)\b|[,;!?]|\.(?:\s|$)|\s*$)"#
+            + #"(?=\s+(?:first|instead|now|please|then|and|before|from|on|in|jar|file|folder|app|application|to|so)\b|[,;!?]|\.(?:\s|$)|\s*$)"#
         guard let expression = try? NSRegularExpression(pattern: pattern),
               let match = expression.firstMatch(in: askedText, range: NSRange(askedText.startIndex..., in: askedText)),
               let nameRange = Range(match.range(at: 1), in: askedText) else { return nil }
@@ -142,10 +211,55 @@ enum DottieNamedItemOpener {
         return spokenName
     }
 
+    /// The same, looking through the whole home folder when the request says
+    /// it's a file or folder (Wasee, 27 Dec: she got stuck in the Spotlight
+    /// window instead of searching the Mac herself).
+    static func openableNameAnywhere(_ spokenName: String?, requestText: String) async -> String? {
+        if let openableName = openableName(spokenName) { return openableName }
+        guard let spokenName, DottieNamedItemPlan.isCalledAFileOrFolder(spokenName, in: requestText),
+              DottieInstalledApps.shared.installedApp(matchingSpokenName: spokenName) == nil,
+              await itemAnywhere(named: spokenName) != nil else { return nil }
+        return spokenName
+    }
+
+    /// Something that runs, or a folder, anywhere in the home folder.
+    static func itemAnywhere(named spokenName: String) async -> URL? {
+        let paths = await pathsFoundBySpotlight(for: spokenName)
+        return DottieNamedItemPlan.bestPath(named: spokenName, among: paths, isFolder: isFolder).map { URL(fileURLWithPath: $0) }
+    }
+
+    /// "open X" when no app, site or known place is called that: found by
+    /// name anywhere in the home folder and opened. Returns what to tell
+    /// the model, or nil when nothing like it is on the Mac.
+    static func openAnywhere(_ actionText: String) async -> String? {
+        guard let spokenName = DottieNamedItemPlan.onlyThingToOpen(in: actionText) else { return nil }
+        let paths = await pathsFoundBySpotlight(for: spokenName)
+        switch DottieNamedItemPlan.searchChoice(named: spokenName, among: paths, isFolder: isFolder) {
+        case .open(let path):
+            return await open(URL(fileURLWithPath: path)) ? "done on the Mac: opened \(path). Carry on with the next step." : nil
+        case .pick(let similarPaths):
+            return "not opened yet: nothing is clearly called \"\(spokenName)\", but Spotlight found: \(similarPaths.joined(separator: "; ")). If one is clearly meant, call this again with \"open\" and its exact file name; otherwise ask the user which one."
+        case .nothingFound:
+            return nil
+        }
+    }
+
+    private nonisolated static func isFolder(_ path: String) -> Bool {
+        var isDirectory: ObjCBool = false
+        return FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory) && isDirectory.boolValue
+    }
+
+    private static func pathsFoundBySpotlight(for spokenName: String) async -> [String] {
+        guard let spotlightQuery = DottieNamedItemPlan.spotlightQuery(for: spokenName) else { return [] }
+        let homePath = FileManager.default.homeDirectoryForCurrentUser.path
+        let result = await DottieMacActions.runProcess("/usr/bin/mdfind", arguments: ["-onlyin", homePath, spotlightQuery], timeout: 5)
+        return result.output.split(separator: "\n").prefix(500).map(String.init)
+    }
+
     /// Brings the item's window forward, or starts it and waits for its window.
     static func open(_ itemURL: URL) async -> Bool {
         let itemName = itemURL.lastPathComponent
-        if let runningApplication = applicationShowing(itemNamed: itemName) {
+        if DottieNamedItemPlan.isRunnable(itemName), let runningApplication = applicationShowing(itemNamed: itemName) {
             DottieLog.notice("📂 \(itemName) is already open, bringing it forward")
             return runningApplication.activate()
         }
@@ -158,6 +272,8 @@ enum DottieNamedItemOpener {
             return false
         }
         DottieLog.notice("📂 Opened \(itemName) from the user's own folders")
+        // Only something that runs has its own window to wait for.
+        guard DottieNamedItemPlan.isRunnable(itemName) else { return true }
         let deadline = Date().addingTimeInterval(secondsToWaitForItsWindow)
         while Date() < deadline, !Task.isCancelled {
             if let openedApplication = applicationShowing(itemNamed: itemName) {

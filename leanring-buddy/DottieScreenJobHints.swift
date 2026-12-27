@@ -92,7 +92,7 @@ enum DottieScreenJobHintPlan {
     /// search bar" say something else and aren't one.
     static func isStopRequest(_ text: String) -> Bool {
         var words = text.lowercased()
-            .replacingOccurrences(of: #"['\u{2019}]"#, with: "", options: .regularExpression)
+            .replacingOccurrences(of: "['\u{2019}]", with: "", options: .regularExpression)
             .components(separatedBy: CharacterSet.alphanumerics.inverted).filter { !$0.isEmpty }
         while let firstWord = words.first, wordsBeforeStopping.contains(firstWord) { words.removeFirst() }
         guard let stopWord = words.first else { return false }

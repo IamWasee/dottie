@@ -26,6 +26,29 @@ nonisolated enum DottieOpenFolderPlan {
             + listedNames.joined(separator: "; ") + (namesLeftOut > 0 ? "; and \(namesLeftOut) more." : ".")
     }
 
+    /// The item a label on screen means: its whole name, its name without
+    /// the extension, said with words around it ("the mods folder"), or cut
+    /// short by Finder ("TLauncher-2…95.jar"). nil when more than one fits.
+    static func itemName(labeled label: String, among itemNames: [String]) -> String? {
+        let visibleNames = itemNames.filter { !$0.hasPrefix(".") }
+        let trimmedLabel = label.replacingOccurrences(of: "[\"\u{201C}\u{201D}]", with: "", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let labelWithoutWordsAround = trimmedLabel
+            .replacingOccurrences(of: #"^(?:the|my)\s+"#, with: "", options: .regularExpression)
+            .replacingOccurrences(of: #"\s+(?:folder|file|icon)$"#, with: "", options: .regularExpression)
+        for wantedName in [trimmedLabel, labelWithoutWordsAround] where !wantedName.isEmpty {
+            if let exactName = visibleNames.first(where: { $0.lowercased() == wantedName }) { return exactName }
+            let namesWithoutExtension = visibleNames.filter { ($0 as NSString).deletingPathExtension.lowercased() == wantedName }
+            if !namesWithoutExtension.isEmpty { return namesWithoutExtension.count == 1 ? namesWithoutExtension[0] : nil }
+        }
+        let shownEnds = labelWithoutWordsAround.replacingOccurrences(of: "...", with: "\u{2026}").components(separatedBy: "\u{2026}")
+        guard shownEnds.count == 2, shownEnds[0].count >= 3 else { return nil }
+        let cutShortNames = visibleNames.filter {
+            $0.count >= shownEnds[0].count + shownEnds[1].count && $0.lowercased().hasPrefix(shownEnds[0]) && $0.lowercased().hasSuffix(shownEnds[1])
+        }
+        return cutShortNames.count == 1 ? cutShortNames[0] : nil
+    }
+
     /// The folder a Finder window shows, from the files seen in it: their
     /// folder, when the window carries its name. Files in the sidebar are
     /// elsewhere, so they don't decide it.
@@ -47,6 +70,26 @@ enum DottieOpenFolderContents {
               let folderPath = await frontFolderPath(processIdentifier: frontmostApplication.processIdentifier),
               let itemNames = try? FileManager.default.contentsOfDirectory(atPath: folderPath) else { return "" }
         return DottieOpenFolderPlan.text(folderName: FileManager.default.displayName(atPath: folderPath), itemNames: itemNames)
+    }
+
+    /// Opens the item a double-click was aimed at while Finder is in front.
+    /// Returns its name, or nil when it isn't one of the open folder's (or
+    /// the Desktop's) items and the click should be made.
+    static func openItem(labeled label: String) async -> String? {
+        guard let frontmostApplication = NSWorkspace.shared.frontmostApplication,
+              frontmostApplication.bundleIdentifier == DottieJevQuickCommands.finderBundleIdentifier else { return nil }
+        // With a window open its folder decides; the Desktop only without one.
+        let desktopPath = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Desktop").path
+        let folderPath: String
+        if let openFolderPath = await frontFolderPath(processIdentifier: frontmostApplication.processIdentifier) {
+            folderPath = openFolderPath
+        } else {
+            folderPath = desktopPath
+        }
+        guard let itemNames = try? FileManager.default.contentsOfDirectory(atPath: folderPath),
+              let itemName = DottieOpenFolderPlan.itemName(labeled: label, among: itemNames),
+              await DottieNamedItemOpener.open(URL(fileURLWithPath: folderPath).appendingPathComponent(itemName)) else { return nil }
+        return itemName
     }
 
     private static func frontFolderPath(processIdentifier: pid_t) async -> String? {

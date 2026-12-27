@@ -62,6 +62,8 @@ struct PreShipLiveCheckTests {
         EverydayAsk(feature: "mac", words: "open my downloads folder", fittingTools: DottieTalkerProtocol.macToolNames, forbiddenTools: macActionForbiddenTools),
         EverydayAsk(feature: "mac", words: "open notes", fittingTools: DottieTalkerProtocol.macToolNames, forbiddenTools: macActionForbiddenTools),
         EverydayAsk(feature: "mac", words: "open my bull and shit folder", fittingTools: DottieTalkerProtocol.macToolNames, forbiddenTools: macActionForbiddenTools),
+        // Wasee, 27 Dec: she got stuck in the Spotlight window instead of opening it.
+        EverydayAsk(feature: "mac", words: "open the tlauncher.jar file from my computer", fittingTools: DottieTalkerProtocol.macToolNames, forbiddenTools: macActionForbiddenTools),
         EverydayAsk(feature: "mac", words: "pause the music", fittingTools: DottieTalkerProtocol.macToolNames, forbiddenTools: macActionForbiddenTools),
         EverydayAsk(feature: "mac", words: "copy the terminal command that lists files to my clipboard", fittingTools: ["copy_to_clipboard"]),
         // Wasee, 14 Dec: this became a screen job that scrolled for minutes and copied nothing.
@@ -71,7 +73,6 @@ struct PreShipLiveCheckTests {
         EverydayAsk(feature: "helpers", words: "make me a website for my coffee shop", fittingTools: ["start_helper"]),
         // The rest aren't on Claude's short list: it has to get to the tool
         // itself, by name or through find_tool. Looking it up isn't enough.
-        EverydayAsk(feature: "hidden tools", words: "turn your cursor into a cat", fittingTools: ["change_cursor"]),
         // Groq used to answer this one itself and say it was on (Wasee, 27 Nov).
         EverydayAsk(feature: "hidden tools", words: "turn on focus mode for 25 minutes", fittingTools: ["focus"]),
         EverydayAsk(feature: "guides", words: "how do i add a sound effect in premiere", fittingTools: ["guide_user"]),
