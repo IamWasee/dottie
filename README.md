@@ -93,7 +93,7 @@ Both shortcuts can be changed in Home → Settings → Shortcuts: click one and 
 
 Hold the hotkey and Apple Speech turns your voice into words on the Mac. Everyday Mac actions ("open Notes") are done right there with no AI service. Small talk goes to Groq; anything to be done goes to Claude, which has Dottie's tools and gets a picture of the screen only when the ask is about it. Kokoro speaks the answer on the Mac.
 
-A job on the screen starts with what Dottie already knows about that app: a saved task is done again step by step with no model call per step. Otherwise Jev picks one move at a time from what's on screen, and Claude helps when it's stuck. Before anything that sends, posts, pays, deletes or quits, she counts down in the notch so you can cancel, or asks your phone when you're away.
+A job on the screen starts with what Dottie already knows about that app: a saved task is done again step by step with no model call per step. Otherwise Jev picks one move at a time from what's on screen, and Claude helps when it's stuck. Before paying or deleting she asks and waits for your yes. Before sending something you asked her to send, she counts down in the notch so you can cancel. When you're away she asks your phone instead.
 
 Longer jobs go to background Dots. Each one has its own folder (`~/Library/Application Support/Dottie/Dots/<name>/`) with an `AGENTS.md` it reads and keeps notes in, and an `output/` folder for what it makes. Each turn runs Gemini CLI there with shell, file and web tools, and Home shows what it did.
 
