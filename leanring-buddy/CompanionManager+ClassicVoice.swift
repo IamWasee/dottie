@@ -238,7 +238,8 @@ extension CompanionManager {
                         historyContents: contextWindow.contentsForRequest(),
                         labeledImages: labeledImages,
                         systemPrompt: DottieTalkerProtocol.requestSystemPrompt(personalityLine: personalityLine, profile: brain.profileForPrompt,
-                                                                               lastScreenJobSection: lastScreenJob?.requestPromptSection(now: now) ?? ""),
+                                                                               lastScreenJobSection: lastScreenJob?.requestPromptSection(now: now) ?? "",
+                                                                               privacySection: DottiePrivacyFacts.promptSection(forQuestion: transcript)),
                         toolDeclarations: requestToolDeclarations,
                         runTool: { functionName, functionArguments in
                             let toolResponse = await liveToolRunner.runTool(functionName: functionName, arguments: functionArguments)
@@ -255,7 +256,12 @@ extension CompanionManager {
                 guard !Task.isCancelled else { return }
 
                 let parseResult = Self.parsePointingCoordinates(from: fullResponseText)
-                let spokenText = parseResult.spokenText
+                // Whoever answered, a false promise about the user's data is
+                // never said or saved (Denise's test, 27 Dec).
+                let spokenText = DottiePrivacyFacts.truthfulAnswer(parseResult.spokenText, question: transcript)
+                if spokenText != parseResult.spokenText {
+                    DottieLog.warning("⚠️ An answer made a false promise about privacy; the true line was said instead")
+                }
 
                 // Switch to idle BEFORE setting the location so the triangle
                 // becomes visible and can fly to the target. The spinner

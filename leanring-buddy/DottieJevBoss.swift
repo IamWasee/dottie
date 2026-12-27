@@ -67,7 +67,7 @@ enum DottieJevBossPlan {
     static let maximumRechecksPerJob = 3
     /// Questions Dottie may ask the user in one job; after that it hands over.
     static let maximumQuestionsPerJob = 2
-    static let maximumQuestionCharacters = 160
+    static let maximumQuestionCharacters = 300
     static let maximumAnswerCharacters = 400
 
     /// Why Jev's answer was unsure, in the same order `DottieJevDriverPlan.decision`
@@ -114,10 +114,16 @@ enum DottieJevBossPlan {
         return "I'm stuck on \"\(cutTask)\". What should I click or do next on this screen?"
     }
 
+    /// A question over the limit is cut after a whole word, with "…". It
+    /// used to be cut at 160 characters, mid-word:
+    /// "Which insurance company should I ente" (Denise's test, 27 Dec).
     static func trimmedQuestion(_ question: String) -> String? {
         let trimmed = question.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
-        return String(trimmed.prefix(maximumQuestionCharacters))
+        guard trimmed.count > maximumQuestionCharacters else { return trimmed }
+        let start = String(trimmed.prefix(maximumQuestionCharacters - 1))
+        let wholeWords = start.lastIndex(where: \.isWhitespace).map { String(start[..<$0]) } ?? start
+        return wholeWords.trimmingCharacters(in: .whitespacesAndNewlines) + "…"
     }
 
     /// What Jev reads after the user answered.

@@ -412,6 +412,7 @@ final class DottieScreenTaskRunner {
         // Dottie could do now (screen texts, the request's words, sites,
         // apps). The step model below only carries on where Jev got unsure.
         if referenceImageParts.isEmpty, replayUsed == nil {
+            showRoundProgress(round: jobMemory.currentRound, totalRounds: jobMemory.totalRounds)
             let jevActions = DottieJevDriver.Actions(
                 progress: { [weak self] stepNumber, line in self?.onProgress?(stepNumber, line) },
                 click: { [weak self] point, label, clickCount, isRightClick, screen, stepNumber in
@@ -430,7 +431,8 @@ final class DottieScreenTaskRunner {
                 askUser: { [weak self] question, stepNumber in
                     await self?.waitForUserAnswer(question: question, kind: "missing_info", stepNumber: stepNumber)
                 },
-                mayGoOn: { [weak self] in self?.refusedFinalButton == nil }
+                mayGoOn: { [weak self] in self?.refusedFinalButton == nil },
+                roundStarted: { [weak self] round, totalRounds in self?.showRoundProgress(round: round, totalRounds: totalRounds) }
             )
             let jevOutcome = await DottieJevDriver.run(taskText: taskText, knownHowTo: lessonsText, startKnowledge: startKnowledge,
                                                        usesAppMemory: usesAppMemory, startMemory: jobMemory, actions: jevActions)
@@ -447,7 +449,7 @@ final class DottieScreenTaskRunner {
             case .finished(let stepCount):
                 DottieScreenLessons.shared.recordOutcome(lessonIDs: lessonSelection.lessonIDs, succeeded: true)
                 lastReplayReport = "🎯 done on her own in \(stepCount) step\(stepCount == 1 ? "" : "s")"
-                return .finished(answer: "Done.")
+                return .finished(answer: DottieScreenJobDoneSummary.line(recordedSteps: jevRecording.steps, jobMemory: jobMemory))
             case .answered(let answer, let stepCount):
                 DottieScreenLessons.shared.recordOutcome(lessonIDs: lessonSelection.lessonIDs, succeeded: true)
                 lastReplayReport = "🎯 got there in \(stepCount) step\(stepCount == 1 ? "" : "s") and the answer was read off the screen"
@@ -457,6 +459,12 @@ final class DottieScreenTaskRunner {
             case .notTried:
                 break
             }
+        }
+        // The step model follows the plan and says which step it's on.
+        if let currentGoal {
+            onPlanChanged?(currentGoal.steps, currentGoal.currentStepIndex)
+        } else {
+            showRoundProgress(round: jobMemory.currentRound, totalRounds: jobMemory.totalRounds)
         }
         // The step model gets the app's card and the saved task's notes too.
         if !appKnowledgeText.isEmpty {
@@ -668,6 +676,7 @@ final class DottieScreenTaskRunner {
                                                             matchedTaskID: startKnowledge.task?.id, pathProblem: jevPathProblem)
                         }
                         recentActionSignatures = []
+                        if currentGoal == nil { showRoundProgress(round: jobMemory.currentRound, totalRounds: jobMemory.totalRounds) }
                         onProgress?(stepNumber, "round \(jobMemory.currentRound) of \(jobMemory.totalRounds)")
                         respond("round \(jobMemory.currentRound - 1) done. Now round \(jobMemory.currentRound) of \(jobMemory.totalRounds): do the same steps as round 1 for the next one.")
                     } else {
@@ -849,9 +858,6 @@ final class DottieScreenTaskRunner {
         let player = DottieReplayPlayer()
         player.onProgress = { [weak self] text in self?.onProgress?(0, text) }
         player.onWillClick = { [weak self] point, displayFrame in await self?.onWillClick?(point, displayFrame) }
-        if let planSteps = replay.planSteps, !planSteps.isEmpty {
-            onPlanChanged?(planSteps, 0)
-        }
         isReplaying = true
         let result = await player.play(replay)
         isReplaying = false
@@ -1005,8 +1011,15 @@ final class DottieScreenTaskRunner {
         }
         if let currentGoal {
             DottieLog.notice("🎯 Goal (\(currentGoal.source.rawValue)): \(currentGoal.goal). Done when: \(currentGoal.doneWhen)")
-            onPlanChanged?(currentGoal.steps, currentGoal.currentStepIndex)
         }
+    }
+
+    /// What the progress card shows while Jev drives. Jev doesn't follow the
+    /// plan's steps, so the card stood on "Step 1 of 4" until the job was
+    /// over (Denise's test, 27 Dec). It shows the round of a repeated job,
+    /// and no step count otherwise.
+    private func showRoundProgress(round: Int, totalRounds: Int) {
+        onPlanChanged?(DottieScreenJobRoundProgress.steps(totalRounds: totalRounds), round - 1)
     }
 
     /// The lesson a learned plan came from, to score it with the outcome.

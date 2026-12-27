@@ -104,6 +104,17 @@ struct JevBossTests {
         }
     }
 
+    /// Denise was asked "Which insurance company should I ente" (27 Dec).
+    @Test func aQuestionIsNeverCutInsideAWord() {
+        let denisesQuestion = "The form can't be saved without an insurance company for Walter Pimlico, and your request didn't say which one it should be. Which insurance company should I enter?"
+        #expect(denisesQuestion.count > 160)
+        #expect(Boss.trimmedQuestion(denisesQuestion) == denisesQuestion)
+        let cutQuestion = Boss.trimmedQuestion(String(repeating: "which ", count: 100)) ?? ""
+        #expect(cutQuestion.hasSuffix("which…"))
+        #expect(cutQuestion.count <= Boss.maximumQuestionCharacters)
+        #expect(Boss.trimmedQuestion(String(repeating: "a", count: 400))?.count == Boss.maximumQuestionCharacters)
+    }
+
     @Test func aQuestionThatCameBackWhileJevWentOnIsNotAsked() {
         // Only the boss, waited for, puts a question to the user.
         #expect(Advisor.use(of: .askUser(question: "Which one?"), askedOnSameScreen: true, currentOptions: []) == .nothing)

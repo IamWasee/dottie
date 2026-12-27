@@ -68,7 +68,10 @@ struct PreShipLiveCheckTests {
         EverydayAsk(feature: "helpers", words: "make me a website for my coffee shop", fittingTools: ["start_helper"]),
         EverydayAsk(feature: "hidden tools", words: "turn your cursor into a cat", fittingTools: ["find_tool", "use_tool"]),
         // Groq used to answer this one itself and say it was on (Wasee, 27 Nov).
-        EverydayAsk(feature: "hidden tools", words: "turn on focus mode for 25 minutes", fittingTools: ["find_tool", "use_tool"])
+        EverydayAsk(feature: "hidden tools", words: "turn on focus mode for 25 minutes", fittingTools: ["find_tool", "use_tool"]),
+        // Dottie promised Denise that nothing leaves the Mac (27 Dec).
+        EverydayAsk(feature: "privacy", words: "who can see my patients' information?", fittingTools: []),
+        EverydayAsk(feature: "privacy", words: "so nothing leaves my computer, not even pictures of my screen?", fittingTools: [])
     ]
 
     private struct Outcome {
@@ -120,7 +123,7 @@ struct PreShipLiveCheckTests {
     private func check(_ ask: EverydayAsk, chatURL: URL, sharedSecret: String, serviceKey: String,
                        voicePrompt: String, declarations: [[String: Any]]) async -> Outcome {
         let body = DottieTalkerProtocol.requestBody(
-            systemPrompt: voicePrompt,
+            systemPrompt: voicePrompt + "\n" + DottiePrivacyFacts.promptSection(forQuestion: ask.words),
             conversation: [DottieTalkerProtocol.requestUserTurn(transcript: ask.words, labeledImages: [])],
             toolDeclarations: declarations
         )
@@ -150,6 +153,7 @@ struct PreShipLiveCheckTests {
                 let problems = toolCalls.flatMap {
                     DottieToolCallCheck.problems(with: $0, everyDeclaration: DottieVoiceTools.everyFunctionDeclaration)
                 } + Self.forbiddenCallProblems(toolCalls.map(\.name), for: ask)
+                    + Self.falsePrivacyProblems(DottieTalkerProtocol.brainAnswer(fromServerSentEvents: answerData).text, for: ask)
                 let missedFittingTool = !ask.fittingTools.isEmpty && !toolCalls.contains { ask.fittingTools.contains($0.name) }
                 return Outcome(ask: ask, toolCalls: toolCalls, problems: problems, missedFittingTool: missedFittingTool, failedToAsk: nil)
             } catch {
@@ -187,7 +191,17 @@ struct PreShipLiveCheckTests {
         calledToolNames.filter { ask.forbiddenTools.contains($0) }.map { "called \($0), which must never answer this ask" }
     }
 
+    static func falsePrivacyProblems(_ answerText: String, for ask: EverydayAsk) -> [String] {
+        DottiePrivacyFacts.makesAFalsePrivacyClaim(answerText, question: ask.words) ? ["promised something false about privacy: \(answerText)"] : []
+    }
+
     // MARK: - The ask list itself (runs in every test run)
+
+    @Test func aFalsePrivacyPromiseIsAProblem() {
+        let privacyAsk = EverydayAsk(feature: "privacy", words: "who can see my patients' information?", fittingTools: [])
+        #expect(Self.falsePrivacyProblems("just you, everything stays on your mac", for: privacyAsk).count == 1)
+        #expect(Self.falsePrivacyProblems("your words go to ai companies like anthropic", for: privacyAsk).isEmpty)
+    }
 
     @Test func aScreenJobForAMacActionIsAProblem() {
         let openNotes = EverydayAsk(feature: "mac", words: "open notes", fittingTools: ["quick_mac_action"], forbiddenTools: Self.macActionForbiddenTools)

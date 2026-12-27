@@ -50,7 +50,7 @@ struct HomeMeetingsView: View {
                         .dottieTextStyle(.headline)
                         .foregroundColor(DS.Colors.textPrimary)
                     Text(isLive
-                         ? "Listening to your mic and the Mac\u{2019}s audio. The audio itself is never kept."
+                         ? "Listening to your mic and the Mac\u{2019}s audio. The audio isn\u{2019}t saved. The words are, with your notes."
                          : "Dottie writes down what\u{2019}s said, then saves notes with decisions and action items. Or just say \u{201C}take notes\u{201D}.")
                         .dottieTextStyle(.caption)
                         .foregroundColor(DS.Colors.textSecondary)

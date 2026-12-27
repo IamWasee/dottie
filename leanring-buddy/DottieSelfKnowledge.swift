@@ -414,7 +414,7 @@ extension DottieSelfKnowledge {
                 id: "talk",
                 title: "Talking to me",
                 keywords: ["talk", "speak", "push to talk", "ask", "hold", "listen", "hear", "voice"],
-                summary: "Hold \(talkKeys) and talk; let go and I answer out loud. I see your screen while you hold it, point at things with my cursor, and remember our conversation.",
+                summary: "Hold \(talkKeys) and talk; let go and I answer out loud. I look at your screen when what you ask needs it, point at things with my cursor, and remember our conversation.",
                 whereToFind: "Anywhere. Change the shortcut in Settings → Shortcuts.",
                 place: .settings("Shortcuts"),
                 steps: [
@@ -532,6 +532,15 @@ extension DottieSelfKnowledge {
                 ]
             ),
             Feature(
+                id: "privacy",
+                title: "Your privacy",
+                keywords: ["privacy", "private", "data", "who can see", "upload", "screenshots", "hipaa", "patients", "safe", "secure", "delete my data"],
+                summary: DottiePrivacyFacts.facts,
+                whereToFind: "Settings → Privacy and memory, and Home → Brain → Tools and privacy.",
+                place: .settings("History"),
+                steps: []
+            ),
+            Feature(
                 id: "brain",
                 title: "Memory and my second brain",
                 keywords: ["memory", "remember", "forget", "brain", "journal", "screen journal", "know about me", "folders", "what i was doing"],
@@ -557,7 +566,7 @@ extension DottieSelfKnowledge {
                 id: "meetings",
                 title: "Meeting mode",
                 keywords: ["meeting", "meetings", "meeting mode", "notes", "take notes", "transcript", "record", "call", "zoom", "action items"],
-                summary: "Off until you turn it on. Click Start taking notes in Home → Meetings, or tell me \"take notes\". I listen to your mic and your Mac's audio, and when you stop I save notes with the decisions and action items. The audio itself is never kept.",
+                summary: "Off until you turn it on. Click Start taking notes in Home → Meetings, or tell me \"take notes\". I listen to your mic and your Mac's audio, and when you stop I save notes with the decisions and action items. The audio is sent to be turned into words and isn't saved, but the words are: the transcript is kept with the notes.",
                 whereToFind: "Home → Meetings, or by voice.",
                 place: Place(section: .meetings),
                 steps: [

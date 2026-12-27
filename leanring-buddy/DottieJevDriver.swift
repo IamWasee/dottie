@@ -1001,6 +1001,8 @@ enum DottieJevDriver {
         var askUser: @MainActor (_ question: String, _ stepNumber: Int) async -> String? = { _, _ in nil }
         /// False once the user said no to a lesson's final button: the job ends there.
         var mayGoOn: @MainActor () -> Bool = { true }
+        /// A repeated job got to this round, for the progress card.
+        var roundStarted: @MainActor (_ round: Int, _ totalRounds: Int) -> Void = { _, _ in }
     }
 
     private static let finishedCountKey = "DottieJevDriverFinishedCount"
@@ -2048,6 +2050,7 @@ enum DottieJevDriver {
                 failedStepChecksInARow = 0
                 movesSoFar.append("finished round \(jobMemory.currentRound - 1) of \(jobMemory.totalRounds)")
                 DottieLog.notice("🎯 Jev finished round \(jobMemory.currentRound - 1) of \(jobMemory.totalRounds)")
+                actions.roundStarted(jobMemory.currentRound, jobMemory.totalRounds)
                 actions.progress(stepNumber, "round \(jobMemory.currentRound) of \(jobMemory.totalRounds)")
             case .finished:
                 keepFinishedTask()
