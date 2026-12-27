@@ -33,7 +33,8 @@ struct MeetingTranscriptTests {
     @Test func theOtherSideHeardThroughTheMicIsLeftOutWhicheverComesFirst() {
         var transcript = DottieMeetingTranscript()
         transcript.heard("We need the numbers by Monday morning", from: "Them", at: start)
-        #expect(!transcript.heard("we need the numbers by monday morning", from: "You", at: start.addingTimeInterval(1)))
+        let wasEchoKept = transcript.heard("we need the numbers by monday morning", from: "You", at: start.addingTimeInterval(1))
+        #expect(!wasEchoKept)
         transcript.heard("Who is going to call the bank", from: "You", at: start.addingTimeInterval(40))
         transcript.heard("Who's going to call the bank?", from: "Them", at: start.addingTimeInterval(41))
         #expect(transcript.lines(timeZone: utc).allSatisfy { $0.contains("Them:") })
@@ -43,9 +44,12 @@ struct MeetingTranscriptTests {
     @Test func shortAnswersAndLaterRepeatsAreKept() {
         var transcript = DottieMeetingTranscript()
         transcript.heard("Sounds good, thank you", from: "Them", at: start)
-        #expect(transcript.heard("Sounds good", from: "You", at: start.addingTimeInterval(1)))
-        #expect(transcript.heard("Sounds good, thank you", from: "You", at: start.addingTimeInterval(30)))
-        #expect(!transcript.heard("   ", from: "You", at: start))
+        let wasShortAnswerKept = transcript.heard("Sounds good", from: "You", at: start.addingTimeInterval(1))
+        let wasLaterRepeatKept = transcript.heard("Sounds good, thank you", from: "You", at: start.addingTimeInterval(30))
+        let wasSilenceKept = transcript.heard("   ", from: "You", at: start)
+        #expect(wasShortAnswerKept)
+        #expect(wasLaterRepeatKept)
+        #expect(!wasSilenceKept)
         #expect(transcript.lines(timeZone: utc).count == 3)
     }
 }
