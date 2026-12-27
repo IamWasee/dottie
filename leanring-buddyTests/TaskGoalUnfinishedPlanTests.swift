@@ -96,8 +96,6 @@ struct ScreenJobStepLimitTests {
         }
     }
 }
-    }
-}
 
 /// The notch's line for a slow step never names a model ("waiting on
 /// Gemini…" went away with the paid models).
