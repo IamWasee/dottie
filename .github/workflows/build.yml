@@ -112,6 +112,13 @@ jobs:
             2>&1 | tee test.log | grep -E "error:|Test (Suite|Case|run)|✔|✘|◇ Test run|passed|failed|TEST (SUCCEEDED|FAILED)|BUILD (SUCCEEDED|FAILED)" || true
           grep -q "TEST SUCCEEDED" test.log
 
+      - name: Why the app crashed
+        # One crash fails every test that was running and says nothing else.
+        if: failure()
+        run: |
+          grep -E "Fatal error|Restarting after|Crash:" test.log | sort -u | head -20 || true
+          python3 scripts/ci/print-crash-reports.py
+
       - name: Speed numbers
         # The times the speed checks measured on this Mac, before and after.
         if: always()
