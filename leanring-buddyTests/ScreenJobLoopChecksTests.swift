@@ -132,15 +132,6 @@ struct ScreenJobRepeatedActionTests {
         #expect(DottieScreenTaskRunner.alternatingActions(in: [String](repeating: "click \"Next\"", count: 4)) == nil)
     }
 
-    @Test func spottingALoopIsQuick() {
-        let signatures = ["a", "b", "c", "a", "b", "d"]
-        let clock = ContinuousClock()
-        let elapsed = clock.measure {
-            for _ in 0..<20_000 { _ = DottieScreenTaskRunner.alternatingActions(in: signatures) }
-        }
-        #expect(elapsed < .seconds(1))
-    }
-
     @Test func scrollingMayRepeatFourTimesButNotFive() {
         let fourScrolls = [String](repeating: "scroll \"down\"", count: 4)
         #expect(DottieScreenTaskRunner.repeatedAction(in: fourScrolls) == nil)

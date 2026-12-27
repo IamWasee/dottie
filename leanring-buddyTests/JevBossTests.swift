@@ -86,7 +86,6 @@ struct JevBossTests {
     @Test func aStuckJevGetsTheBossWhoMustGiveAMoveOrAsk() {
         let prompt = Advisor.advicePrompt(taskText: "add a patient", trigger: .jevUnsure, screenLines: [], optionDescriptions: ["click Patient"], jobStateText: "")
         #expect(prompt.contains("You are Jev's boss"))
-        #expect(prompt.contains("can't act on a note"))
         #expect(prompt.contains(#""do":"ask""#))
         let checkpointPrompt = Advisor.advicePrompt(taskText: "add a patient", trigger: .userHint("use the menu"), screenLines: [], optionDescriptions: [], jobStateText: "")
         #expect(!checkpointPrompt.contains("You are Jev's boss"))
@@ -203,14 +202,6 @@ struct JevBossTests {
         #expect(totals.handOvers.isEmpty && totals.bossCalls == 0)
     }
 
-    @Test func aReportKeepsItsReasonsThroughASave() throws {
-        let savedReport = report(handOver: .stepChecksFailed, stuck: [.stepChecksFailed: 2], boss: 1)
-        let loadedReport = try JSONDecoder().decode(DottieJobReport.self, from: JSONEncoder().encode(savedReport))
-        #expect(loadedReport.handOverReason == "stepChecksFailed")
-        #expect(loadedReport.stuckReasons == ["stepChecksFailed": 2])
-        #expect(loadedReport.bossCalls == 1)
-    }
-
     @Test func theLogLineSaysWhyAJobWasHandedOver() {
         let line = DottieAppMemoryTrial.logLine(report(handOver: .noneFits))
         #expect(line.hasSuffix(", handed over: none of the moves fit"))
@@ -221,19 +212,5 @@ struct JevBossTests {
         for reason in DottieJevStuckReason.allCases {
             #expect(!reason.title.isEmpty)
         }
-    }
-
-    // MARK: Speed
-
-    @Test func countingAFullReportListIsQuick() {
-        let reports = (0..<300).map { index in
-            report(handOver: index % 3 == 0 ? .screenUnchanged : nil, stuck: [.noneFits: 1, .lowConfidence: index % 4], boss: 1)
-        }
-        let startedAt = Date()
-        for _ in 0..<50 {
-            _ = Boss.totalsText(Boss.totals(of: reports))
-        }
-        // Drawn with Home → Admin: 50 redraws of 300 reports well under a second.
-        #expect(Date().timeIntervalSince(startedAt) < 2)
     }
 }

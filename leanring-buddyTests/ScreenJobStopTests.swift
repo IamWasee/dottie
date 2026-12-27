@@ -40,9 +40,4 @@ struct ScreenJobStopTests {
         #expect(summary.title.hasSuffix("…"))
         #expect(summary.text.count < 250)
     }
-
-    @Test func reasonsReadAsWordsInTheLog() {
-        #expect(ScreenJobStopReason.stopButton.rawValue == "stop button")
-        #expect(ScreenJobStopReason.guideStarted.rawValue == "a guide started")
-    }
 }

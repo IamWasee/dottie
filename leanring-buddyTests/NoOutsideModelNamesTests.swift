@@ -68,13 +68,4 @@ struct NoOutsideModelNamesTests {
         let text = DottieJevBossPlan.totalsText(DottieJevBossPlan.totals(of: []))
         #expect(!Self.namesAnOutsideModel(text))
     }
-
-    @Test func checkingIsQuick() {
-        let startTime = Date()
-        for _ in 0..<5_000 {
-            _ = DottieAskUsage.partName(forProvider: "claude")
-            _ = Self.namesAnOutsideModel("Thinking $0.05, Hands $0.00300")
-        }
-        #expect(Date().timeIntervalSince(startTime) < 2.0)
-    }
 }

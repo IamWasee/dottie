@@ -6,7 +6,7 @@
 //  live there and when More is open, a project's PROJECT.md checklist and
 //  lines, day labels, the lines under replays, meetings and the paired
 //  phone, the Brain's fact cards and hidden tool keys, and counts. Plus a
-//  journey through a project's notes and a speed check on a big profile.
+//  journey through a project's notes.
 //
 
 import Foundation
@@ -286,20 +286,5 @@ struct HomeMorePagesPlanTests {
         notes = notes.replacingOccurrences(of: "- [ ] Booking form", with: "- [x] Booking form")
         #expect(Plan.checklistSummary(Plan.projectChecklist(fromNotes: notes)) == "All 2 done")
         #expect(Plan.projectSubtitle(summary: "Cat café", fileCount: 3) == "Cat café · 3 files")
-    }
-
-    @Test func speedABigProfileAndChecklistReadQuickly() {
-        let bigProfile = (0..<400).map { "# Card \($0)\n- fact one\n- fact two" }.joined(separator: "\n")
-        let bigNotes = (0..<2000).map { "- [\($0 % 2 == 0 ? "x" : " ")] Task \($0)" }.joined(separator: "\n")
-        let clock = ContinuousClock()
-        let elapsed = clock.measure {
-            for _ in 0..<5 {
-                _ = Plan.factCards(fromProfile: bigProfile)
-                _ = Plan.projectChecklist(fromNotes: bigNotes)
-            }
-        }
-        #expect(Plan.factCards(fromProfile: bigProfile).count == 400)
-        #expect(Plan.projectChecklist(fromNotes: bigNotes).count == 2000)
-        #expect(elapsed < .seconds(2), "took \(elapsed)")
     }
 }

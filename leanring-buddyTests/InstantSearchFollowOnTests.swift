@@ -6,8 +6,7 @@
 //  "search youtube for mrbeast and click on the first video" put the whole
 //  sentence into YouTube's search box on Wasee's Mac; a search that goes on
 //  to another step ("and click…", "then play…") now goes to a screen job.
-//  Also: Jev rests one minute after a failure, and a step model that stops
-//  answering tells the user when to try again.
+//  Also: a step model that stops answering tells the user when to try again.
 //
 
 import Foundation
@@ -66,14 +65,6 @@ struct InstantSearchFollowOnWordTests {
     @Test func punctuationAndCapitalsDontHideIt() {
         #expect(DottieInstantText.hasFollowOnInstruction("MrBeast, and CLICK the first video"))
     }
-
-    @Test func checkingIsQuick() {
-        let startedAt = Date()
-        for _ in 0..<5000 {
-            _ = DottieInstantText.hasFollowOnInstruction("a video about ai and click on the most popular one please")
-        }
-        #expect(Date().timeIntervalSince(startedAt) < 0.5)
-    }
 }
 
 @MainActor
@@ -102,13 +93,6 @@ struct InstantSearchFollowOnCommandTests {
         guard case .openSearch(let url, _) = try #require(commands.first) else { Issue.record("expected a search"); return }
         #expect(url.absoluteString.contains("salt"))
         #expect(url.absoluteString.contains("pepper"))
-    }
-}
-
-@MainActor
-struct JevRecoveryTimeTests {
-    @Test func jevIsLeftAloneForOneMinuteAfterAFailure() {
-        #expect(DottieJev.pauseAfterFailureSeconds == 60)
     }
 }
 

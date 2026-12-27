@@ -48,19 +48,22 @@ struct WatchCountdownTests {
     @Test func aWatchStoppedEarlyDoesNotLearnAgainWhenItsTimeComes() async {
         let countdown = DottieWatchCountdown()
         let notes = Notes()
-        countdown.start(seconds: 0.05) { notes.lines.append("learned twice") }
+        countdown.start(seconds: 0.01) { notes.lines.append("learned twice") }
         countdown.cancel()
-        try? await Task.sleep(nanoseconds: 200_000_000)
-        #expect(notes.lines.isEmpty)
+        // A later countdown running out shows the stopped one's time has passed too.
+        let laterCountdown = DottieWatchCountdown()
+        laterCountdown.start(seconds: 0.05) { notes.lines.append("later watch") }
+        await wait { notes.lines.contains("later watch") }
+        #expect(notes.lines == ["later watch"])
     }
 
     @Test func aNewCountdownReplacesTheOneBefore() async {
         let countdown = DottieWatchCountdown()
         let notes = Notes()
-        countdown.start(seconds: 0.05) { notes.lines.append("first") }
+        // The first would run out well before the second, so it would be noted first.
+        countdown.start(seconds: 0.01) { notes.lines.append("first") }
         countdown.start(seconds: 0.05) { notes.lines.append("second") }
-        await wait { !notes.lines.isEmpty }
-        try? await Task.sleep(nanoseconds: 100_000_000)
+        await wait { notes.lines.contains("second") }
         #expect(notes.lines == ["second"])
     }
 

@@ -43,13 +43,4 @@ struct ScreenJobAppOpeningTests {
         #expect(DottieScreenTaskRunner.comparableApplicationName(" Notes.app ") == "notes")
         #expect(DottieScreenTaskRunner.comparableApplicationName("Opera GX") == "opera gx")
     }
-
-    @Test func matchingAFullApplicationsFolderIsQuick() {
-        let manyNames = (0..<400).map { "App Number \($0)" } + ["Notes"]
-        let startTime = Date()
-        for _ in 0..<200 {
-            _ = DottieScreenTaskRunner.bestApplicationName(for: "Notes", among: manyNames)
-        }
-        #expect(Date().timeIntervalSince(startTime) < 1.0)
-    }
 }

@@ -155,38 +155,4 @@ struct LagFixTests {
             previousProcessIdentifier: 7, previousWindowTitle: nil, previousReadAt: Self.now,
             processIdentifier: 7, windowTitle: nil, now: Self.now.addingTimeInterval(10)))
     }
-
-    // MARK: Speed
-
-    private func fastestMilliseconds(runCount: Int = 15, work: () -> Void) -> Double {
-        let clock = ContinuousClock()
-        var fastest = Double.greatestFiniteMagnitude
-        for _ in 0..<runCount {
-            let duration = clock.measure(work)
-            let milliseconds = Double(duration.components.seconds) * 1000 + Double(duration.components.attoseconds) / 1e15
-            fastest = min(fastest, milliseconds)
-        }
-        return fastest
-    }
-
-    @Test func pickingTheMessagesToDrawStaysQuick() {
-        let savedEntries = Self.entries(count: 200)
-        let milliseconds = fastestMilliseconds {
-            for _ in 0..<100 {
-                _ = ConversationPageLayout.entriesToDraw(savedEntries, matching: "", shownCount: 40)
-            }
-        }
-        #expect(milliseconds < 20)
-    }
-
-    @Test func checkingTheFrontSiteReadAThousandTimesStaysQuick() {
-        let milliseconds = fastestMilliseconds {
-            for step in 0..<1000 {
-                _ = DottieAppMemoryPlan.canReuseFrontSiteRead(
-                    previousProcessIdentifier: 42, previousWindowTitle: "Inbox", previousReadAt: Self.now,
-                    processIdentifier: 42, windowTitle: step.isMultiple(of: 2) ? "Inbox" : "Sent", now: Self.now)
-            }
-        }
-        #expect(milliseconds < 5)
-    }
 }

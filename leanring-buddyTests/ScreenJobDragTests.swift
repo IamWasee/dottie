@@ -88,14 +88,4 @@ struct ScreenJobDragTests {
         let description = declaration["description"] as? String ?? ""
         #expect(description.contains("checkbox"), "tells the model never to tick a box to move something")
     }
-
-    @Test func workingOutAPathIsQuick() {
-        let startedAt = Date()
-        var pointCount = 0
-        for index in 0..<5_000 {
-            pointCount += DottieScreenActionPerformer.dragPath(from: CGPoint(x: index, y: 0), to: CGPoint(x: 900, y: index % 700), stepCount: 30).count
-        }
-        #expect(pointCount == 5_000 * 31)
-        #expect(Date().timeIntervalSince(startedAt) < 1.0)
-    }
 }

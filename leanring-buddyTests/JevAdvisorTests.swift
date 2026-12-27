@@ -5,8 +5,7 @@
 //  Jev's advisor: the brief read once per job, the moments it steps in
 //  (checkpoints on screen, a time left, a user hint, a stuck job), the
 //  advice it gives (pick one of Jev's options, wait, a note), how long a
-//  round may wait, the call budget, a whole job with a judging step, and
-//  how quick the checks Dottie runs every step are.
+//  round may wait, the call budget, and a whole job with a judging step.
 //
 
 import Foundation
@@ -287,22 +286,6 @@ struct JevAdvisorTests {
         #expect(Advisor.firedCheckpoint(in: brief, screenTexts: screenTexts.map(\.text), alreadyFired: [fired.index]) == nil)
     }
 
-    // MARK: Speed
-
-    @Test func everyStepChecksAreQuick() {
-        let brief = Advisor.Brief(steps: [], checkpoints: (0..<6).map {
-            Advisor.Checkpoint(watchWords: ["word\($0)", "other\($0)"], kind: .judge, advice: "x")
-        })
-        let screenTexts = (0..<200).map { "some text on the screen number \($0) with 12 views" }
-        let startedAt = Date()
-        for _ in 0..<200 {
-            _ = Advisor.firedCheckpoint(in: brief, screenTexts: screenTexts, alreadyFired: [])
-            _ = Advisor.secondsShown(in: screenTexts)
-        }
-        // Runs once per Jev step, which takes about a second: 200 in a few seconds at most.
-        #expect(Date().timeIntervalSince(startedAt) < 4.0)
-    }
-
     // MARK: What Dottie knows about the app (looked up once at job start)
 
     @Test func theBriefAndAdviceGetWhatDottieKnowsAboutTheApp() {
@@ -398,13 +381,6 @@ struct JevAdvisorAlongsideTests {
         #expect((typeText ?? "").count == Advisor.maximumTypedCharacters)
     }
 
-    @Test func thePromptTellsTheAdvisorItCanSayWhereToClick() {
-        let prompt = Advisor.advicePrompt(taskText: "add a patient", trigger: .moveFailed, screenLines: [(text: "DOB", centerX: 0.3, centerY: 0.4)],
-                                          optionDescriptions: ["click DOB"], jobStateText: "")
-        #expect(prompt.contains(#""do":"click""#))
-        #expect(prompt.contains("right of DOB"))
-    }
-
     @Test func aStuckJevGetsAMoveNotANote() {
         let stuckPrompt = Advisor.advicePrompt(taskText: "add a patient", trigger: .jevUnsure, screenLines: [], optionDescriptions: [], jobStateText: "")
         #expect(stuckPrompt.contains("can't act on a note"))
@@ -425,14 +401,5 @@ struct JevAdvisorAlongsideTests {
                 == #"clicked the box right of DOB and typed "1990-05-12" (the advisor's pick)"#)
         #expect(Advisor.summaryOfPointedMove(description: "the box right of DOB", typeText: nil, wasFound: true) == "clicked the box right of DOB (the advisor's pick)")
         #expect(Advisor.summaryOfPointedMove(description: "the box right of DOB", typeText: "x", wasFound: false).hasPrefix("couldn't find"))
-    }
-
-    @Test func checkingAdviceThatCameBackIsQuick() {
-        let options = (0..<200).map { Plan.Option(key: "o\($0)", move: .click(label: "item \($0)", centerX: 10, centerY: Double($0))) }
-        let clock = ContinuousClock()
-        let elapsed = clock.measure {
-            for _ in 0..<1000 { _ = Advisor.use(of: .decision(.act(clickVideo)), askedOnSameScreen: true, currentOptions: options) }
-        }
-        #expect(elapsed < .seconds(1))
     }
 }

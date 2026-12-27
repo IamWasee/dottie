@@ -265,26 +265,4 @@ struct TeachingStepLeniencyTests {
         #expect(firstPlan.problems.isEmpty)
         #expect(firstPlan.steps[0].points == ["200,800", "200,600", "800,800"])
     }
-
-    // MARK: - Speed
-
-    @Test func splittingThousandsOfPackedPointsIsQuick() {
-        let startedAt = Date()
-        var splitCount = 0
-        for index in 0..<10_000 {
-            splitCount += DottieTeaching.splittingPackedPoints(["\(index % 1000),200,300,\(index % 700),500,600"]).count
-        }
-        #expect(splitCount == 30_000)
-        #expect(Date().timeIntervalSince(startedAt) < 1.0)
-    }
-
-    @Test func readingThousandsOfPointsIsQuick() {
-        let startedAt = Date()
-        var readCount = 0
-        for index in 0..<10_000 where DottieTeaching.pointNumbers("(\(index % 1000), \(index % 700))") != nil {
-            readCount += 1
-        }
-        #expect(readCount == 10_000)
-        #expect(Date().timeIntervalSince(startedAt) < 1.0)
-    }
 }

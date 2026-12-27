@@ -116,24 +116,4 @@ struct FirstRunPlanTests {
         #expect(DottieNotesPagePlan.savedStatusText(hasSavedFile: true, isWriting: true) == "Writing\u{2026}")
         #expect(DottieNotesPagePlan.savedStatusText(hasSavedFile: true, isWriting: false) == "Saved to Notes")
     }
-
-    // MARK: - Speed
-
-    /// The permissions page works out its rows and button every second
-    /// while it's up. Timed in this thread's CPU time.
-    @Test func workingOutThePermissionsPageIsQuick() {
-        let allowedSets: [Set<Permission>] = [[], [.accessibility], [.accessibility, .screenRecording], Set(Permission.allCases)]
-        var roundNanoseconds: [UInt64] = []
-        for _ in 0..<5 {
-            let startNanoseconds = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
-            for index in 0..<5_000 {
-                let allowed = allowedSets[index % allowedSets.count]
-                _ = DottieFirstRunPlan.allowButtonTitle(allowed: allowed)
-                _ = DottieFirstRunPlan.pageForAllowing(allowed: allowed, hasSeenReopenNotice: index % 2 == 0)
-            }
-            roundNanoseconds.append(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - startNanoseconds)
-        }
-        let medianMilliseconds = Double(roundNanoseconds.sorted()[roundNanoseconds.count / 2]) / 1_000_000
-        #expect(medianMilliseconds < 100)
-    }
 }

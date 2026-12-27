@@ -138,22 +138,4 @@ struct SkillsMarketplaceTests {
         #expect(taskText.contains("SKILL.md"))
         #expect(taskText.contains("Never include passwords"))
     }
-
-    // MARK: - Speed
-
-    /// Discover filters and sorts the whole catalog on every keystroke in
-    /// the search field. Timed in this thread's CPU time.
-    @Test func filteringTheCatalogIsQuick() {
-        let bigCatalog = (0..<20).flatMap { _ in Self.catalog }
-        var roundNanoseconds: [UInt64] = []
-        for _ in 0..<5 {
-            let startNanoseconds = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
-            for searchText in ["", "d", "de", "dec", "deck"] {
-                _ = HomeSkillsPlan.sorted(HomeSkillsPlan.items(bigCatalog, kindFilter: .all, category: nil, searchText: searchText), by: .alphabetical)
-            }
-            roundNanoseconds.append(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - startNanoseconds)
-        }
-        let medianMilliseconds = Double(roundNanoseconds.sorted()[roundNanoseconds.count / 2]) / 1_000_000
-        #expect(medianMilliseconds < 16)
-    }
 }

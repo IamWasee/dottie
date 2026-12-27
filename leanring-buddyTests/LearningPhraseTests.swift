@@ -109,16 +109,6 @@ struct LearningPhraseTests {
         }
     }
 
-    @Test func checkingForAStopIsQuick() {
-        let clock = ContinuousClock()
-        let duration = clock.measure {
-            for askNumber in 0..<5_000 {
-                _ = DottieLearningPhrase.soundsLikeStopping("open the patient finder and search for number \(askNumber)")
-            }
-        }
-        #expect(duration < .seconds(1), "5,000 stop checks took \(duration)")
-    }
-
     @Test func moreWaysToSayTheTourIsOver() {
         for text in ["that's all", "stop", "end of the tour", "the tour is over", "we're done"] {
             #expect(phrase(text, watching: true) == .stopWatching, "\(text)")

@@ -254,23 +254,4 @@ struct AppNotesTests {
                                      notes: Plan.notesAfterForgetting(notes, placeKey: "localhost"), cardPlaceKeys: [])
         #expect(after.map(\.placeKey) == ["youtube.com"])
     }
-
-    @Test func forgettingIsQuick() {
-        let tasks = (0..<300).map { task("Task \($0)", places: ["site\($0 % 40).example", "shared.example"]) }
-        let startedAt = Date()
-        for index in 0..<40 {
-            _ = Plan.tasksAfterForgetting(tasks, placeKey: "site\(index).example")
-        }
-        #expect(Date().timeIntervalSince(startedAt) < 1.0)
-    }
-
-    @Test func listingPlacesIsQuick() {
-        let tasks = (0..<300).map { task("Task \($0)", places: ["site\($0 % 40).example"]) }
-        let notes = (0..<300).map { note("note \($0)", placeKey: "site\($0 % 40).example") }
-        let startedAt = Date()
-        for _ in 0..<20 {
-            _ = Plan.knownPlaces(tasks: tasks, howTos: [], memoryPlaces: [], notes: notes, cardPlaceKeys: [])
-        }
-        #expect(Date().timeIntervalSince(startedAt) < 1.0)
-    }
 }

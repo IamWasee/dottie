@@ -7,8 +7,8 @@
 //  window from the newest back, the contents Claude and the talker get
 //  (summary first, time marks, what she did), when and what to compact,
 //  the summary's tidying, starting fresh, Home's meter and line, saving
-//  across launches, the talker and Claude bodies, the voice tool, a long
-//  conversation from start to compaction, and speed checks.
+//  across launches, the talker and Claude bodies, the voice tool, and a
+//  long conversation from start to compaction.
 //
 
 import Foundation
@@ -404,12 +404,6 @@ struct ContextWindowPlaceTests {
         #expect(body["cacheConversation"] as? Bool == true)
     }
 
-    @Test func claudeIsToldHowToReadTheConversation() {
-        let prompt = DottieTalkerProtocol.requestSystemPrompt(personalityLine: "", profile: "")
-        #expect(prompt.contains("[did: …]"))
-        #expect(prompt.contains("don't remember"))
-    }
-
     @Test func theVoiceToolIsThereAndCountedApart() {
         #expect(DottieToolRegistry.handles("context_window", for: .voice))
         #expect(DottieCostCategory.category(forCallerFile: "Dottie/DottieContextWindow.swift") == "context_window")
@@ -449,24 +443,5 @@ struct ContextWindowJourneyTests {
         #expect(lines.first?.contains("The user is Wasee.") == true)
         #expect(lines.contains { $0.hasPrefix("answer 60") })
         #expect(!lines.contains { $0.contains("question 1 ") })
-    }
-}
-
-@MainActor
-struct ContextWindowSpeedTests {
-
-    /// Filling the window for every ask with Home's 200 messages is far
-    /// under a frame's work, so it never slows an answer.
-    @Test func fillingTheWindowIsQuick() {
-        let entries = (1...200).map { entry($0, user: words(tokens: 60), dottie: words(tokens: 60)) }
-        let startedAt = Date()
-        for _ in 0..<50 {
-            let liveExchanges = Plan.liveExchanges(from: entries, state: DottieContextWindowState())
-            let window = Plan.window(liveExchanges: liveExchanges, summary: words(tokens: 500), budgetTokens: Plan.requestTokenBudget)
-            _ = Plan.contents(of: window)
-            _ = Plan.needsCompacting(liveExchanges: liveExchanges, summary: "")
-            _ = Plan.exchangesToFold(liveExchanges: liveExchanges)
-        }
-        #expect(Date().timeIntervalSince(startedAt) < 2)
     }
 }

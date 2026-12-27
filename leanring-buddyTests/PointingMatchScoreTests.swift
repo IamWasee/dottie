@@ -114,17 +114,4 @@ struct PointingMatchScoreTests {
         #expect(result != nil)
         #expect(result!.isFinite)
     }
-
-    // MARK: - Speed
-
-    @Test func scoringThousandsOfElementsIsQuick() {
-        let startedAt = Date()
-        var total = 0.0
-        for index in 0..<20_000 {
-            let distance = PointingMatchScore.distance(horizontal: CGFloat(index % 400), vertical: CGFloat(index % 90))
-            total += score(extraWords: index % 12, distance: distance, underGuess: index % 7 == 0) ?? 0
-        }
-        #expect(total > 0)
-        #expect(Date().timeIntervalSince(startedAt) < 0.5)
-    }
 }

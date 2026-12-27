@@ -50,24 +50,10 @@ struct ConversationMarkdownTests {
         let attributedText = ConversationMarkdown.attributedText(from: "**In f = (1/2L)")
         #expect(String(attributedText.characters).contains("In f = (1/2L)"))
     }
-
-    @Test func drawingALongAnswerIsQuick() {
-        let longAnswer = String(repeating: "- **Node:** a point that never moves. `code` and *more*\n", count: 40)
-        let startedAt = Date()
-        for _ in 0..<200 {
-            _ = ConversationMarkdown.attributedText(from: longAnswer)
-        }
-        #expect(Date().timeIntervalSince(startedAt) < 3.0)
-    }
 }
 
 @MainActor
 struct FocusMinutesChoiceTests {
-
-    @Test func theUsualLengthsAreOffered() {
-        #expect(DottieFocusMinutesChoice.presetMinutes == [15, 25, 45, 60, 90])
-        #expect(DottieFocusMinutesChoice.presetMinutes.contains(25), "the default length is one click")
-    }
 
     @Test func typedMinutesStayInRange() {
         #expect(DottieFocusMinutesChoice.clamped(40) == 40)

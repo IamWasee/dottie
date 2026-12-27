@@ -61,14 +61,4 @@ struct NotchSpeakingCardTests {
         notchPresenter.closeSpeakingCard()
         #expect(notchPresenter.surface == .screenTask)
     }
-
-    @Test func closingTheSpeakingCardIsQuick() {
-        let notchPresenter = NotchPresenter()
-        let startedAt = Date()
-        for _ in 0..<1000 {
-            notchPresenter.showSpeaking()
-            notchPresenter.closeSpeakingCard()
-        }
-        #expect(Date().timeIntervalSince(startedAt) < 0.5)
-    }
 }

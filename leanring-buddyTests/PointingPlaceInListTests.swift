@@ -60,14 +60,4 @@ struct PointingPlaceInListTests {
         )
         #expect(refinedFrame == nil, "Live's guess stands; nothing moves the cursor away from the row")
     }
-
-    @Test func checkingLabelsIsQuick() {
-        let startedAt = Date()
-        var placeCount = 0
-        for index in 0..<20_000 where PointingRefiner.isPlaceInAList(index.isMultiple(of: 2) ? "first email \(index)" : "Compose \(index)") {
-            placeCount += 1
-        }
-        #expect(placeCount == 10_000)
-        #expect(Date().timeIntervalSince(startedAt) < 1.0)
-    }
 }

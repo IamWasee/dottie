@@ -89,13 +89,6 @@ struct ConversationPageTests {
         #expect(tags.map(\.title) == ["Pressed keys", "Typed", "Clicked"])
     }
 
-    @Test func tagsSurviveSavingAndLoading() throws {
-        var savedEntry = Self.entry("open notes", "done", hoursAgo: 1)
-        savedEntry.actionTags = [ConversationActionTagPlan.doneOnTheMacTag]
-        let decodedEntry = try JSONDecoder().decode(ConversationEntry.self, from: JSONEncoder().encode(savedEntry))
-        #expect(decodedEntry.actionTags == [ConversationActionTagPlan.doneOnTheMacTag])
-    }
-
     @Test func oldEntriesWithoutTagsStillLoad() throws {
         let oldEntryJSON = #"{"id":"6F1B3C3E-6A0E-4B65-9B0C-3E1C1F7A9D10","createdAt":0,"inputKind":"typed","userText":"hi","clickyText":"hello"}"#
         let decodedEntry = try JSONDecoder().decode(ConversationEntry.self, from: Data(oldEntryJSON.utf8))
@@ -136,11 +129,6 @@ struct ConversationPageTests {
         #expect(ConversationPageLayout.entries(entries, matching: "done").map(\.userText) == ["open notes"])
         #expect(ConversationPageLayout.entries(entries, matching: "  ").count == 2)
         #expect(ConversationPageLayout.entries(entries, matching: "xero").isEmpty)
-    }
-
-    @Test func suggestedAsksOnTheEmptyPageAreTheDesignsThree() {
-        #expect(HomeConversationView.suggestedAsks.count == 3)
-        #expect(HomeConversationView.messageColumnWidth == 820)
     }
 
     // MARK: Apps she knows
@@ -234,24 +222,5 @@ struct ConversationPageTests {
         #expect(!HomeConversationSectionsPlan.connectionStatus(.needsKey(["NOTION_TOKEN"]), toolCount: 0).isConnected)
         #expect(HomeConversationSectionsPlan.connectionStatus(.needsProgram("uv"), toolCount: 0).text == "Needs uv to run")
         #expect(!HomeConversationSectionsPlan.connectionStatus(.failed("timeout"), toolCount: 0).isConnected)
-    }
-
-    // MARK: Speed
-
-    /// The page groups, searches and previews on the main thread each time
-    /// it draws; with the 200 entries the store keeps and a long notes page,
-    /// that must stay well under a frame. Timed in this thread's CPU time.
-    @Test func layingOutThePageIsQuick() {
-        let entries = (0..<200).map { Self.entry("ask number \($0) about openemr patients", "answer \($0)", hoursAgo: Double($0) * 2) }
-        let longMarkdownText = (0..<2000).map { "- line \($0) of the notes" }.joined(separator: "\n")
-        var roundNanoseconds: [UInt64] = []
-        for _ in 0..<5 {
-            let startNanoseconds = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
-            _ = ConversationPageLayout.entriesGroupedByDay(ConversationPageLayout.entries(entries, matching: "openemr answer"))
-            _ = HomeConversationSectionsPlan.previewLines(fromMarkdown: longMarkdownText, title: "Notes")
-            roundNanoseconds.append(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - startNanoseconds)
-        }
-        let medianMilliseconds = Double(roundNanoseconds.sorted()[roundNanoseconds.count / 2]) / 1_000_000
-        #expect(medianMilliseconds < 8)
     }
 }

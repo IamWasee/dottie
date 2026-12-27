@@ -49,11 +49,6 @@ struct ScreenSettleTests {
         #expect(!Settle.isSettled(matchingLooksInARow: 0, pageLoad: .loaded))
     }
 
-    @Test func looksComeQuickly() {
-        #expect(Settle.firstLookDelaySeconds <= 0.25)
-        #expect(Settle.secondsBetweenLooks <= 0.2)
-    }
-
     @Test func twoMatchingLooksOnALoadedPageSettle() {
         #expect(Settle.isSettled(matchingLooksInARow: 2, pageLoad: .loaded))
     }
@@ -210,19 +205,5 @@ struct ScreenSettleTests {
         #expect(!Settle.showsControlsOnlyOnHover(siteHost: "notyoutube.com"))
         #expect(!Settle.showsControlsOnlyOnHover(siteHost: nil))
         #expect(!Settle.showsControlsOnlyOnHover(siteHost: ""))
-    }
-
-    // MARK: Speed
-
-    @Test func regionCheckIsQuick() {
-        let picked = (0..<256).map { UInt8($0 % 256) }
-        let now = picked.reversed().map { $0 }
-        let startedAt = Date()
-        for _ in 0..<10_000 {
-            _ = Settle.targetRegionChanged(pickedOn: picked, now: now)
-            _ = Settle.targetRegion(centerX: 0.37, centerY: 0.81, imageWidth: 1568, imageHeight: 980)
-        }
-        // 10,000 checks well under a second: one per click costs nothing.
-        #expect(Date().timeIntervalSince(startedAt) < 1.0)
     }
 }

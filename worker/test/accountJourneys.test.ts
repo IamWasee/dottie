@@ -1,5 +1,5 @@
 import { env as workerBindings } from "cloudflare:test";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import worker from "../src/index";
 import type { Env } from "../src/index";
 import { forgetCachedClerkKeys } from "../src/clerkAuth";
@@ -85,13 +85,17 @@ function paddleAndClerk(extra: Array<[string | RegExp, Response | ((call: Record
   ]);
 }
 
-beforeEach(async () => {
+// Making RSA keys takes about 100 ms a pair, so the whole file shares them.
+beforeAll(async () => {
+  signingKeys = (await crypto.subtle.generateKey({ name: "RSASSA-PKCS1-v1_5", modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: "SHA-256" }, true, ["sign", "verify"])) as CryptoKeyPair;
+  publicJWK = { ...((await crypto.subtle.exportKey("jwk", signingKeys.publicKey)) as JsonWebKey), kid: "journey-key" };
+});
+
+beforeEach(() => {
   vi.spyOn(console, "warn").mockImplementation(() => {});
   vi.spyOn(console, "error").mockImplementation(() => {});
   vi.spyOn(console, "log").mockImplementation(() => {});
   forgetCachedClerkKeys();
-  signingKeys = (await crypto.subtle.generateKey({ name: "RSASSA-PKCS1-v1_5", modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: "SHA-256" }, true, ["sign", "verify"])) as CryptoKeyPair;
-  publicJWK = { ...((await crypto.subtle.exportKey("jwk", signingKeys.publicKey)) as JsonWebKey), kid: "journey-key" };
 });
 
 afterEach(() => {

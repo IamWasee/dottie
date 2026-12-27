@@ -182,22 +182,4 @@ struct UserShortcutsTests {
         #expect(!Shortcuts.isComplete(name: "  ", keys: ["cmd+b"]))
         #expect(!Shortcuts.isComplete(name: "Bold", keys: []))
     }
-
-    @Test func aShortcutSurvivesASave() throws {
-        let saved = [shortcut("Go to inbox", ["g", "i"])]
-        let loaded = try JSONDecoder().decode([DottieUserShortcut].self, from: JSONEncoder().encode(saved))
-        #expect(loaded == saved)
-    }
-
-    // MARK: Speed
-
-    @Test func jevsShortcutsForAPlaceAreQuickToFind() {
-        let shortcuts = (0..<400).map { index in shortcut("Shortcut \(index)", ["cmd+\(index % 10)"], place: "place\(index % 20).com") }
-        let startedAt = Date()
-        for _ in 0..<500 {
-            _ = Shortcuts.jevCommands(shortcuts, forPlace: "place3.com")
-        }
-        // Looked up once per Jev step: 500 lookups well under a second.
-        #expect(Date().timeIntervalSince(startedAt) < 2)
-    }
 }

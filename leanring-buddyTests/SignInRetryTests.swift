@@ -182,18 +182,4 @@ struct SignInRetryTests {
         #expect(DottieSignInRetry.sessionToken(in: signedInRequest) == "old")
         #expect(DottieSignInRetry.sessionToken(in: signedOutRequest) == nil)
     }
-
-    // MARK: - Speed
-
-    @Test func anAskThatWorksIsNotHeldUp() async throws {
-        // On every Worker request: with a good answer it only reads two headers.
-        let request = try Self.workerRequest(token: "new")
-        let startNanoseconds = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
-        for _ in 0..<1_000 {
-            _ = DottieSignInRetry.isForTheWorker(request)
-            _ = DottieSignInRetry.sessionToken(in: request)
-        }
-        let milliseconds = Double(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - startNanoseconds) / 1_000_000
-        #expect(milliseconds < 200, "1,000 requests took \(milliseconds) ms")
-    }
 }

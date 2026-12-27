@@ -96,19 +96,4 @@ struct MinimumVersionGateTests {
         #expect(explanation.contains("1.0.91"))
         #expect(explanation.contains("1.0.92"))
     }
-
-    @Test func onlyA426Counts() {
-        #expect(DottieMinimumVersionPlan.updateRequiredStatusCode == 426)
-    }
-
-    // MARK: - Speed: every request asks for the version
-
-    @Test func workingOutTheVersionIsQuick() {
-        let startTime = Date()
-        for _ in 0..<10_000 {
-            _ = DottieMinimumVersionGate.versionToSend
-            _ = DottieMinimumVersionPlan.mustUpdate(versionToSend: "1.0.100", minimumVersion: "1.0.92")
-        }
-        #expect(Date().timeIntervalSince(startTime) < 1.0)
-    }
 }

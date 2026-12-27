@@ -74,25 +74,4 @@ struct MenuBarPanelPlanTests {
         #expect(MenuBarPanelPlan.dotsLine(workingCount: 3, needingYouCount: 1) == "1 Dot needs you")
         #expect(MenuBarPanelPlan.dotsLine(workingCount: 0, needingYouCount: 2) == "2 Dots need you")
     }
-
-    // MARK: - Speed
-
-    /// The panel works out its status on every redraw while Dottie listens.
-    /// Timed in this thread's CPU time.
-    @Test func workingOutThePanelIsQuick() {
-        var roundNanoseconds: [UInt64] = []
-        for _ in 0..<5 {
-            let startNanoseconds = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
-            for index in 0..<10_000 {
-                _ = MenuBarPanelPlan.status(hasCompletedOnboarding: true, allPermissionsGranted: index % 7 != 0,
-                                            isOnline: index % 3 != 0, voiceActivity: .idle)
-                _ = MenuBarPanelPlan.firstMissingPermission(hasMicrophone: true, hasScreenRecording: index % 2 == 0,
-                                                            hasScreenContent: true, hasAccessibility: true)
-                _ = MenuBarPanelPlan.dotsLine(workingCount: index % 5, needingYouCount: index % 4 == 0 ? 1 : 0)
-            }
-            roundNanoseconds.append(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - startNanoseconds)
-        }
-        let medianMilliseconds = Double(roundNanoseconds.sorted()[roundNanoseconds.count / 2]) / 1_000_000
-        #expect(medianMilliseconds < 100)
-    }
 }

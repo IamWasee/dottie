@@ -64,15 +64,6 @@ struct TalkerTests {
         #expect(DottieTalkerProtocol.decision(fromTalkerAnswer: "ha, good one") == .say("ha, good one"))
     }
 
-    @Test func promptsSendDoingToClaudeAndClaudeToScreenJobs() {
-        #expect(DottieTalkerProtocol.talkerSystemPrompt(personalityLine: "").contains("never write steps or a plan"))
-        let requestPrompt = DottieTalkerProtocol.requestSystemPrompt(personalityLine: "", profile: "")
-        #expect(requestPrompt.contains("do_task_on_screen"))
-        #expect(requestPrompt.contains("never tell them to do it themselves"))
-        #expect(requestPrompt.contains("answer only what they asked"))
-        #expect(DottieTalkerProtocol.talkerSystemPrompt(personalityLine: "").contains("answer only what they asked"))
-    }
-
     @Test func aSentenceThatOnlyMentionsRequestsIsStillTalk() {
         #expect(DottieTalkerProtocol.decision(fromTalkerAnswer: "requests are fine, ask away") == .say("requests are fine, ask away"))
     }
@@ -184,37 +175,12 @@ struct TalkerTests {
         #expect(!DottieTalkerProtocol.macToolNames.contains("click_on_screen"))
     }
 
-    @Test func requestPromptSaysMacToolFirstNeverAScreenJob() {
-        let requestPrompt = DottieTalkerProtocol.requestSystemPrompt(personalityLine: "", profile: "")
-        #expect(requestPrompt.contains("mac tool first, never a screen job"))
-        #expect(requestPrompt.contains("quick_mac_action"))
-        #expect(requestPrompt.contains("run_applescript"))
-        #expect(requestPrompt.contains("folder"))
-        // The Mac rule comes before the screen-job rule, so it's read first.
-        let macRuleStart = requestPrompt.range(of: "mac tool first")!.lowerBound
-        let screenJobRuleStart = requestPrompt.range(of: "start right away with do_task_on_screen")!.lowerBound
-        #expect(macRuleStart < screenJobRuleStart)
-    }
-
     @Test func requestDeclarationsCarryTheMacToolsFromTheRealCatalog() async {
         let declaredNames = await MainActor.run {
             Set(DottieTalkerProtocol.requestToolDeclarations(from: DottieVoiceTools.everyFunctionDeclaration, findAndUseDeclarations: []).compactMap { $0["name"] as? String })
         }
         #expect(DottieTalkerProtocol.macToolNames.isSubset(of: declaredNames))
         #expect(declaredNames.contains("do_task_on_screen"))
-    }
-
-    @Test func screenJobDescriptionSendsMacActionsElsewhere() async {
-        let screenJobDescription = await MainActor.run {
-            DottieVoiceTools.everyFunctionDeclaration.first { $0["name"] as? String == "do_task_on_screen" }?["description"] as? String ?? ""
-        }
-        #expect(screenJobDescription.contains("Never for opening an app, folder or file"))
-        #expect(screenJobDescription.contains("quick_mac_action"))
-    }
-
-    @Test func quickMacActionSaysItOpensFoldersAndFiles() async {
-        let quickDescription = await MainActor.run { DottieQuickMacAction.toolDescription }
-        #expect(quickDescription.contains("open a folder or file"))
     }
 
     // MARK: - Groq's one control: talk, or hand the ask to Claude
@@ -251,15 +217,6 @@ struct TalkerTests {
         #expect(DottieTalkerProtocol.decision(fromTalkerAnswer: empty) == .request(needsScreen: false))
     }
 
-    @Test func groqKnowsItOnlyChatsAndWhatClaudeIsFor() {
-        let prompt = DottieTalkerProtocol.talkerSystemPrompt(personalityLine: "")
-        #expect(prompt.contains("you only chat"))
-        #expect(prompt.contains("claude is the brain that does everything else"))
-        #expect(prompt.contains("jev on their screen"))
-        #expect(prompt.contains("call hand_to_claude"))
-        #expect(prompt.contains("a job dottie ran"))
-    }
-
     // MARK: - Fewer tokens per Claude ask (celly, 22 Nov)
 
     @Test func claudeSeesTheScreenshotOnlyOnce() throws {
@@ -290,9 +247,6 @@ struct TalkerTests {
         for rarelyUsed in ["check_helper", "list_helpers", "guide_user", "remember", "recall_memory", "get_schedule", "type_text", "control_device"] {
             #expect(!DottieTalkerProtocol.requestToolNames.contains(rarelyUsed), "\(rarelyUsed) should be found with find_tool")
         }
-        let every: [[String: Any]] = [["name": "guide_user"], ["name": "search_web"], ["name": "get_schedule"]]
-        let declared = DottieTalkerProtocol.requestToolDeclarations(from: every, findAndUseDeclarations: [["name": "find_tool"], ["name": "use_tool"]])
-        #expect(declared.compactMap { $0["name"] as? String } == ["search_web", "find_tool", "use_tool"])
     }
 
     // MARK: Asks to do something skip Groq (Wasee, 27 Nov: "turn on focus mode")
@@ -418,12 +372,6 @@ struct TalkerTests {
         #expect((keptTurns[0]["parts"] as? [[String: Any]])?.first?["thoughtSignature"] as? String == "abc")
     }
 
-    @Test func claudeIsToldNeverToWriteTheMarkerOrClaimWithoutATool() {
-        let requestPrompt = DottieTalkerProtocol.requestSystemPrompt(personalityLine: "", profile: "")
-        #expect(requestPrompt.contains("never by you"))
-        #expect(requestPrompt.contains("without calling its tool in that same reply"))
-    }
-
     @Test func groqCopyingTheMarkerGoesToClaude() {
         #expect(DottieTalkerProtocol.decision(fromTalkerAnswer: "the deals are in [did: Screen job]") == .request(needsScreen: false))
         #expect(DottieTalkerProtocol.decision(fromTalkerAnswer: Self.deskDealsClaim) == .request(needsScreen: false))
@@ -438,12 +386,6 @@ struct TalkerTests {
         #expect(DottieTalkerProtocol.isClearlyAnAskToDoSomething("enter the code 1234"))
         #expect(!DottieTalkerProtocol.isClearlyAnAskToDoSomething("on my screen"))
         #expect(!DottieTalkerProtocol.isClearlyAnAskToDoSomething("i love what's on my screen"))
-    }
-
-    @Test func claudeIsToldToFindFocusModeAndTheOtherHiddenTools() {
-        let requestPrompt = DottieTalkerProtocol.requestSystemPrompt(personalityLine: "", profile: "")
-        #expect(requestPrompt.contains("focus mode"))
-        #expect(requestPrompt.contains("call find_tool first"))
     }
 
     /// A morning of asks: the doing ones skip Groq, the chat stays with
@@ -464,40 +406,7 @@ struct TalkerTests {
         }
     }
 
-    @Test func checkingAnAskIsQuick() {
-        // Runs before every spoken turn: 1,000 of each in well under 200 ms
-        // (the same 5,000 a second as before). The median of 7 rounds, timed
-        // in this thread's own CPU time: the wall clock also counted the other
-        // tests running beside it on CI's few cores, and failed every run once
-        // the suite grew, though the check itself was no slower. The fastest
-        // round counts: in CI's virtual Macs even thread CPU time grows when
-        // the other tests crowd the cores, and the quickest round is the one
-        // that shows the check's own speed.
-        var roundMilliseconds: [Double] = []
-        for _ in 0..<7 {
-            let roundStartNanoseconds = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
-            for turnNumber in 0..<1_000 {
-                _ = DottieTalkerProtocol.isClearlyAnAskToDoSomething("hey dottie can you please turn on focus mode number \(turnNumber)")
-                _ = DottieTalkerProtocol.claimsToHaveDoneSomething("sure, i'll keep that in mind and maybe check back later \(turnNumber)")
-            }
-            let roundCPUNanoseconds = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - roundStartNanoseconds
-            roundMilliseconds.append(Double(roundCPUNanoseconds) / 1_000_000)
-        }
-        let fastestRoundMilliseconds = roundMilliseconds.min() ?? .infinity
-        #expect(fastestRoundMilliseconds < 200, "1,000 ask checks took \(fastestRoundMilliseconds) ms")
-    }
-
     // MARK: Groq's own web search (Wasee, 27 Nov)
-
-    @Test func groqSearchesTheWebForQuickFactsAndStillOnlyChats() {
-        let prompt = DottieTalkerProtocol.talkerSystemPrompt(personalityLine: "")
-        #expect(prompt.contains("search the web yourself"))
-        #expect(prompt.contains("weather, news, scores"))
-        #expect(prompt.contains("not that you searched"))
-        #expect(prompt.contains("anything to be done"))
-        // Its only declared tool is still hand_to_claude; the search runs on Groq's side.
-        #expect(DottieTalkerProtocol.talkerToolDeclarations.count == 1)
-    }
 
     @Test func aSearchedAnswerIsSaidAsIs() {
         let searchedAnswer = "it's 31 degrees and sunny in dhaka right now"

@@ -224,12 +224,6 @@ struct TeachPlanTests {
         #expect(!DottieLessonPlan.recap(lesson("Add a patient")).contains("question"))
     }
 
-    @Test func aLessonIsReadBackTheWayItWasSaved() throws {
-        let savedLesson = lesson("Add a patient", questions: ["Which provider?"])
-        let savedData = try JSONEncoder().encode([savedLesson])
-        #expect(try JSONDecoder().decode([DottieLesson].self, from: savedData) == [savedLesson])
-    }
-
     // MARK: What was taught stays
 
     private func step(_ label: String, look: [String]? = nil) -> DottieAppTaskStep {

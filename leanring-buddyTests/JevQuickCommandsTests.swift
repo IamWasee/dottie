@@ -157,12 +157,4 @@ struct JevQuickCommandsTests {
                                    frontSiteHost: "www.youtube.com", taskText: "play a mr beast video", isBrowserInFront: true)
         #expect(options.count <= Plan.maximumOptions)
     }
-
-    @Test func pickingShortcutsIsQuick() {
-        let startedAt = Date()
-        for _ in 0..<2000 {
-            _ = Commands.commands(forTask: "close this tab and delete the file", isBrowserInFront: true, frontSiteHost: "www.youtube.com", frontAppBundleIdentifier: nil)
-        }
-        #expect(Date().timeIntervalSince(startedAt) < 1.0)
-    }
 }

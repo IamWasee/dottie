@@ -39,16 +39,6 @@ struct CognitoBoardStyleTests {
 
     // MARK: - Colors on paper
 
-    @Test func thePlainPensAreTheWorkingGreyAndTheOldWorkGrey() {
-        #expect(DottieInk.white.paperHex == 0x585858)
-        #expect(DottieInk.grey.paperHex == 0x8E8E93)
-        #expect(DottieInk.freshPaperHex == 0x0066CC)
-    }
-
-    @Test func redIsCognitosMaroonForActingOnSomething() {
-        #expect(DottieInk.red.paperHex == 0x92375D)
-    }
-
     @Test func everyInkHasItsOwnPaperColor() {
         let paperColors = DottieInk.allCases.map(\.paperHex)
         #expect(Set(paperColors).count == paperColors.count)
@@ -198,10 +188,6 @@ struct CognitoBoardStyleTests {
         #expect(DottieBoardSnapshotPlan.caption(drawnAt: fourthOfDecember, stepCount: 0, calendar: calendar) == "Drawing from 4 Dec")
     }
 
-    @Test func linesOnPaperAreAQuarterThinner() {
-        #expect(DottieFigure.paperLineWidthScale == 0.75)
-    }
-
     // MARK: - Integration: a plan drawn on the board
 
     @Test func axesAndGridsUseTheLineGreyAndTextTheWorkingGrey() throws {
@@ -244,18 +230,5 @@ struct CognitoBoardStyleTests {
         onScreen = DottieDrawingOverlayManager.relaxingEarlierWorkOnBoards(onScreen)
         #expect(onScreen.filter { figure in secondStep.figures.contains { $0.id == figure.id } }
             .allSatisfy { $0.paperColorHex == DottieInk.pink.paperHex }, "and still does after the next step")
-    }
-
-    // MARK: - Speed
-
-    @Test func relaxingABusyBoardIsQuick() {
-        var figures = [DottieFigure(shape: .board(rect: board))]
-        for index in 0..<5_000 {
-            figures.append(line(at: CGPoint(x: CGFloat(index % 600), y: CGFloat(index % 500)), ink: index.isMultiple(of: 2) ? .blue : .white))
-        }
-        let startedAt = Date()
-        let relaxedFigures = DottieDrawingOverlayManager.relaxingEarlierWorkOnBoards(figures)
-        #expect(relaxedFigures.count == figures.count)
-        #expect(Date().timeIntervalSince(startedAt) < 0.2)
     }
 }

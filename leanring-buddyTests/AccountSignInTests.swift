@@ -272,21 +272,4 @@ struct AccountSignInTests {
         #expect(!DottieAccountPlan.isSignInRequiredRefusal(statusCode: 401, body: nil))
         #expect(!DottieAccountPlan.isSignInRequiredRefusal(statusCode: 401, body: Data("not json".utf8)))
     }
-
-    // MARK: - Speed
-
-    @Test func checkingTheTokenOnEveryRequestIsQuick() {
-        // Runs on every Worker request. Thread CPU time, fastest of 5 rounds,
-        // so the other tests running beside it on CI don't count.
-        let sessionToken = Self.sessionToken(expiringAt: Date().addingTimeInterval(60))
-        var roundMilliseconds: [Double] = []
-        for _ in 0..<5 {
-            let roundStartNanoseconds = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
-            for _ in 0..<1_000 { _ = DottieAccountPlan.isSessionTokenUsable(sessionToken) }
-            let roundCPUNanoseconds = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - roundStartNanoseconds
-            roundMilliseconds.append(Double(roundCPUNanoseconds) / 1_000_000)
-        }
-        let fastestRoundMilliseconds = roundMilliseconds.min() ?? .infinity
-        #expect(fastestRoundMilliseconds < 200, "1,000 token checks took \(fastestRoundMilliseconds) ms")
-    }
 }

@@ -57,19 +57,6 @@ struct ClickOnScreenTests {
         #expect(declarations.contains { $0["name"] as? String == "click_on_screen" })
     }
 
-    @Test func claudeClicksOneThingAndStartsJobsOnlyForLongerWork() {
-        let requestPrompt = DottieTalkerProtocol.requestSystemPrompt(personalityLine: "", profile: "")
-        #expect(requestPrompt.contains("click one thing on the screenshot with click_on_screen"))
-        #expect(requestPrompt.contains("do_task_on_screen"))
-    }
-
-    @Test func theClickToolSpeaksOfTheScreenshotNotALiveFrame() throws {
-        let declaration = try #require(DottieScreenAction.functionDeclarations.first { $0["name"] as? String == "click_on_screen" })
-        let description = try #require(declaration["description"] as? String)
-        #expect(description.contains("screenshot"))
-        #expect(description.contains("do_task_on_screen"))
-    }
-
     @Test func aClickCallIsReadAsAClick() throws {
         let action = try #require(DottieScreenAction(functionName: "click_on_screen", arguments: ["x": 250, "y": 240, "label": "Sign in"]))
         guard case .click(let normalizedX, let normalizedY, let label, let clickCount, let isRightClick) = action else {

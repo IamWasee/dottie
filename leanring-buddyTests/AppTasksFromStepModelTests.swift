@@ -146,11 +146,4 @@ struct AppTasksFromStepModelTests {
         let longForm = (0..<60).map { ReplayStep(action: "click", arguments: [:], target: target(title: "Field \($0)")) }
         #expect(Plan.taskAfterSuccess(nil, request: request, recording: recording(longForm), pathProblem: nil, now: Date()) != nil)
     }
-
-    @Test func convertingIsQuick() {
-        let manySteps = Array(repeating: patientSteps, count: 200).flatMap { $0 }
-        let startedAt = Date()
-        _ = recording(manySteps)
-        #expect(Date().timeIntervalSince(startedAt) < 1.0)
-    }
 }

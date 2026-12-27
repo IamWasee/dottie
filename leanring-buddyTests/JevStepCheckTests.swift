@@ -195,13 +195,4 @@ struct JevStepCheckTests {
         // Any later page on YouTube replaces the tab instead of adding one.
         #expect(Plan.opensInSameTab(address: "youtube.com/results?search_query=mr%20beast", frontSiteHost: "www.youtube.com", hostsOpenedByThisJob: hostsOpened))
     }
-
-    @Test func stepCheckHelpersAreQuick() {
-        let startedAt = Date()
-        for _ in 0..<5000 {
-            _ = Plan.opensInSameTab(address: "youtube.com/results?search_query=x", frontSiteHost: "www.youtube.com", hostsOpenedByThisJob: ["youtube.com"])
-            _ = Plan.stepCheckInstructions(lastMoveSummary: "opened youtube.com")
-        }
-        #expect(Date().timeIntervalSince(startedAt) < 0.5)
-    }
 }

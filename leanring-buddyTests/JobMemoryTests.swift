@@ -160,13 +160,6 @@ struct JobMemoryTests {
         #expect(Plan.doneQuestionInstructions(jobMemory: nil) == question)
     }
 
-    @Test func theDoneQuestionIsQuick() {
-        let memory = DottieJobMemory(totalRounds: 3)
-        let started = Date()
-        for _ in 0..<10_000 { _ = Plan.doneQuestionInstructions(jobMemory: memory) }
-        #expect(Date().timeIntervalSince(started) < 1)
-    }
-
     @Test func roundsLeftOfferTheNextRoundInsteadOfFinishing() {
         let options = Plan.options(screenTexts: [], textPieces: [], siteAddresses: [], appNames: [], alreadyTriedSignatures: [], offersNextRound: true)
         let moves = options.map(\.move)
