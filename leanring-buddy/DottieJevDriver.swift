@@ -134,7 +134,16 @@ enum DottieJevDriverPlan {
             }
         }
 
-        /// Where on the screen (0-1) the move acts, for moves aimed at one
+        /// What a click, double-click or right-click was on; nil for any other move.
+        var clickedLabel: String? {
+            switch self {
+            case .click(let label, _, _), .clickControl(let label, _, _, _),
+                 .doubleClick(let label, _, _), .rightClick(let label, _, _): return label
+            default: return nil
+            }
+        }
+
+        /// Where on the screen (0-1000) the move acts, for moves aimed at one
         /// spot: checked again right before acting, in case the page moved.
         var aimedPoint: (centerX: Double, centerY: Double)? {
             switch self {
@@ -931,6 +940,11 @@ enum DottieJevDriverPlan {
         ScreenText(text: text, centerX: Double(visionBox.midX) * 1000, centerY: (1 - Double(visionBox.midY)) * 1000)
     }
 
+    /// Whether performClick's words say the click (or opening the item) was made.
+    static func clickWasMade(_ performClickResult: String) -> Bool {
+        performClickResult.hasPrefix("clicked ") || performClickResult.hasPrefix("opened ")
+    }
+
     /// Two 32×18 gray thumbnails show the same screen.
     static func isSameScreen(_ first: [UInt8], _ second: [UInt8]) -> Bool {
         guard first.count == second.count, !first.isEmpty else { return false }
@@ -993,7 +1007,8 @@ enum DottieJevDriver {
     /// cursor and sites open the way the rest of the job does.
     struct Actions {
         let progress: @MainActor (_ stepNumber: Int, _ line: String) -> Void
-        let click: @MainActor (_ point: CGPoint, _ label: String, _ clickCount: Int, _ isRightClick: Bool, _ screen: DottieDisplayCapture.Screenshot, _ stepNumber: Int) async -> Void
+        /// Returns whether the click was made (the user can say no to a risky one).
+        let click: @MainActor (_ point: CGPoint, _ label: String, _ clickCount: Int, _ isRightClick: Bool, _ screen: DottieDisplayCapture.Screenshot, _ stepNumber: Int) async -> Bool
         /// Points the mouse at something without clicking; the pointer stays there.
         let hover: @MainActor (_ point: CGPoint, _ label: String, _ screen: DottieDisplayCapture.Screenshot, _ stepNumber: Int) async -> Void
         /// `inSameTab`: replace the tab in front instead of opening another.
@@ -1043,7 +1058,7 @@ enum DottieJevDriver {
         var describedSpotTries: [String: Int] = [:]
         // "Open TLauncher first": opened right away, with no model picking it.
         var nameToOpenNow = startMemory.totalMovesNoted == 0
-            ? DottieNamedItemOpener.openableName(DottieNamedItemPlan.firstThingToOpen(in: taskText)) : nil
+            ? await DottieNamedItemOpener.openableNameAnywhere(DottieNamedItemPlan.firstThingToOpen(in: taskText), requestText: taskText) : nil
         // App memory, looked up once as the job started (the memory trial can
         // turn it off): a saved task's steps are done again one by one while
         // they fit the screen, and its notes go to Jev and the advisor.
@@ -1100,6 +1115,8 @@ enum DottieJevDriver {
         let appNames = appNamesNamed(in: taskText)
         var movesSoFar: [String] = startMemory.allMoves
         var triedSignaturesByScreen: [[UInt8]: Set<String>] = [:]
+        // The look before this one, to compare the spot that was clicked.
+        var lastLookImage: CGImage?
         var previousScreenThumbnail: [UInt8]?
         var lastMoveSignature: String?
         var movesWithoutChange = 0
@@ -1203,6 +1220,17 @@ enum DottieJevDriver {
             case .typeIntoField(_, _, _, let typedText, _), .typeText(let typedText, _): typedOnThisPage.append(typedText)
             default: break
             }
+        }
+
+        /// A move that never happened: said so in the memory, and struck off
+        /// for this round. It used to be noted as done, so Jev and Claude both
+        /// went on from "clicked X" when nothing was clicked (Wasee, 27 Dec).
+        func noteNotDone(_ move: DottieJevDriverPlan.Move) {
+            let note = "tried this but it did NOT happen: \(move.summary)"
+            movesSoFar.append(note)
+            jobMemory.noteMove(note)
+            failedSignaturesThisRound.insert(move.signature)
+            DottieLog.notice("🎯 A move Jev picked didn't happen; trying another way")
         }
 
         /// A move made on the page `context` shows, kept as a step of the
@@ -1494,21 +1522,40 @@ enum DottieJevDriver {
             let screenThumbnail = thumbnail(of: screen.image)
             // Exploring: a move that left the screen as it was is struck
             // off for that screen, so Jev's next best pick gets its turn.
-            let screenLooksTheSame = previousScreenThumbnail.map { DottieJevDriverPlan.isSameScreen($0, screenThumbnail) } ?? false
+            var screenLooksTheSame = previousScreenThumbnail.map { DottieJevDriverPlan.isSameScreen($0, screenThumbnail) } ?? false
+            // Selecting a file or ticking a box hardly changes the whole
+            // screen: the spot that was clicked is looked at closely too.
+            if screenLooksTheSame, let lastMove, lastMove.clickedLabel != nil, let clickedPoint = lastMove.aimedPoint, let lastLookImage {
+                screenLooksTheSame = !DottieScreenSettle.targetRegionChanged(
+                    pickedOn: regionThumbnail(of: lastLookImage, centerX: clickedPoint.centerX, centerY: clickedPoint.centerY),
+                    now: regionThumbnail(of: screen.image, centerX: clickedPoint.centerX, centerY: clickedPoint.centerY)
+                )
+            }
+            lastLookImage = screen.image
             // Clicking into a text box barely changes the screen (a caret),
             // but it worked: it isn't struck off, dropped from the recording
             // or remembered as a miss (the speed review, 28 Nov: round 1
             // taught memory that its own good field clicks were wrong).
             let lastMoveWasAClick: Bool
             switch lastMove {
-            case .some(.click), .some(.clickControl), .some(.doubleClick): lastMoveWasAClick = true
+            case .some(.click), .some(.clickControl), .some(.doubleClick), .some(.rightClick): lastMoveWasAClick = true
             default: lastMoveWasAClick = false
             }
             let lastClickFocusedATextBox = screenLooksTheSame && lastMoveWasAClick && DottieScreenActionPerformer.isTextFieldFocused
             let lastMoveChangedNothing = screenLooksTheSame && !lastClickFocusedATextBox
             if lastMoveChangedNothing && lastMoveWasAClick {
                 // A click sent to the app without the pointer that did nothing: that app gets the real pointer.
-                DottieBackgroundInput.noteLastMoveChangedNothing()
+                let missedWithoutThePointer = DottieBackgroundInput.noteLastMoveChangedNothing()
+                // The same click once more with the real pointer, before it's
+                // struck off: the first may never have reached the app.
+                if missedWithoutThePointer, let lastMove, let clickedLabel = lastMove.clickedLabel,
+                   DottieBackgroundInputPlan.mayClickAgainWithRealPointer(label: clickedLabel) {
+                    DottieLog.notice("🖱️ That click did nothing; doing it once more with the real pointer")
+                    await perform(lastMove, screen: screen, stepNumber: stepNumber, taskText: taskText, movesSoFar: movesSoFar, actions: actions,
+                                  frontSiteHost: nil, hostsOpenedByThisJob: hostsOpenedByThisJob)
+                    await waitForScreenToSettle(opensSomethingNew: false)
+                    continue
+                }
             }
             // A key press can work without changing the screen (copy); any
             // other move that changed nothing isn't a step of the task, and a
@@ -1568,11 +1615,15 @@ enum DottieJevDriver {
                 nameToOpenNow = nil
                 let openMove = DottieJevDriverPlan.Move.openApp(name: nameToOpen)
                 DottieLog.notice("📂 Opening what the user said to open first")
-                await perform(openMove, screen: screen, stepNumber: stepNumber, taskText: taskText, movesSoFar: movesSoFar, actions: actions,
-                              frontSiteHost: nil, hostsOpenedByThisJob: hostsOpenedByThisJob)
+                let didOpen = await perform(openMove, screen: screen, stepNumber: stepNumber, taskText: taskText, movesSoFar: movesSoFar, actions: actions,
+                                            frontSiteHost: nil, hostsOpenedByThisJob: hostsOpenedByThisJob)
                 openedSignaturesThisRound.insert(openMove.signature)
-                noteDone(openMove)
-                record(openMove, context: DottieReplayContext.current())
+                if didOpen {
+                    noteDone(openMove)
+                    record(openMove, context: DottieReplayContext.current())
+                } else {
+                    noteNotDone(openMove)
+                }
                 lastMove = openMove
                 previousScreenThumbnail = nil
                 lastMoveSignature = nil
@@ -2169,8 +2220,16 @@ enum DottieJevDriver {
                     continue
                 }
                 staleMovesDroppedInARow = 0
-                await perform(move, screen: screen, stepNumber: stepNumber, taskText: taskText, movesSoFar: movesSoFar, actions: actions,
-                              frontSiteHost: frontSiteHost, hostsOpenedByThisJob: hostsOpenedByThisJob)
+                let didMove = await perform(move, screen: screen, stepNumber: stepNumber, taskText: taskText, movesSoFar: movesSoFar, actions: actions,
+                                            frontSiteHost: frontSiteHost, hostsOpenedByThisJob: hostsOpenedByThisJob)
+                guard didMove else {
+                    noteNotDone(move)
+                    previousScreenThumbnail = nil
+                    lastMoveSignature = nil
+                    lastMove = nil
+                    clickWaitingForResult = nil
+                    continue
+                }
                 if DottieJevDriverPlan.opensOnlyOnce(move) {
                     openedSignaturesThisRound.insert(move.signature)
                 }
@@ -2235,7 +2294,7 @@ enum DottieJevDriver {
         let normalizedBox = jevBox.normalizedBox
         let middlePoint = screen.globalPoint(normalizedX: (normalizedBox.xmin + normalizedBox.xmax) / 2,
                                              normalizedY: (normalizedBox.ymin + normalizedBox.ymax) / 2)
-        await actions.click(middlePoint, description, 1, false, screen, stepNumber)
+        guard await actions.click(middlePoint, description, 1, false, screen, stepNumber) else { return false }
         if let typeText, !typeText.isEmpty {
             try? await Task.sleep(nanoseconds: 250_000_000)
             actions.progress(stepNumber, "typing \"\(typeText.prefix(40))\"")
@@ -2375,9 +2434,11 @@ enum DottieJevDriver {
         return DottieScreenSettle.targetRegionChanged(pickedOn: pickedRegion, now: nowRegion)
     }
 
-    /// The square around a point (0-1 of the image), shrunk to a small grey picture.
-    private static func regionThumbnail(of image: CGImage, centerX: Double, centerY: Double) -> [UInt8] {
-        let region = DottieScreenSettle.targetRegion(centerX: centerX, centerY: centerY, imageWidth: image.width, imageHeight: image.height)
+    /// The square around a point (0-1000 of the image, like every move's
+    /// point), shrunk to a small grey picture. The point used to be passed on
+    /// as 0-1, so the bottom right corner was compared for every click.
+    static func regionThumbnail(of image: CGImage, centerX: Double, centerY: Double) -> [UInt8] {
+        let region = DottieScreenSettle.targetRegion(centerX: centerX / 1000, centerY: centerY / 1000, imageWidth: image.width, imageHeight: image.height)
         guard region.width > 0, let croppedImage = image.cropping(to: region) else { return [] }
         let side = DottieScreenSettle.targetRegionSide
         var pixels = [UInt8](repeating: 0, count: side * side)
@@ -2408,8 +2469,11 @@ enum DottieJevDriver {
         return await DottieTypingCheck.type(boxToFill.box.value, selectsAllFirst: holdsSomething) != .didNotLand
     }
 
+    /// Does a move. Returns false when it never happened (no icon found, the
+    /// user said no, nothing to open), so it isn't told on as done.
+    @discardableResult
     private static func perform(_ move: DottieJevDriverPlan.Move, screen: DottieDisplayCapture.Screenshot, stepNumber: Int, taskText: String, movesSoFar: [String], actions: Actions,
-                                frontSiteHost: String?, hostsOpenedByThisJob: Set<String>) async {
+                                frontSiteHost: String?, hostsOpenedByThisJob: Set<String>) async -> Bool {
         /// An OCR text's middle, moved onto the real control under it.
         func snappedPoint(centerX: Double, centerY: Double) -> CGPoint {
             let roughPoint = screen.globalPoint(normalizedX: centerX, normalizedY: centerY)
@@ -2418,25 +2482,25 @@ enum DottieJevDriver {
         }
         // The user is using the mouse or keyboard: the move waits for them.
         await DottieUserTakeover.shared.waitWhileUserIsBusy { stepText in actions.progress(stepNumber, stepText) }
-        if Task.isCancelled { return }
+        if Task.isCancelled { return false }
         switch move {
         case .click(let label, let centerX, let centerY):
-            await actions.click(snappedPoint(centerX: centerX, centerY: centerY), label, 1, false, screen, stepNumber)
+            return await actions.click(snappedPoint(centerX: centerX, centerY: centerY), label, 1, false, screen, stepNumber)
         case .clickControl(let label, _, let centerX, let centerY):
             // Accessibility gave the control's own frame: already exact.
-            await actions.click(screen.globalPoint(normalizedX: centerX, normalizedY: centerY), label, 1, false, screen, stepNumber)
+            return await actions.click(screen.globalPoint(normalizedX: centerX, normalizedY: centerY), label, 1, false, screen, stepNumber)
         case .clickUnlabeled:
             actions.progress(stepNumber, "finding the icon to click")
             let target = "the icon, picture or button to click next so that this gets done: \(taskText.prefix(200))"
             let context = movesSoFar.isEmpty ? nil : "Done so far: " + movesSoFar.suffix(6).joined(separator: "; ")
-            guard let jevBox = await DottieJev.findPreciseBox(target: target, userContext: context, on: screen) else { return }
+            guard let jevBox = await DottieJev.findPreciseBox(target: target, userContext: context, on: screen) else { return false }
             let normalizedBox = jevBox.normalizedBox
             let middlePoint = screen.globalPoint(normalizedX: (normalizedBox.xmin + normalizedBox.xmax) / 2, normalizedY: (normalizedBox.ymin + normalizedBox.ymax) / 2)
-            await actions.click(middlePoint, "the icon", 1, false, screen, stepNumber)
+            return await actions.click(middlePoint, "the icon", 1, false, screen, stepNumber)
         case .doubleClick(let label, let centerX, let centerY):
-            await actions.click(snappedPoint(centerX: centerX, centerY: centerY), label, 2, false, screen, stepNumber)
+            return await actions.click(snappedPoint(centerX: centerX, centerY: centerY), label, 2, false, screen, stepNumber)
         case .rightClick(let label, let centerX, let centerY):
-            await actions.click(snappedPoint(centerX: centerX, centerY: centerY), label, 1, true, screen, stepNumber)
+            return await actions.click(snappedPoint(centerX: centerX, centerY: centerY), label, 1, true, screen, stepNumber)
         case .hover(let label, let centerX, let centerY):
             await actions.hover(snappedPoint(centerX: centerX, centerY: centerY), label, screen, stepNumber)
         case .drag(let fromLabel, let fromX, let fromY, let toLabel, let toX, let toY):
@@ -2444,7 +2508,7 @@ enum DottieJevDriver {
             await DottieScreenActionPerformer.drag(from: snappedPoint(centerX: fromX, centerY: fromY), to: screen.globalPoint(normalizedX: toX, normalizedY: toY))
         case .pressKeys(let keys, _):
             // Quitting, closing or deleting waits a few seconds with Cancel in the notch.
-            guard await DottieRiskyCountdown.shared.allowRiskyKeys(keys) else { return }
+            guard await DottieRiskyCountdown.shared.allowRiskyKeys(keys) else { return false }
             actions.progress(stepNumber, "pressing \(keys)")
             // "g then i": keys pressed one after another (a user's own shortcut).
             let keyPresses = DottieUserShortcutPlan.keyPresses(in: keys)
@@ -2458,7 +2522,7 @@ enum DottieJevDriver {
             DottieScreenActionPerformer.scroll(direction: direction, amount: 5, at: screen.globalPoint(normalizedX: 500, normalizedY: 550))
         case .quickMacAction(let text):
             actions.progress(stepNumber, "doing it on the Mac")
-            _ = await DottieQuickMacAction.perform(arguments: ["action": text])
+            return await DottieQuickMacAction.perform(arguments: ["action": text]).hasPrefix("done")
         case .recallAppMemory, .finishedRound:
             break
         case .holdMouseDown(let label, let centerX, let centerY):
@@ -2471,9 +2535,9 @@ enum DottieJevDriver {
             actions.progress(stepNumber, "letting go on \(label)")
             await DottieMouseHold.release(at: screen.globalPoint(normalizedX: centerX, normalizedY: centerY))
         case .typeIntoField(let fieldLabel, let centerX, let centerY, let text, let pressesReturn):
-            await actions.click(screen.globalPoint(normalizedX: centerX, normalizedY: centerY), fieldLabel, 1, false, screen, stepNumber)
+            guard await actions.click(screen.globalPoint(normalizedX: centerX, normalizedY: centerY), fieldLabel, 1, false, screen, stepNumber) else { return false }
             try? await Task.sleep(nanoseconds: 250_000_000)
-            if DottieScreenActionPerformer.isFocusedFieldSecure { return }
+            if DottieScreenActionPerformer.isFocusedFieldSecure { return false }
             actions.progress(stepNumber, "typing \"\(text.prefix(40))\"")
             let typing = await DottieTypingCheck.type(text)
             if pressesReturn, typing != .didNotLand {
@@ -2506,11 +2570,12 @@ enum DottieJevDriver {
             await actions.openSite(searchAddress, stepNumber, inSameTab)
         case .openApp(let name):
             actions.progress(stepNumber, "opening \(name)")
-            _ = await DottieScreenTaskRunner.openApplication(named: name)
+            guard await DottieScreenTaskRunner.openApplication(named: name) else { return false }
             try? await Task.sleep(nanoseconds: 800_000_000)
         case .finished, .noneFits:
             break
         }
+        return true
     }
 
     /// Apps the request names, plus the user's browser, so "open youtube"

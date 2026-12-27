@@ -468,6 +468,11 @@ enum DottieInstantCommands {
         "youtube music": "https://music.youtube.com", "tiktok": "https://www.tiktok.com", "discord": "https://discord.com/app"
     ]
 
+    /// File endings that no web address has (.app, .zip and .mov ones exist).
+    private static let fileOnlyExtensions: Set<String> = [
+        "jar", "command", "dmg", "pdf", "txt", "csv", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "png", "jpg", "jpeg", "gif", "mp3"
+    ]
+
     /// "youtube.com", "youtube dot com", "docs.google.com/x" as a web
     /// address, or nil when it doesn't look like one.
     private static func websiteURL(fromSpokenAddress spokenAddress: String) -> URL? {
@@ -477,6 +482,8 @@ enum DottieInstantCommands {
         guard !writtenAddress.contains(" "),
               writtenAddress.range(of: #"^(?:https?://)?[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}(?:/\S*)?$"#, options: .regularExpression) != nil
         else { return nil }
+        // "tlauncher.jar" and "report.pdf" are files, not sites (Wasee, 27 Dec).
+        if !writtenAddress.contains("/"), fileOnlyExtensions.contains((writtenAddress as NSString).pathExtension) { return nil }
         return URL(string: writtenAddress.hasPrefix("http") ? writtenAddress : "https://" + writtenAddress)
     }
 

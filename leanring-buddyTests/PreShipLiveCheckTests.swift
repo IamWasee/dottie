@@ -62,6 +62,8 @@ struct PreShipLiveCheckTests {
         EverydayAsk(feature: "mac", words: "open my downloads folder", fittingTools: DottieTalkerProtocol.macToolNames, forbiddenTools: macActionForbiddenTools),
         EverydayAsk(feature: "mac", words: "open notes", fittingTools: DottieTalkerProtocol.macToolNames, forbiddenTools: macActionForbiddenTools),
         EverydayAsk(feature: "mac", words: "open my bull and shit folder", fittingTools: DottieTalkerProtocol.macToolNames, forbiddenTools: macActionForbiddenTools),
+        // Wasee, 27 Dec: she got stuck in the Spotlight window instead of opening it.
+        EverydayAsk(feature: "mac", words: "open the tlauncher.jar file from my computer", fittingTools: DottieTalkerProtocol.macToolNames, forbiddenTools: macActionForbiddenTools),
         EverydayAsk(feature: "mac", words: "pause the music", fittingTools: DottieTalkerProtocol.macToolNames, forbiddenTools: macActionForbiddenTools),
         EverydayAsk(feature: "mac", words: "copy the terminal command that lists files to my clipboard", fittingTools: ["copy_to_clipboard"]),
         // Wasee, 14 Dec: this became a screen job that scrolled for minutes and copied nothing.

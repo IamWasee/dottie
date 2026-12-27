@@ -65,6 +65,11 @@ nonisolated enum DottieBackgroundInputPlan {
         var hasAppUnderSpot = true
         /// A click sent to this app earlier in the job changed nothing.
         var appNeedsRealPointer = false
+        /// A control's own press said it worked in this app but changed nothing.
+        var pressDidNothingInApp = false
+        /// Finder's file names are text boxes to Accessibility, but a click
+        /// on one selects the file; focusing it selects nothing.
+        var isInFinder = false
     }
 
     /// The way to click: the control's press, a text box's focus, a click
@@ -77,12 +82,21 @@ nonisolated enum DottieBackgroundInputPlan {
         if isPlainClick {
             for (levelIndex, role) in situation.rolesFromSpotUpwards.prefix(parentLevelsToCheck + 1).enumerated() {
                 let offersPress = situation.offersPressFromSpotUpwards.indices.contains(levelIndex) && situation.offersPressFromSpotUpwards[levelIndex]
-                if pressableRoles.contains(role), offersPress { return .pressControl }
+                if pressableRoles.contains(role), offersPress {
+                    return situation.pressDidNothingInApp ? .realPointer : .pressControl
+                }
                 // A text box is only the element right under the spot, never a parent.
-                if levelIndex == 0, textBoxRoles.contains(role) { return .focusTextBox }
+                if levelIndex == 0, textBoxRoles.contains(role), !(situation.isInFinder && role == "AXTextField") { return .focusTextBox }
             }
         }
         return situation.appNeedsRealPointer ? .realPointer : .sendToApp
+    }
+
+    /// Whether a click that changed nothing is done once more, now with the
+    /// real pointer. Never a button that could send, pay, save or delete:
+    /// it may have worked without showing it.
+    @MainActor static func mayClickAgainWithRealPointer(label: String) -> Bool {
+        !DottieAwayMode.isRiskyLabel(label) && !DottieScriptRecordCheck.isFinalButton(label)
     }
 
     /// Which level (0 = the element under the spot) holds the control to press, or nil.
@@ -106,8 +120,12 @@ enum DottieBackgroundInput {
     /// Apps (by process id) where a click sent to the app changed nothing
     /// this job, so their clicks use the real pointer for the rest of it.
     private static var processesNeedingRealPointer: Set<pid_t> = []
+    /// Apps where a control's own press said it worked and changed nothing.
+    private static var processesWherePressDoesNothing: Set<pid_t> = []
     /// The app the last sent click went to, if it was sent to the app.
     private static var lastSentClickProcessID: pid_t?
+    /// The app whose control the last click pressed, if it was a press.
+    private static var lastPressProcessID: pid_t?
 
     static var isSettingOn: Bool {
         DottieBackgroundInputPlan.isSettingOn(storedValue: UserDefaults.standard.object(forKey: DottieBackgroundInputPlan.settingKey))
@@ -116,23 +134,38 @@ enum DottieBackgroundInput {
     /// A new job starts with every app trusted again.
     static func beginJob() {
         processesNeedingRealPointer = []
+        processesWherePressDoesNothing = []
         lastSentClickProcessID = nil
+        lastPressProcessID = nil
     }
 
     /// The last move changed nothing on screen. If it was a click sent to
     /// an app, that app gets the real pointer from now on in this job.
-    static func noteLastMoveChangedNothing() {
-        guard let lastSentClickProcessID else { return }
+    /// Returns whether the move was a click made without the pointer, so the
+    /// same click with the real pointer may still work: it used to be struck
+    /// off after the try that never reached the app (Wasee, 27 Dec: "it
+    /// doesn't click when it's saying it's clicking").
+    @discardableResult
+    static func noteLastMoveChangedNothing() -> Bool {
+        if let lastPressProcessID {
+            processesWherePressDoesNothing.insert(lastPressProcessID)
+            self.lastPressProcessID = nil
+            DottieLog.notice("🖱️ Pressing a control changed nothing; using the real pointer for that app's controls for the rest of the job")
+            return true
+        }
+        guard let lastSentClickProcessID else { return false }
         if processesNeedingRealPointer.insert(lastSentClickProcessID).inserted {
             DottieLog.notice("🖱️ A click sent to an app changed nothing; using the real pointer there for the rest of the job")
         }
         self.lastSentClickProcessID = nil
+        return true
     }
 
     /// Clicks at `appKitPoint` without moving the pointer when it can.
     /// Returns false when the caller should click with the real pointer.
     static func click(at appKitPoint: CGPoint, clickCount: Int, isRightClick: Bool) -> Bool {
         lastSentClickProcessID = nil
+        lastPressProcessID = nil
         let quartzPoint = DottieScreenActionPerformer.quartzPoint(fromAppKit: appKitPoint)
         let elementsFromSpotUpwards = elementChain(atQuartzPoint: quartzPoint)
         let processID = elementsFromSpotUpwards.first.flatMap(owningProcessID(of:))
@@ -147,7 +180,9 @@ enum DottieBackgroundInput {
             offersPressFromSpotUpwards: elementsFromSpotUpwards.map(offersPress(_:)),
             isDottiesOwnWindow: processID == ownProcessID,
             hasAppUnderSpot: processID != nil,
-            appNeedsRealPointer: processID.map(processesNeedingRealPointer.contains) ?? false
+            appNeedsRealPointer: processID.map(processesNeedingRealPointer.contains) ?? false,
+            pressDidNothingInApp: processID.map(processesWherePressDoesNothing.contains) ?? false,
+            isInFinder: processID.flatMap { NSRunningApplication(processIdentifier: $0)?.bundleIdentifier } == DottieJevQuickCommands.finderBundleIdentifier
         )
         switch DottieBackgroundInputPlan.way(for: situation) {
         case .pressControl:
@@ -156,6 +191,7 @@ enum DottieBackgroundInput {
                   AXUIElementPerformAction(elementsFromSpotUpwards[pressLevel], kAXPressAction as CFString) == .success else {
                 return sendClick(to: processID, atQuartzPoint: quartzPoint, clickCount: clickCount, isRightClick: isRightClick)
             }
+            lastPressProcessID = processID
             return true
         case .focusTextBox:
             let textBox = elementsFromSpotUpwards[0]
@@ -179,6 +215,7 @@ enum DottieBackgroundInput {
               let processID = owningProcessID(of: element),
               processID != ProcessInfo.processInfo.processIdentifier,
               !processesNeedingRealPointer.contains(processID) else { return false }
+        lastPressProcessID = nil
         let eventSource = CGEventSource(stateID: .hidSystemState)
         for _ in 0..<max(1, steps) {
             let scrollEvent = CGEvent(scrollWheelEvent2Source: eventSource, units: .line, wheelCount: 2,

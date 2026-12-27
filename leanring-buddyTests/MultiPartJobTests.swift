@@ -10,6 +10,7 @@
 //  conversation as a journey.
 //
 
+import CoreGraphics
 import Foundation
 import Testing
 @testable import Dottie
@@ -310,5 +311,122 @@ struct MinecraftJobJourneyTests {
 
         // 7. The plan that said "no downloads" isn't used for the next try.
         #expect(DottieAskedWords.rulesOutWhatWasAsked(narrowedJob, request: minecraftRequest))
+    }
+}
+
+/// Finding and opening things on the Mac, and only calling a move done when
+/// it happened (Wasee, 27 Dec: "it couldn't open a folder", "it doesn't
+/// click when it's saying it's clicking").
+struct OpeningThingsOnTheMacTests {
+    private typealias Plan = DottieNamedItemPlan
+
+    private let foldersOnTheMac: Set<String> = ["/Users/w/Games/tlauncher", "/Users/w/work/Tax Return", "/Users/w/work/old/Tax Return"]
+    private func isFolder(_ path: String) -> Bool { foldersOnTheMac.contains(path) }
+
+    @Test func theJarFolderAskFindsTheJar() {
+        #expect(Plan.bestItem(named: "tlauncher.jar folder", among: ["TLauncher.jar", "notes.txt"]) == "TLauncher.jar")
+        #expect(Plan.firstThingToOpen(in: "open the tlauncher.jar folder from my computer") == "tlauncher.jar")
+    }
+
+    @Test func somethingDeepInTheHomeFolderIsFound() {
+        let paths = ["/Users/w/Games/tlauncher", "/Users/w/Games/old/TLauncher-2.9.jar", "/Users/w/Library/TLauncher.jar"]
+        // What runs goes before a folder, and Library is never opened.
+        #expect(Plan.bestPath(named: "tlauncher", among: paths, isFolder: isFolder) == "/Users/w/Games/old/TLauncher-2.9.jar")
+        #expect(Plan.bestPath(named: "tlauncher", among: [paths[0], paths[2]], isFolder: isFolder) == "/Users/w/Games/tlauncher")
+        #expect(Plan.bestPath(named: "tlauncher", among: ["/Users/w/tlauncher notes.txt"], isFolder: isFolder) == nil)
+        #expect(Plan.bestPath(named: "the", among: paths, isFolder: isFolder) == nil)
+    }
+
+    @Test func theLeastDeepFolderWins() {
+        let paths = ["/Users/w/work/old/Tax Return", "/Users/w/work/Tax Return"]
+        #expect(Plan.searchChoice(named: "my tax return folder", among: paths, isFolder: isFolder) == .open(path: "/Users/w/work/Tax Return"))
+    }
+
+    @Test func oneDocumentWithTheNameIsOpenedAndSeveralAreAskedAbout() {
+        let oneResume = ["/Users/w/a/Resume.pdf", "/Users/w/a/Resume old draft.pdf"]
+        #expect(Plan.searchChoice(named: "my resume", among: oneResume, isFolder: isFolder) == .open(path: "/Users/w/a/Resume.pdf"))
+        let twoResumes = ["/Users/w/a/Resume.pdf", "/Users/w/b/c/Resume.docx"]
+        #expect(Plan.searchChoice(named: "resume", among: twoResumes, isFolder: isFolder) == .pick(paths: twoResumes))
+        #expect(Plan.searchChoice(named: "resume.docx", among: twoResumes, isFolder: isFolder) == .open(path: "/Users/w/b/c/Resume.docx"))
+        #expect(Plan.searchChoice(named: "resume", among: ["/Users/w/a/Resume old draft.pdf"], isFolder: isFolder) == .pick(paths: ["/Users/w/a/Resume old draft.pdf"]))
+        #expect(Plan.searchChoice(named: "resume", among: [], isFolder: isFolder) == .nothingFound)
+    }
+
+    @Test func aNameCantChangeTheSpotlightQuestion() {
+        #expect(Plan.spotlightQuery(for: "my tax return") == #"kMDItemFSName == "*tax*"cd && kMDItemFSName == "*return*"cd"#)
+        #expect(Plan.spotlightQuery(for: #"x" || kMDItemFSName == "*"#)?.contains("||") == false)
+        #expect(Plan.spotlightQuery(for: "my file") == nil)
+    }
+
+    @Test func onlyAnOpenAskIsSearchedFor() {
+        #expect(Plan.onlyThingToOpen(in: "open my tax return.") == "my tax return")
+        #expect(Plan.onlyThingToOpen(in: "open bull and shit folder") == "bull and shit folder")
+        #expect(Plan.onlyThingToOpen(in: "volume 30") == nil)
+    }
+
+    @Test func aSiteNameIsntSearchedForOnTheDisk() {
+        #expect(!Plan.isCalledAFileOrFolder("youtube", in: "open youtube and check my folder"))
+        #expect(Plan.isCalledAFileOrFolder("coffee site", in: "open the coffee site folder and rename the logo"))
+        #expect(Plan.isCalledAFileOrFolder("tlauncher.jar", in: "open tlauncher.jar"))
+    }
+
+    @MainActor @Test func aFileNameIsNotAWebAddress() {
+        for fileAsk in ["open tlauncher.jar", "open report.pdf"] {
+            if case .openWebsite = DottieInstantCommands.parse(fileAsk) { Issue.record("\(fileAsk) became a website") }
+        }
+        guard case .openWebsite = DottieInstantCommands.parse("open kaggle.com") else {
+            Issue.record("a real address is still a website")
+            return
+        }
+    }
+
+    @Test func aDoubleClickLabelNamesTheItemInTheFolder() {
+        let itemNames = [".DS_Store", "mods", "TLauncher-2.895.jar", "Notes.txt", "Notes.pdf", "saves"]
+        #expect(DottieOpenFolderPlan.itemName(labeled: "mods", among: itemNames) == "mods")
+        #expect(DottieOpenFolderPlan.itemName(labeled: "the \u{201C}mods\u{201D} folder", among: itemNames) == "mods")
+        #expect(DottieOpenFolderPlan.itemName(labeled: "the mods folder", among: itemNames) == "mods")
+        #expect(DottieOpenFolderPlan.itemName(labeled: "TLauncher-2.895", among: itemNames) == "TLauncher-2.895.jar")
+        // Cut short by Finder.
+        #expect(DottieOpenFolderPlan.itemName(labeled: "TLaun\u{2026}95.jar", among: itemNames) == "TLauncher-2.895.jar")
+        // Two files fit, or none: the click is made instead.
+        #expect(DottieOpenFolderPlan.itemName(labeled: "Notes", among: itemNames) == nil)
+        #expect(DottieOpenFolderPlan.itemName(labeled: "Downloads", among: itemNames) == nil)
+        #expect(DottieOpenFolderPlan.itemName(labeled: "", among: itemNames) == nil)
+    }
+
+    @MainActor @Test func onlyAClickThatWasMadeCountsAsDone() {
+        #expect(DottieJevDriverPlan.clickWasMade("clicked mods"))
+        #expect(DottieJevDriverPlan.clickWasMade("opened mods"))
+        #expect(!DottieJevDriverPlan.clickWasMade("not clicked: the user didn't say yes. Do nothing else."))
+        #expect(!DottieJevDriverPlan.clickWasMade("stopped"))
+        #expect(!DottieJevDriverPlan.clickWasMade("error: box_2d must be [ymin, xmin, ymax, xmax] from 0 to 1000"))
+    }
+
+    /// A file selected in the middle of the screen: too small to change the
+    /// whole screen's thumbnail, but the spot itself clearly changed.
+    @MainActor @Test func aSmallChangeAtTheClickedSpotIsSeen() throws {
+        let before = try #require(greyPicture(selectedBox: nil))
+        let after = try #require(greyPicture(selectedBox: CGRect(x: 480, y: 280, width: 40, height: 40)))
+        func changed(atX centerX: Double, _ centerY: Double) -> Bool {
+            DottieScreenSettle.targetRegionChanged(
+                pickedOn: DottieJevDriver.regionThumbnail(of: before, centerX: centerX, centerY: centerY),
+                now: DottieJevDriver.regionThumbnail(of: after, centerX: centerX, centerY: centerY)
+            )
+        }
+        #expect(changed(atX: 500, 500))
+        #expect(!changed(atX: 100, 100))
+        #expect(!changed(atX: 990, 990))
+    }
+
+    private func greyPicture(selectedBox: CGRect?) -> CGImage? {
+        guard let context = CGContext(data: nil, width: 1000, height: 600, bitsPerComponent: 8, bytesPerRow: 1000,
+                                      space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return nil }
+        context.setFillColor(gray: 1, alpha: 1)
+        context.fill(CGRect(x: 0, y: 0, width: 1000, height: 600))
+        if let selectedBox {
+            context.setFillColor(gray: 0.2, alpha: 1)
+            context.fill(selectedBox)
+        }
+        return context.makeImage()
     }
 }

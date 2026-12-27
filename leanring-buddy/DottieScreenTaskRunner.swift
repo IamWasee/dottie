@@ -430,7 +430,8 @@ final class DottieScreenTaskRunner {
             let jevActions = DottieJevDriver.Actions(
                 progress: { [weak self] stepNumber, line in self?.onProgress?(stepNumber, line) },
                 click: { [weak self] point, label, clickCount, isRightClick, screen, stepNumber in
-                    _ = await self?.performClick(at: point, label: label, isDoubleClick: clickCount == 2, isRightClick: isRightClick, screen: screen, stepNumber: stepNumber)
+                    guard let result = await self?.performClick(at: point, label: label, isDoubleClick: clickCount == 2, isRightClick: isRightClick, screen: screen, stepNumber: stepNumber) else { return false }
+                    return DottieJevDriverPlan.clickWasMade(result)
                 },
                 hover: { [weak self] point, label, screen, stepNumber in
                     _ = await self?.performHover(at: point, label: label, screen: screen, stepNumber: stepNumber)
@@ -539,8 +540,12 @@ final class DottieScreenTaskRunner {
             }
             if didActSinceLastLook,
                let previousScreenFingerprint, Self.isSameScreen(previousScreenFingerprint, screenFingerprint) {
-                DottieBackgroundInput.noteLastMoveChangedNothing()
-                screenNote += "\nThe screen looks exactly the same as before your last action, so it probably didn't work (or it was already done). Don't repeat it: look at what's really on screen and try a different way, like pressing return, clicking a different spot or result, closing a popup, scrolling, or waiting."
+                let missedWithoutThePointer = DottieBackgroundInput.noteLastMoveChangedNothing()
+                let mayClickAgain = missedWithoutThePointer && !clickLabelsSinceLastLook.isEmpty
+                    && clickLabelsSinceLastLook.allSatisfy { DottieBackgroundInputPlan.mayClickAgainWithRealPointer(label: $0) }
+                screenNote += mayClickAgain
+                    ? "\nThe screen looks exactly the same as before your last action: the click may not have reached the app. If it's still the right thing to click, click it once more (it now uses the real mouse); otherwise try a different way."
+                    : "\nThe screen looks exactly the same as before your last action, so it probably didn't work (or it was already done). Don't repeat it: look at what's really on screen and try a different way, like pressing return, clicking a different spot or result, closing a popup, scrolling, or waiting."
                 // Clicks that changed nothing aren't part of the replay, and
                 // are remembered on their page so the next job skips them.
                 let frontPageNow = DottieAppMemory.shared.frontPageForScreenJob(context: DottieReplayContext.current())
@@ -554,7 +559,7 @@ final class DottieScreenTaskRunner {
                     }
                     recordedSteps.remove(at: index)
                 }
-                for missedLabel in clickLabelsSinceLastLook
+                for missedLabel in mayClickAgain ? [] : clickLabelsSinceLastLook
                 where missedClicks.noteMiss("click:" + missedLabel.lowercased(), moveNumber: jobMemory.totalMovesNoted) {
                     DottieEarlierTries.shared.noteMiss(signature: "click:" + missedLabel.lowercased(), summary: "clicked \(missedLabel)")
                 }
@@ -1537,6 +1542,11 @@ final class DottieScreenTaskRunner {
         await onWillClick?(point, screen.displayFrame)
         if Task.isCancelled { return "stopped" }
         windowsBeforeLastClick = Self.windowSnapshot()
+        // A double-click on something in Finder opens it by its path: Finder
+        // often ignores clicks that don't come from the real mouse.
+        if isDoubleClick, !isRightClick, let openedName = await DottieOpenFolderContents.openItem(labeled: label) {
+            return "opened \(openedName)"
+        }
         DottieScreenActionPerformer.click(at: point, clickCount: isDoubleClick ? 2 : 1, isRightClick: isRightClick)
         if !isRightClick { DottieScriptRuns.shared.noteClick(label: label, request: currentTaskText) }
         return "clicked \(label)"
@@ -1742,6 +1752,10 @@ final class DottieScreenTaskRunner {
             .map { comparableApplicationName($0.lastPathComponent) == wantedName } ?? false
         if installedApplicationURL == nil, !isRunningFromItsOwnApp, let itemURL = DottieNamedItemOpener.itemURL(named: appName) {
             return await DottieNamedItemOpener.open(itemURL)
+        }
+        // Not an app and not in the usual folders: anywhere in the home folder.
+        if installedApplicationURL == nil, runningApplication == nil, let foundURL = await DottieNamedItemOpener.itemAnywhere(named: appName) {
+            return await DottieNamedItemOpener.open(foundURL)
         }
         let applicationURL = runningApplication?.bundleURL ?? installedApplicationURL
         if let applicationURL {
