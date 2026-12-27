@@ -22,13 +22,13 @@ enum DottieRiskyCountdownPlan {
     static let countdownSeconds = 5
 
     /// Shortcuts that quit, close or delete something.
-    static let riskyKeyCombinations: Set<String> = [
+    nonisolated static let riskyKeyCombinations: Set<String> = [
         "cmd+q", "cmd+w", "cmd+shift+w", "cmd+option+w", "cmd+delete", "cmd+backspace",
         "cmd+shift+delete", "cmd+shift+backspace", "cmd+option+escape", "cmd+option+esc"
     ]
 
     /// "Command + Shift + W" → "cmd+shift+w", modifiers in a fixed order.
-    static func normalizedKeys(_ keys: String) -> String {
+    nonisolated static func normalizedKeys(_ keys: String) -> String {
         let parts = keys.lowercased()
             .replacingOccurrences(of: " ", with: "")
             .split(separator: "+")
@@ -49,7 +49,7 @@ enum DottieRiskyCountdownPlan {
     }
 
     /// Whether pressing these keys quits, closes or deletes something.
-    static func isRiskyKeys(_ keys: String) -> Bool {
+    nonisolated static func isRiskyKeys(_ keys: String) -> Bool {
         let normalized = normalizedKeys(keys)
         return riskyKeyCombinations.contains(normalized) || riskyKeyCombinations.contains(normalized.replacingOccurrences(of: "escape", with: "esc"))
     }
