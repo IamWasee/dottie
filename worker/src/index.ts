@@ -45,7 +45,7 @@ export interface Env {
   ANTHROPIC_MODELS?: string;
   /** Comma-separated Claude models for a stuck screen job's second look, best first. */
   BOSS_MODELS?: string;
-  /** Paid Z.ai key; when set, asks with pictures (screen steps, pointing) go to GLM first. */
+  /** Paid Z.ai key; when set, helpers' text turns go to GLM, and other text after Claude; never pictures. */
   ZAI_API_KEY?: string;
   /** Comma-separated GLM models, best first. */
   ZAI_MODELS?: string;
@@ -53,7 +53,7 @@ export interface Env {
   JEV_API_KEY?: string;
   /** Jev model id; "jev-latest" by default. */
   JEV_MODEL?: string;
-  /** Who answers first: "glm,claude" for asks with pictures, "claude,glm" for text by default. */
+  /** Who answers first: "claude" for asks with pictures, "claude,glm" for text by default. */
   PICTURE_PROVIDER_ORDER?: string;
   TEXT_PROVIDER_ORDER?: string;
   HELPER_PROVIDER_ORDER?: string;
@@ -369,7 +369,7 @@ function accountUserID(session: ClerkSession | undefined): string | undefined {
 async function limitsRefusal(request: Request, url: URL, env: Env, session: ClerkSession | undefined): Promise<Response | undefined> {
   const userID = accountUserID(session);
   const [installRefusal, accountRefusal] = await Promise.all([
-    usageRefusal(request, url, env),
+    usageRefusal(request, url, env, userID !== undefined),
     userID ? planRefusal(request, url, userID, env) : Promise.resolve(undefined),
   ]);
   return accountRefusal ?? installRefusal;

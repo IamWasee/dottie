@@ -90,4 +90,14 @@ struct LostTypingAndStuckJobTests {
         #expect(!reason.contains("401"))
         #expect(DottieScreenTaskRunner.stepModelFailureReason(statusCode: 500, wasBusy: false).contains("error 500"))
     }
+
+    @Test func aSpentMonthIsSaidAsItIsAndNotAsBusyModels() {
+        let spentMonth = Data(#"{"error":"That's this month's Dottie use.","planLimitReached":true,"plan":"pro","area":"budget"}"#.utf8)
+        let refused = DottieScreenTaskRunner.stepRequestError(statusCode: 429, body: spentMonth)
+        #expect(refused.userInfo[DottieScreenTaskRunner.planRefusalKey] as? String == "That's this month's Dottie use.")
+        // A plain rate limit is still worth another try.
+        let busy = DottieScreenTaskRunner.stepRequestError(statusCode: 429, body: Data(#"{"error":"slow down"}"#.utf8))
+        #expect(busy.userInfo[DottieScreenTaskRunner.planRefusalKey] == nil)
+        #expect(busy.code == 429)
+    }
 }

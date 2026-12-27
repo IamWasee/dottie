@@ -175,15 +175,11 @@ final class GeminiAPI {
         // Gemini SSE: each event is "data: {GenerateContentResponse}". Each
         // response carries only the new text, so we accumulate it ourselves.
         var accumulatedResponseText = ""
-        var answeringModel: String?
         var lastUsageMetadata: [String: Any]?
         var lastAnswerUsage: DottieAskUsage?
         for try await line in byteStream.lines {
             guard line.hasPrefix("data: ") else { continue }
             let jsonString = String(line.dropFirst(6))
-            if answeringModel == nil {
-                answeringModel = DottieModelPicker.answeringModel(inText: jsonString)
-            }
             guard let jsonData = jsonString.data(using: .utf8),
                   let responsePayload = try? JSONSerialization.jsonObject(with: jsonData) as? [String: Any] else {
                 continue
@@ -211,7 +207,7 @@ final class GeminiAPI {
             DottieAskUsageLog.note(lastAnswerUsage, area: .voice, costCategory: "voice")
         }
         // Teaches the model picker how quick (or busy) this model is.
-        DottieModelPicker.shared.record(model: requestedModel, seconds: duration, statusCode: 200, answeredBy: answeringModel)
+        DottieModelPicker.shared.record(model: requestedModel, seconds: duration, statusCode: 200)
         return (text: accumulatedResponseText, duration: duration)
     }
 

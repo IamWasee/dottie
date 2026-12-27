@@ -65,7 +65,7 @@ describe("nimProvider", () => {
     const nim = nimProvider("key");
     expect(nim.name).toBe("nim");
     expect(nim.textModels).toEqual(DEFAULT_NIM_MODELS.split(","));
-    expect(nim.visionModels).toEqual(nim.textModels);
+    expect(nim.visionModels).toEqual(["deepseek-ai/deepseek-v4.1-flash"]);
     expect(nim.maximumImages).toBe(8);
   });
 

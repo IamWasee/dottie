@@ -114,10 +114,6 @@ final class DottieScreenTaskRunner {
     /// The front window's controls, numbered for the step model, kept so a
     /// picked one is checked again right before acting.
     private let screenElements = DottieScreenElements()
-    /// The model for this job's steps (DottieModelPicker), and how hard
-    /// the job looked: simple jobs use the quickest model.
-    private var jobModel: String?
-    private var jobTier: DottieModelPicker.Tier = .normal
     /// "⚡ done from memory in 2.1s" when the last job used a replay.
     private(set) var lastReplayReport: String?
     /// Every move and tool call of the job running now or that just ended,
@@ -187,8 +183,6 @@ final class DottieScreenTaskRunner {
         currentTaskText = taskText
         DottieScreenJobHints.shared.reset()
         DottieScreenJobHints.shared.jobIsRunning = true
-        jobModel = nil
-        jobTier = .normal
         lastReplayReport = nil
         currentGoal = nil
         isLongJob = false
@@ -491,11 +485,9 @@ final class DottieScreenTaskRunner {
         if !appKnowledgeText.isEmpty {
             lessonsText += "\n" + appKnowledgeText
         }
-        // How hard the job is decides the model; asked while the first
-        // screenshot is taken.
-        let tierTask = Task { () -> DottieModelPicker.Tier in
-            return await DottieModelPicker.isSimpleScreenJob(taskText) ? .tiny : .normal
-        }
+        // Words that don't say whether the job is long: the Mac's own model
+        // is asked while the first screenshot is taken.
+        let looksSimpleTask = Task { jobSize == .unsure ? await DottieModelPicker.isSimpleScreenJob(taskText) : true }
 
         let roundsLeftAtHandOver = jobMemory.totalRounds - jobMemory.currentRound + 1
         var stepLimit = Self.stepLimit(isLongJob: isLongJob, roundsLeft: roundsLeftAtHandOver)
@@ -572,19 +564,16 @@ final class DottieScreenTaskRunner {
                 where missedClicks.noteMiss("click:" + missedLabel.lowercased(), moveNumber: jobMemory.totalMovesNoted) {
                     DottieEarlierTries.shared.noteMiss(signature: "click:" + missedLabel.lowercased(), summary: "clicked \(missedLabel)")
                 }
-                escalateModelIfSimple()
             }
             clickLabelsSinceLastLook = []
             unconfirmedStepIndices = []
             if let repeatedAction = Self.repeatedAction(in: recentActionSignatures) {
                 screenNote += "\nYou've done \(repeatedAction) several times and it isn't getting you further. Stop doing it. Check which steps of the task are already done on this screen and move to the next one, or try a completely different way."
-                escalateModelIfSimple()
             } else if let actionCycle = Self.alternatingActions(in: recentActionSignatures) {
                 // Back and forth (scroll up, scroll down…) or round in a
                 // circle of three: on the OpenEMR demo (27 Nov) the job
                 // scrolled up and down for 18 steps unnoticed.
                 screenNote += "\nYou keep going round in a loop: \(actionCycle). It isn't getting you anywhere. Stop it: check what this screen shows is already done, then do the next part of the task a different way (another control, Tab to the next field, or finish if it's done)."
-                escalateModelIfSimple()
             }
             previousScreenFingerprint = screenFingerprint
             didActSinceLastLook = false
@@ -595,13 +584,8 @@ final class DottieScreenTaskRunner {
             userParts.append(["inlineData": ["mimeType": "image/jpeg", "data": screen.jpegData.base64EncodedString()]])
             userParts.append(contentsOf: pendingExtraImageParts)
             pendingExtraImageParts = []
-            if jobModel == nil {
-                jobTier = await tierTask.value
-                jobModel = DottieModelPicker.shared.pick(jobTier)
-                // Words that didn't say, and a job that doesn't look simple.
-                if jobSize == .unsure, jobTier == .normal {
-                    isLongJob = true
-                }
+            if stepNumber == 1, !(await looksSimpleTask.value) {
+                isLongJob = true
             }
             let planReminder = isLongJob ? (currentGoal.map { $0.promptText + "\n" } ?? "") : ""
             userParts.append(["text": contents.isEmpty
@@ -636,6 +620,11 @@ final class DottieScreenTaskRunner {
                 if Task.isCancelled { return .stopped }
                 consecutiveRequestFailures += 1
                 DottieLog.warning("⚠️ Screen task step \(stepNumber) failed: \(error.localizedDescription)")
+                // The month's use is spent or the plan doesn't include this:
+                // asking again gets the same no, so say it now, in its words.
+                if let planRefusal = (error as NSError).userInfo[Self.planRefusalKey] as? String {
+                    return .failed(reason: planRefusal)
+                }
                 let isRateLimited = (error as NSError).code == 429
                 if consecutiveRequestFailures >= 3 {
                     let statusCode = (error as NSError).code
@@ -646,10 +635,6 @@ final class DottieScreenTaskRunner {
                 // little later each time so a per-minute limit can reset.
                 contents.removeLast()
                 pendingFunctionResponseParts = functionResponsesForThisTurn
-                // A busy or slow model is skipped for a while; after two
-                // misses in a row the quickest model takes over the steps.
-                let failedModel = jobModel ?? ""
-                jobModel = DottieModelPicker.shared.pick(consecutiveRequestFailures >= 2 ? .tiny : jobTier, avoiding: [failedModel])
                 onProgress?(stepNumber, "slow answer, asking again (\(consecutiveRequestFailures) of 2)")
                 let backoffSeconds = UInt64(consecutiveRequestFailures) * (isRateLimited ? 5 : 1)
                 try? await Task.sleep(nanoseconds: backoffSeconds * 1_000_000_000)
@@ -1016,15 +1001,6 @@ final class DottieScreenTaskRunner {
             lastReplaySeconds: earlierReplay?.lastReplaySeconds,
             planSteps: isLongJob ? currentGoal?.steps : nil
         ))
-    }
-
-    /// A job that looked simple but isn't going well moves to the normal
-    /// model.
-    private func escalateModelIfSimple() {
-        guard jobTier == .tiny else { return }
-        jobTier = .normal
-        jobModel = DottieModelPicker.shared.pick(.normal)
-        DottieLog.notice("🧭 Screen task: moving to \(jobModel ?? "the normal model")")
     }
 
     // MARK: - Goals and plans (DottieTaskGoal)
@@ -2124,7 +2100,7 @@ final class DottieScreenTaskRunner {
         request.timeoutInterval = 20
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         ClickyWorkerConfiguration.applyAuthenticationHeaders(to: &request)
-        let requestModel = jobModel ?? Self.taskModel
+        let requestModel = Self.taskModel
         var requestContents = Self.recentSteps(of: contents)
         if !referenceImageParts.isEmpty, var firstParts = requestContents.first?["parts"] as? [[String: Any]] {
             firstParts.insert(contentsOf: referenceImageParts, at: 0)
@@ -2163,13 +2139,27 @@ final class DottieScreenTaskRunner {
             var errorBody = Data()
             for try await byte in byteStream {
                 errorBody.append(byte)
-                if errorBody.count >= 300 { break }
+                if errorBody.count >= 2000 { break }
             }
-            throw NSError(domain: "DottieScreenTaskRunner", code: statusCode, userInfo: [
-                NSLocalizedDescriptionKey: "The step model returned \(statusCode): \(String(decoding: errorBody, as: UTF8.self))"
-            ])
+            throw Self.stepRequestError(statusCode: statusCode, body: errorBody)
         }
         return byteStream.lines.makeAsyncIterator()
+    }
+
+    /// Where a step's error keeps the Worker's words about the plan.
+    static let planRefusalKey = "DottiePlanRefusal"
+
+    /// The error for a step the Worker didn't answer, with the plan's own
+    /// words when that's why ("That's this month's Dottie use…"). It used to
+    /// be told as "the AI models are too busy", after two more tries.
+    static func stepRequestError(statusCode: Int, body: Data) -> NSError {
+        var userInfo: [String: Any] = [
+            NSLocalizedDescriptionKey: "The step model returned \(statusCode): \(String(decoding: body.prefix(300), as: UTF8.self))"
+        ]
+        if let planRefusal = DottieAccountPlan.planRefusalMessage(statusCode: statusCode, body: body) {
+            userInfo[planRefusalKey] = planRefusal
+        }
+        return NSError(domain: "DottieScreenTaskRunner", code: statusCode, userInfo: userInfo)
     }
 
     /// Reads the answer until its first parts arrive (a move or words).

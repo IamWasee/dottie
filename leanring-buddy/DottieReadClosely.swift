@@ -49,7 +49,7 @@ enum DottieReadClosely {
         Look twice at small superscripts: 3 versus 2, + versus −, 1 versus l or 7. Don't solve or explain anything. Reply with only the copied text.
         """
         let requestBody: [String: Any] = [
-            "model": DottieModelPicker.shared.pick(.normal),
+            "model": DottieModelPicker.normalModelName,
             "contents": [[
                 "role": "user",
                 "parts": [

@@ -275,10 +275,26 @@ describe("counting voice asks, screen jobs and meeting minutes", () => {
     const limited = await askAs("voice");
     expect(limited.status).toBe(429);
     expect(await limited.json()).toMatchObject({ planLimitReached: true, area: "budget", error: expect.stringContaining("Dottie use") });
-    expect((await askAs("guides")).status).toBe(429);
+    expect((await person.call("/chat", { body: { provider: "request", contents: [] }, headers: { "x-dottie-cost-category": "guides", "x-dottie-use": "guides" } })).status).toBe(429);
     const account = await (await person.call("/account")).json<{ used: Record<string, number>; limits: Record<string, number | null> }>();
     expect(account.used).toMatchObject({ dollars: 0.3, talk_dollars: 0.2, work_dollars: 0.1, budget: 0.15 });
     expect(account.limits.budget).toBe(0.15);
+  });
+
+  it("lets a job that is already running finish after the budget is spent, but not without end", async () => {
+    const env = journeyEnv({ PLAN_MONTHLY_LIMITS: "free:budget=0.15" });
+    const person = newPerson(env);
+    paddleAndClerk();
+    // Each answer costs 10 cents (a million input tokens).
+    const step = (use?: string) => person.call("/chat", { body: { provider: "request", contents: [] }, headers: { "x-dottie-cost-category": "screen_job_steps", ...(use ? { "x-dottie-use": use } : {}) } });
+    expect((await step("screen_jobs")).status).toBe(200);
+    expect((await step()).status).toBe(200);
+    // 20 of 15 cents: nothing new starts, the running job still gets its next step.
+    expect((await step("screen_jobs")).status).toBe(429);
+    expect((await step()).status).toBe(200);
+    const cutOff = await step();
+    expect(cutOff.status).toBe(429);
+    expect(await cutOff.json()).toMatchObject({ planLimitReached: true, area: "budget" });
   });
 
   it("lets the talking weight be set, and full cost when it's 1", async () => {
