@@ -157,6 +157,7 @@ final class CompanionAppDelegate: NSObject, NSApplicationDelegate {
         if Self.isHostingUnitTests { return }
         companionManager.stop()
         DottieGameplayRecorder.shared.stopRecording()
+        DottieAppMemory.shared.finishSaving()
     }
 
     /// Registers the app as a login item so it launches automatically on

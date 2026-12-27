@@ -26,8 +26,8 @@ import Vision
 
 /// One page of one app, and what's on it. Foundation only, so the
 /// matching is unit tested.
-struct DottieAppPage: Codable, Equatable {
-    struct Element: Codable, Equatable {
+nonisolated struct DottieAppPage: Codable, Equatable, Sendable {
+    nonisolated struct Element: Codable, Equatable, Sendable {
         /// The text as read on screen.
         let label: String
         /// Its middle, 0-1000 across and down the display.
@@ -35,7 +35,7 @@ struct DottieAppPage: Codable, Equatable {
         let centerY: Double
     }
 
-    struct Click: Codable, Equatable {
+    nonisolated struct Click: Codable, Equatable, Sendable {
         let label: String
         let centerX: Double
         let centerY: Double
@@ -48,7 +48,7 @@ struct DottieAppPage: Codable, Equatable {
     }
 
     /// A button, link, field or icon the app names through Accessibility.
-    struct Control: Codable, Equatable {
+    nonisolated struct Control: Codable, Equatable, Sendable {
         let label: String
         let kind: String
         let centerX: Double
@@ -77,7 +77,7 @@ struct DottieAppPage: Codable, Equatable {
     /// check said didn't work, and what worked right after, so the next
     /// job doesn't make the same mistake (Wasee, 28 Nov: "it doesnt learn
     /// from its random misclicks and mistakes").
-    struct Miss: Codable, Equatable {
+    nonisolated struct Miss: Codable, Equatable, Sendable {
         let label: String
         let centerX: Double
         let centerY: Double
@@ -91,7 +91,7 @@ struct DottieAppPage: Codable, Equatable {
 }
 
 /// What Dottie knows about one app.
-struct DottieAppMemoryFile: Codable, Equatable {
+nonisolated struct DottieAppMemoryFile: Codable, Equatable, Sendable {
     var appName: String
     var pages: [String: DottieAppPage]
 }
@@ -316,9 +316,18 @@ enum DottieAppMemoryPlan {
     static func optionsNotingMisses(_ options: [DottieJevDriverPlan.Option], on page: DottieAppPage, now: Date) -> [DottieJevDriverPlan.Option] {
         let recentMisses = (page.misses ?? []).filter { now.timeIntervalSince($0.lastMissed) < missMemorySeconds }
         guard !recentMisses.isEmpty else { return options }
+        // Each label's words are worked out once, not again for every
+        // option and miss together (255 options × 30 misses, twice).
+        let missesWithWords = recentMisses.map { miss in
+            (miss: miss, words: Set(DottieLooseLabels.coreWords(miss.label)),
+             fixWords: miss.fixLabel.map { Set(DottieLooseLabels.coreWords($0)) } ?? [])
+        }
         return options.compactMap { option -> DottieJevDriverPlan.Option? in
             guard let clickedLabel = clickedLabel(of: option) else { return option }
-            if let miss = recentMisses.first(where: { DottieLooseLabels.similarity($0.label, clickedLabel) >= DottieLooseLabels.sameControlScore }) {
+            let clickedWords = Set(DottieLooseLabels.coreWords(clickedLabel))
+            if let miss = missesWithWords.first(where: {
+                DottieLooseLabels.similarity($0.miss.label, $0.words, clickedLabel, clickedWords) >= DottieLooseLabels.sameControlScore
+            })?.miss {
                 // A text box is never struck off: clicking one barely changes the screen.
                 if miss.timesMissed >= missesBeforeStrikingOff, !isTextBox(option) { return nil }
                 var notedOption = option
@@ -328,9 +337,11 @@ enum DottieAppMemoryPlan {
                 return notedOption
             }
             if option.memoryNote == nil,
-               let fixedMiss = recentMisses.first(where: { miss in
-                   miss.fixLabel.map { DottieLooseLabels.similarity($0, clickedLabel) >= DottieLooseLabels.sameControlScore } ?? false
-               }) {
+               let fixedMiss = missesWithWords.first(where: { candidate in
+                   candidate.miss.fixLabel.map {
+                       DottieLooseLabels.similarity($0, candidate.fixWords, clickedLabel, clickedWords) >= DottieLooseLabels.sameControlScore
+                   } ?? false
+               })?.miss {
                 var notedOption = option
                 notedOption.memoryNote = "this worked here when \"\(fixedMiss.label)\" did nothing"
                 return notedOption
@@ -450,6 +461,8 @@ final class DottieAppMemory {
 
     private let folderURL: URL
     private var filesByBundleIdentifier: [String: DottieAppMemoryFile] = [:]
+    /// Writes the pages in the background, so noting one never holds up the app.
+    private let pagesSaver = DottieBackgroundSaver()
     private var timer: Timer?
     private var mouseMonitor: Any?
     private var isLooking = false
@@ -848,6 +861,7 @@ final class DottieAppMemory {
     /// Every app and site with remembered pages, for Home → Admin. Reads
     /// each app's file once (they're cached after).
     func knownPlacesForAdmin() -> [DottieAppNotesPlan.MemoryPlace] {
+        finishSaving()
         let appFolderURLs = (try? FileManager.default.contentsOfDirectory(at: folderURL, includingPropertiesForKeys: [.isDirectoryKey])) ?? []
         var places: [DottieAppNotesPlan.MemoryPlace] = []
         for appFolderURL in appFolderURLs where (try? appFolderURL.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true {
@@ -863,6 +877,9 @@ final class DottieAppMemory {
     /// Forgets one app's or site's remembered pages in every app (a site can
     /// be seen in several browsers), and an app's own flows.
     func forget(placeKey: String) {
+        finishSaving()
+        // What the user asked to forget is off the disk before this returns.
+        defer { finishSaving() }
         let appFolderURLs = (try? FileManager.default.contentsOfDirectory(at: folderURL, includingPropertiesForKeys: [.isDirectoryKey])) ?? []
         for appFolderURL in appFolderURLs where (try? appFolderURL.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true {
             let bundleIdentifier = appFolderURL.lastPathComponent
@@ -889,6 +906,7 @@ final class DottieAppMemory {
     /// One app's or site's remembered pages and the user's flows there, for
     /// its guide (DottieAppGuideStore). A site can be in several browsers.
     func pagesAndFlows(forPlace placeKey: String) -> (pages: [DottieAppPage], flows: [DottieAppFlow]) {
+        finishSaving()
         let wantedKey = placeKey.lowercased()
         let appFolderURLs = (try? FileManager.default.contentsOfDirectory(at: folderURL, includingPropertiesForKeys: [.isDirectoryKey])) ?? []
         var pages: [DottieAppPage] = []
@@ -942,9 +960,12 @@ final class DottieAppMemory {
 
     private func save(_ appFile: DottieAppMemoryFile, bundleIdentifier: String) {
         filesByBundleIdentifier[bundleIdentifier] = appFile
-        try? FileManager.default.createDirectory(at: appFolderURL(bundleIdentifier), withIntermediateDirectories: true)
-        guard let fileData = try? JSONEncoder().encode(appFile) else { return }
-        _ = DottieFileSaver.save(fileData, to: fileURL(bundleIdentifier))
+        pagesSaver.save(appFile, to: fileURL(bundleIdentifier))
+    }
+
+    /// Puts pages still waiting to be written on disk (when Dottie quits).
+    func finishSaving() {
+        pagesSaver.finishSaving()
     }
 
     private func appFolderURL(_ bundleIdentifier: String) -> URL {
