@@ -6,12 +6,8 @@
 //  pipeline (dictation manager + global shortcut monitor + overlay) and
 //  exposes observable voice state for the panel UI.
 //
-//  Two voice modes (Info.plist key CompanionVoiceMode):
-//    classic (default) Apple Speech → Groq talks, Claude Haiku does requests
-//            with voice Dottie's tools (DottieTalker) → Kokoro, pointing via
-//            [POINT:] tags. No Gemini.
-//    live    Gemini Live: mic audio + one screenshot frame stream in,
-//            spoken audio streams back, pointing arrives as a tool call.
+//  A turn goes Apple Speech → Groq talks, Claude does requests with voice
+//  Dottie's tools (DottieTalker) → Kokoro, pointing via [POINT:] tags.
 //
 
 import AVFoundation

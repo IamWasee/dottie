@@ -921,6 +921,17 @@ final class DottieAppMemory {
         }
     }
 
+    /// Forgets every app's pages and flows.
+    func forgetAll() {
+        finishSaving()
+        filesByBundleIdentifier = [:]
+        flowsByBundleIdentifier = [:]
+        currentFlow = nil
+        pendingUserClick = nil
+        lastPageKey = nil
+        try? FileManager.default.removeItem(at: folderURL)
+    }
+
     /// One app's or site's remembered pages and the user's flows there, for
     /// its guide (DottieAppGuideStore). A site can be in several browsers.
     func pagesAndFlows(forPlace placeKey: String) -> (pages: [DottieAppPage], flows: [DottieAppFlow]) {

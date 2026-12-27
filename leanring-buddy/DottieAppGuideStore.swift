@@ -139,6 +139,13 @@ final class DottieAppGuides: ObservableObject {
         save()
     }
 
+    func forgetAll() {
+        placesBeingStudied = []
+        statusByPlace = [:]
+        guidesByPlace = [:]
+        save()
+    }
+
     private func change(_ placeKey: String, _ corrected: (DottieAppGuide) -> DottieAppGuide) {
         let key = placeKey.lowercased()
         guard let guide = guidesByPlace[key] else { return }

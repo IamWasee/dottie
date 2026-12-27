@@ -10,8 +10,8 @@
 //  these Swift tools, so a module tells them about files or commands they
 //  can use themselves in helperPromptSection instead.
 //
-//  Voice tools are not declared to Gemini Live up front unless they're in
-//  DottieVoiceToolCatalog.directFunctionNames: Live finds them with find_tool
+//  Voice tools are not given to Claude up front unless they're in
+//  DottieTalkerProtocol.requestToolNames: it finds them with find_tool
 //  and runs them with use_tool. So put the how-and-when of a rarely used
 //  tool in its description (find_tool returns it), not in
 //  voicePromptSection, which every session reads.

@@ -135,6 +135,11 @@ final class DottieScriptRuns {
         save()
     }
 
+    func forgetAll() {
+        runs = []
+        save()
+    }
+
     private func save() {
         guard let runsData = try? JSONEncoder().encode(runs) else { return }
         try? FileManager.default.createDirectory(at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)

@@ -183,6 +183,16 @@ final class DottieScreenLessons {
         )
     }
 
+    func forget(_ place: DottieForgottenPlace) {
+        let keptLessons = lessons.filter { lesson in
+            !place.isAbout(recordedAppName: lesson.appName,
+                           text: ([lesson.text, lesson.task, lesson.goal ?? ""] + (lesson.planSteps ?? [])).joined(separator: "\n"))
+        }
+        guard keptLessons.count != lessons.count else { return }
+        lessons = keptLessons
+        save()
+    }
+
     func forgetAll() {
         lessons = []
         save()

@@ -523,6 +523,11 @@ final class DottieWatchAndLearn: ObservableObject {
         save()
     }
 
+    func forgetAll() {
+        howTos = []
+        save()
+    }
+
     func forget(named spokenName: String) -> Bool {
         let wantedName = spokenName.lowercased()
         guard let howTo = howTos.first(where: { $0.name.lowercased().contains(wantedName) || wantedName.contains($0.name.lowercased()) }) else { return false }

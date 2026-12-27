@@ -185,6 +185,19 @@ final class DottieLearnedShortcutStore: ObservableObject {
         shortcuts = []
         write()
     }
+
+    /// Drops what Dottie learned by herself, for one place or (nil) all of
+    /// it. Shortcuts the user named stay.
+    func forgetLearned(about place: DottieForgottenPlace?) {
+        shortcuts.removeAll { shortcut in
+            guard !shortcut.isNamedByUser else { return false }
+            guard let place else { return true }
+            return shortcut.steps.contains { step in
+                place.isOpened(byStepWithArguments: step.arguments.compactMapValues { $0 as? String })
+            }
+        }
+        write()
+    }
 }
 
 // MARK: - The lane
