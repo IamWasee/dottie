@@ -169,7 +169,7 @@ enum DottieSkillFolderTools: DottieToolModule {
     /// The folder shown in the front Finder window when Finder is the app in
     /// front, so "install these skills" works on what the user is looking
     /// at. Asking Finder needs the user's Automation permission once.
-    private static func frontFinderWindowFolderURL() -> URL? {
+    static func frontFinderWindowFolderURL() -> URL? {
         guard NSWorkspace.shared.frontmostApplication?.bundleIdentifier == "com.apple.finder" else { return nil }
         let finderScriptSource = """
         tell application "Finder"

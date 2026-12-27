@@ -316,13 +316,13 @@ final class DottieVoiceTools {
     /// Multi-step jobs on the screen, done by DottieScreenTaskRunner.
     private static let doTaskOnScreenFunctionDeclaration: [String: Any] = [
         "name": "do_task_on_screen",
-        "description": "Do a job on the user's screen that takes several steps, all in one go. If a job is already running, this one waits in line and starts when it finishes: opening apps, going to sites, searching, clicking through pages, typing, scrolling, and reading what's there. Example: 'open opera, search kaggle, go to my competitions, open the RSNA knee one and tell me my rank'. Also for a goal that sounds like one click but needs more to be done, like 'sign in with this account' (done when signed in, not when the account is clicked). Pass the whole goal, every step; it works out the steps itself and asks the user only if it must. Dottie's cursor does it step by step and you'll get the result in a later message to tell the user. Never for opening an app, folder or file, music, volume or moving a window: quick_mac_action does those instantly, and run_applescript drives apps by their own scripting. Only when the user asks you to do it, and when no connected app (apps_and_tools) can do it instead: a connected GitHub, Notion, Gmail and the like answer far faster and more surely than clicking. After calling, just say you're on it in a few words.",
+        "description": "Do a job on the user's screen that takes several steps, all in one go. If a job is already running, this one waits in line and starts when it finishes: opening apps, going to sites, searching, clicking through pages, typing, scrolling, and reading what's there. Example: 'open opera, search kaggle, go to my competitions, open the RSNA knee one and tell me my rank'. Also for a goal that sounds like one click but needs more to be done, like 'sign in with this account' (done when signed in, not when the account is clicked). Pass the whole goal, every step, even when it has several parts (check for something, then download it if it's missing, then find the next thing): one call does them all. It works out the steps itself and asks the user only if it must. Dottie's cursor does it step by step and you'll get the result in a later message to tell the user. Never for opening an app, folder or file, music, volume or moving a window: quick_mac_action does those instantly, and run_applescript drives apps by their own scripting. Only when the user asks you to do it, and when no connected app (apps_and_tools) can do it instead: a connected GitHub, Notion, Gmail and the like answer far faster and more surely than clicking. After calling, just say you're on it in a few words.",
         "parameters": [
             "type": "OBJECT",
             "properties": [
                 "task": [
                     "type": "STRING",
-                    "description": "The whole job in the user's words, every step in order, plus details from the conversation (names, apps, what to report back)."
+                    "description": "The whole job in the user's words, every step in order, keeping each \"if … then …\", plus details from the conversation (names, apps, what to report back). On a retry, send the whole job again with what to do differently first. Never add a limit they didn't give, like \"don't download anything yet\"."
                 ],
                 "reference_images": [
                     "type": "ARRAY",
@@ -340,7 +340,7 @@ final class DottieVoiceTools {
 
     private static let stopScreenTaskFunctionDeclaration: [String: Any] = [
         "name": "stop_screen_task",
-        "description": "Manage on-screen jobs: stop everything and clear the waiting list (scope all: stop, cancel, never mind), skip only the running job so the next one starts (scope current: skip this one, next), or hear what's running and waiting (scope list).",
+        "description": "Manage on-screen jobs, and never start a new one when the user only asks to stop: stop everything and clear the waiting list (scope all: stop, cancel, never mind), skip only the running job so the next one starts (scope current: skip this one, next), or hear what's running and waiting (scope list).",
         "parameters": [
             "type": "OBJECT",
             "properties": [

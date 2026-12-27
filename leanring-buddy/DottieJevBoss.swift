@@ -127,7 +127,8 @@ enum DottieJevBossPlan {
 
     // MARK: Answering a question from the screen's words
 
-    static func screenAnswerPrompt(taskText: String, screenLines: [(text: String, centerX: Double, centerY: Double)]) -> String {
+    static func screenAnswerPrompt(taskText: String, screenLines: [(text: String, centerX: Double, centerY: Double)],
+                                   openFolderText: String = "") -> String {
         let shownLines = screenLines
             .sorted { $0.centerY == $1.centerY ? $0.centerX < $1.centerX : $0.centerY < $1.centerY }
             .prefix(DottieJevAdvisorPlan.maximumScreenLines * 2)
@@ -135,8 +136,8 @@ enum DottieJevBossPlan {
         return """
         The user asked Dottie, their Mac assistant: \(taskText)
         Dottie went to the right place on the screen. The text on the screen now, top to bottom, (x,y) from 0 to 100:
-        \(shownLines.joined(separator: "\n"))
-        Answer the user's question from this text only, in one short spoken sentence. Don't guess: if the answer isn't in the text, say so.
+        \(shownLines.joined(separator: "\n"))\(openFolderText.isEmpty ? "" : "\n" + openFolderText)
+        Answer the user's question from this text only, in one short spoken sentence. Don't guess: if the answer isn't in the text, say so. A window can show only part of a list, so never say something is missing, or the only one, unless the whole list is above.
         Answer JSON only: {"found":true,"answer":"Your rank is 312th."} or {"found":false}
         """
     }

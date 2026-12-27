@@ -159,6 +159,10 @@ extension CompanionManager {
         // Wasee, 14 Dec: a job's question went out as Dottie's own turn, and
         // that instruction was handed to the waiting job as the user's answer.
         if !isDottiesOwnTurn {
+            // "Stop any job" is done on the Mac, before any model.
+            if stopScreenJobsIfAsked(transcript, inputKind: inputKind) {
+                return
+            }
             // The answer to a screen job's question goes straight to it, on the Mac.
             if passAnswerToWaitingScreenJobIfGiven(transcript, inputKind: inputKind) {
                 return
@@ -180,6 +184,8 @@ extension CompanionManager {
             return
         }
         currentClassicTurnInputKind = inputKind
+        currentTurnUserWords = isDottiesOwnTurn ? nil : transcript
+        hasAskedForTheWholeRequestThisTurn = false
         notchPresenter.updateLiveCaption("")
         currentResponseTask?.cancel()
         stopAllSpeechPlayback()

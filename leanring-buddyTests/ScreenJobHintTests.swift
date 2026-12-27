@@ -33,6 +33,23 @@ struct ScreenJobHintTests {
         #expect(!HintPlan.isGuidance("hold on a sec"))
     }
 
+    @Test func whatShouldComeFirstIsAHint() {
+        for hint in ["open tlauncher first", "No, open TLauncher first.", "open tlauncher first please", "close the popup first then click save"] {
+            #expect(HintPlan.isGuidance(hint), "\(hint)")
+        }
+        #expect(!HintPlan.isGuidance("who came first"))
+        #expect(!HintPlan.isGuidance("play the first song"))
+    }
+
+    @Test func onlyStoppingTheJobsIsAStopRequest() {
+        for stopWords in ["stop", "Stop any job rn", "stop everything right now", "can you cancel that please", "no, stop it", "never mind", "stop what you're doing"] {
+            #expect(HintPlan.isStopRequest(stopWords), "\(stopWords)")
+        }
+        for otherWords in ["stop the music", "stop, use the search bar instead", "cancel my subscription", "stop and open tlauncher", "no", "", "don't stop"] {
+            #expect(!HintPlan.isStopRequest(otherWords), "\(otherWords)")
+        }
+    }
+
     @Test func otherAsksAreNotHints() {
         #expect(!HintPlan.isGuidance("what's the weather tomorrow?"))
         #expect(!HintPlan.isGuidance("play some music"))

@@ -251,6 +251,10 @@ enum DottieInstantCommands {
            let folderURL = homeFolder(matchingSpokenName: spokenFolderName) {
             return .openPlace(url: folderURL, placeName: folderURL.lastPathComponent)
         }
+        // "open my tlauncher jar": an app kept as a file on the Desktop or in Downloads.
+        if DottieNamedItemPlan.mentionsAFile(spokenTarget), let itemURL = DottieNamedItemOpener.itemURL(named: spokenTarget) {
+            return .openPlace(url: itemURL, placeName: itemURL.deletingPathExtension().lastPathComponent)
+        }
         // Not known yet: whatever opens next is what these words meant.
         DottieKnownPlaces.shared.noteUnrecognizedOpenRequest(spokenTarget: spokenTarget)
         return nil
