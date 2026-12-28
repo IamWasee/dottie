@@ -110,8 +110,8 @@ enum DottieBrainTalkPlan {
 
     /// The moves an order adds to Jev's list: the keys it names and the
     /// thing it opens. Keys that quit, close, delete or send are left out
-    /// (DottieRiskPlan); Jev gets
-    /// those only when the request itself asks (DottieJevQuickCommands).
+    /// (DottieRiskPlan); Jev gets those only when the request itself asks
+    /// (DottieJevQuickCommands).
     static func moves(for order: Order?, requestText: String) -> [DottieJevDriverPlan.Move] {
         guard let order else { return [] }
         var moves: [DottieJevDriverPlan.Move] = []
