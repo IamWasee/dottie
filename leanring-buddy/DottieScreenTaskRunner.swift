@@ -162,6 +162,9 @@ final class DottieScreenTaskRunner {
     /// How long a question waits for the user before the job stops.
     private static let answerWaitSeconds: Double = 180
 
+    /// The user's own words for this job and the conversation before it.
+    private var jobContextForClaude = DottieBrainTalkPlan.JobContext.none
+
     var isRunning: Bool { runTask != nil }
     /// The running job's turn with the pointer (DottieScreenJobPointer).
     private var currentPointerJobNumber = 0
@@ -177,10 +180,12 @@ final class DottieScreenTaskRunner {
     func start(
         task taskText: String,
         referenceImages: [ReferenceImage] = [],
+        context: DottieBrainTalkPlan.JobContext = .none,
         completion: @escaping @MainActor (Outcome) -> Void
     ) {
         stop()
         currentTaskText = taskText
+        jobContextForClaude = context
         DottieScreenJobHints.shared.reset()
         DottieScreenJobHints.shared.jobIsRunning = true
         lastReplayReport = nil
@@ -384,6 +389,9 @@ final class DottieScreenTaskRunner {
         if !watchedHowTo.isEmpty {
             lessonsText = watchedHowTo + "\n" + lessonsText
         }
+        // The user's own words and the conversation before, for every model
+        // that plans or drives this job.
+        let contextText = DottieBrainTalkPlan.contextText(jobContextForClaude)
         // Guess first: most apps are laid out the way everyone knows, so
         // the steps are tried by name (menus, shortcuts, controls) before
         // any screenshot goes to a model. A miss hands over to the loop.
@@ -395,7 +403,7 @@ final class DottieScreenTaskRunner {
         // saved steps again, so it skips the guess.
         var guessDidSteps = false
         if referenceImageParts.isEmpty, replayUsed == nil, earlierRun == nil, jobSize != .short, !namesAWebsite, !hasSavedTaskToReplay {
-            let guessKnownHowTo = appKnowledgeText.isEmpty ? lessonsText : lessonsText + "\n" + appKnowledgeText
+            let guessKnownHowTo = [lessonsText, appKnowledgeText, contextText].filter { !$0.isEmpty }.joined(separator: "\n")
             let guessOutcome = await DottieScreenJobGuesser.shared.guessAndRun(taskText: taskText, knownHowTo: guessKnownHowTo) { [weak self] progressLine in
                 self?.onProgress?(0, progressLine)
             }
@@ -450,7 +458,8 @@ final class DottieScreenTaskRunner {
             )
             let jevOutcome = await DottieJevDriver.run(taskText: taskText, knownHowTo: lessonsText, startKnowledge: startKnowledge,
                                                        usesAppMemory: usesAppMemory, startMemory: jobMemory,
-                                                       earlierMissedClicks: Set((earlierTry?.missedClicks ?? [:]).keys), actions: jevActions)
+                                                       earlierMissedClicks: Set((earlierTry?.missedClicks ?? [:]).keys),
+                                                       context: jobContextForClaude, actions: jevActions)
             jobReport.addJevRun(DottieJevDriver.lastRunStats)
             lastJobJevStats = DottieJevDriver.lastRunStats
             jevRecording = DottieJevDriver.lastRecording
@@ -485,6 +494,10 @@ final class DottieScreenTaskRunner {
         // The step model gets the app's card and the saved task's notes too.
         if !appKnowledgeText.isEmpty {
             lessonsText += "\n" + appKnowledgeText
+        }
+        // And what the user said in their own words, like Jev's planner did.
+        if !contextText.isEmpty {
+            lessonsText += "\n" + contextText
         }
         // Words that don't say whether the job is long: the Mac's own model
         // is asked while the first screenshot is taken.

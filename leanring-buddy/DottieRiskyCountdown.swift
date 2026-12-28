@@ -26,7 +26,7 @@ enum DottieRiskyCountdownPlan {
     static let countdownSeconds = 5
 
     /// "Command + Shift + W" → "cmd+shift+w", modifiers in a fixed order.
-    static func normalizedKeys(_ keys: String) -> String {
+    nonisolated static func normalizedKeys(_ keys: String) -> String {
         let parts = keys.lowercased()
             .replacingOccurrences(of: " ", with: "")
             .split(separator: "+")
@@ -47,7 +47,7 @@ enum DottieRiskyCountdownPlan {
     }
 
     /// Whether pressing these keys quits, closes, deletes or sends something.
-    static func isRiskyKeys(_ keys: String) -> Bool {
+    nonisolated static func isRiskyKeys(_ keys: String) -> Bool {
         DottieRiskPlan.kind(ofNormalizedKeys: normalizedKeys(keys)) != nil
     }
 
