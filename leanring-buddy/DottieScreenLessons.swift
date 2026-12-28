@@ -162,6 +162,9 @@ final class DottieScreenLessons {
     func learnedPlan(forTask task: String, appName: String?) -> DottieTaskGoal? {
         let candidates = lessons.compactMap { lesson -> (Lesson, Double)? in
             guard lesson.isPlan, !lesson.hasProvenUseless else { return nil }
+            // "Stop if missing, no downloads" is no plan for "download it if it's missing".
+            let planText = ([lesson.task, lesson.goal ?? ""] + (lesson.planSteps ?? [])).joined(separator: ".\n")
+            guard !DottieAskedWords.rulesOutWhatWasAsked(planText, request: task) else { return nil }
             if let lessonApp = lesson.appName, let appName, lessonApp != appName { return nil }
             // Only the words saying what the job is about count, so "open
             // notes" never gets the plan for "open Finder and show Downloads".
@@ -178,6 +181,16 @@ final class DottieScreenLessons {
             source: .learned,
             learnedLessonID: best.id
         )
+    }
+
+    func forget(_ place: DottieForgottenPlace) {
+        let keptLessons = lessons.filter { lesson in
+            !place.isAbout(recordedAppName: lesson.appName,
+                           text: ([lesson.text, lesson.task, lesson.goal ?? ""] + (lesson.planSteps ?? [])).joined(separator: "\n"))
+        }
+        guard keptLessons.count != lessons.count else { return }
+        lessons = keptLessons
+        save()
     }
 
     func forgetAll() {

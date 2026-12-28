@@ -266,6 +266,15 @@ describe("new installs in a day", () => {
     expect(await usageRefusal(requestFrom(firstInstall), url, settings)).toBeUndefined();
   });
 
+  it("never turn away someone who signed in, whose day is wider too", async () => {
+    const settings = { INSTALL_USAGE: (limitedEnv("") as unknown as { INSTALL_USAGE: DurableObjectNamespace }).INSTALL_USAGE, INSTALL_DAILY_LIMITS: "chat=1,newInstalls=0" };
+    const url = new URL("https://worker.test/chat");
+    const request = new Request(url, { method: "POST", headers: { "x-dottie-install": newInstallID() } });
+    expect((await usageRefusal(request, url, settings))?.status).toBe(429);
+    for (let ask = 0; ask < 10; ask += 1) expect(await usageRefusal(request, url, settings, true)).toBeUndefined();
+    expect(await (await usageRefusal(request, url, settings, true))?.json()).toMatchObject({ limit: "chat" });
+  });
+
   it("are counted by the real directory: a day with no room turns a new install away and takes it the next day", async () => {
     const env = limitedEnv("chat=5,newInstalls=0");
     const installID = newInstallID();

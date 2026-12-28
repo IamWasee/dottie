@@ -23,6 +23,7 @@ struct HomeProfileView: View {
         VStack(spacing: 0) {
             HomePageHeader(title: "Profile")
             HomeMorePageColumn {
+                if DottieExtraFeatures.isShown(.gamesAndLevels) {
                 levelCard
                 statsRow
 
@@ -53,6 +54,7 @@ struct HomeProfileView: View {
                     Text("Shows around the notch when it opens.")
                         .dottieTextStyle(.caption)
                         .foregroundColor(DS.Colors.textTertiary)
+                }
                 }
 
                 HomeFormDetailsSection()

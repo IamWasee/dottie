@@ -378,6 +378,7 @@ final class GeminiCLIAgentRuntime {
             ClickySkillLibrary.globalAgentInstructions(libraryURL: skillLibraryURL),
             ClickyRoutinePrompts.globalAgentInstructions,
             webSearchAgentInstructions,
+            DottiePrivacyFacts.helperInstructions,
             DottieBrowser.agentInstructions,
             helperToolInstructions.isEmpty
                 ? ""

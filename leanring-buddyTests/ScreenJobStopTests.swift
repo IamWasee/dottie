@@ -17,11 +17,12 @@ struct ScreenJobStopTests {
     }
 
     @Test func eachReasonHasItsOwnWords() {
-        let texts = ScreenJobStopReason.allCases.map { ScreenJobStopReason.summary(taskText: "x", lastStepText: "step 1", reason: $0).text }
-        #expect(texts[0].hasPrefix("You stopped it"))
-        #expect(texts[1].hasPrefix("You stopped it"))
-        #expect(texts[2].hasPrefix("Stopped because you asked"))
-        #expect(texts[3].hasPrefix("Stopped so the guide could start"))
+        func text(for reason: ScreenJobStopReason) -> String {
+            ScreenJobStopReason.summary(taskText: "x", lastStepText: "step 1", reason: reason).text
+        }
+        #expect(text(for: .stopButton).hasPrefix("You stopped it"))
+        #expect(text(for: .escape).hasPrefix("You stopped it"))
+        #expect(text(for: .askedToStop).hasPrefix("Stopped because you asked"))
     }
 
     @Test func noStepYetSaysSo() {

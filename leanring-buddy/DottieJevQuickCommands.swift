@@ -28,8 +28,11 @@ struct DottieJevQuickCommand: Equatable {
     /// Words in the request that make a risky shortcut worth offering
     /// ("close", "quit", "delete"). Empty for safe shortcuts.
     let askWords: [String]
+    /// Harmless, but only worth offering when the request asks for it:
+    /// Jev minimized a window in the middle of a job (Wasee, 27 Dec).
+    var isHarmless = false
 
-    var isRisky: Bool { !askWords.isEmpty }
+    var isRisky: Bool { !askWords.isEmpty && !isHarmless }
 
     /// What Jev reads beside the option.
     var labeledMeaning: String {
@@ -56,8 +59,8 @@ enum DottieJevQuickCommands {
         .init(keys: "cmd+v", meaning: "paste", scope: .everywhere, askWords: []),
         .init(keys: "cmd+z", meaning: "undo", scope: .everywhere, askWords: []),
         .init(keys: "cmd+shift+z", meaning: "redo", scope: .everywhere, askWords: []),
-        .init(keys: "cmd+m", meaning: "minimize this window", scope: .everywhere, askWords: []),
-        .init(keys: "cmd+h", meaning: "hide this app", scope: .everywhere, askWords: []),
+        .init(keys: "cmd+m", meaning: "minimize this window", scope: .everywhere, askWords: ["minimize", "minimise"], isHarmless: true),
+        .init(keys: "cmd+h", meaning: "hide this app", scope: .everywhere, askWords: ["hide"], isHarmless: true),
         .init(keys: "cmd+tab", meaning: "switch to the app used last", scope: .everywhere, askWords: []),
         .init(keys: "cmd+`", meaning: "switch to this app's next window", scope: .everywhere, askWords: []),
         .init(keys: "cmd+,", meaning: "open this app's settings", scope: .everywhere, askWords: []),
@@ -131,7 +134,7 @@ enum DottieJevQuickCommands {
         forTask taskText: String, isBrowserInFront: Bool, frontSiteHost: String?, frontAppBundleIdentifier: String?,
         placeCommands: [DottieJevQuickCommand] = []
     ) -> [DottieJevQuickCommand] {
-        let paddedTask = " " + DottieJevDriverPlan.comparableWords(taskText) + " "
+        let paddedTask = " " + DottieJevDriverPlan.comparableWords(DottieAskedWords.withoutLimits(taskText)) + " "
         let isOnYouTube = frontSiteHost.map { host in
             let lowercasedHost = host.lowercased()
             return lowercasedHost == "youtube.com" || lowercasedHost.hasSuffix(".youtube.com")
@@ -145,7 +148,7 @@ enum DottieJevQuickCommands {
             case .youTube: guard isOnYouTube else { return false }
             case .finder: guard isFinderInFront else { return false }
             }
-            if command.isRisky, !requestAsks(for: command, paddedComparableTask: paddedTask) { return false }
+            if !command.askWords.isEmpty, !requestAsks(for: command, paddedComparableTask: paddedTask) { return false }
             // One meaning per keys: the place's own wins over a general one listed later.
             return seenKeys.insert(command.keys).inserted
         }

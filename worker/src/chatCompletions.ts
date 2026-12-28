@@ -136,7 +136,8 @@ export function nimProvider(apiKey: string, models?: string): ChatProvider {
     apiURL: NIM_API_URL,
     apiKey,
     textModels: nimModels,
-    visionModels: nimModels,
+    // No GLM for pictures, on any route (Wasee, 27 Nov): it swapped clicks across the screen.
+    visionModels: nimModels.filter((model) => !/(^|\/)glm/i.test(model)),
     maximumImages: 8,
     maximumTokens: 100_000,
     // NIM's free endpoints are slow to start.
@@ -335,12 +336,14 @@ export const CACHE_WRITE_PRICE_SHARE = 1.25;
 /**
  * Dollars per million tokens (input/output) for the models Dottie uses.
  * Claude Haiku 5.5's are Anthropic's list prices; GLM-5.3-Flash's are
- * Z.ai's regular price after its launch discount ended (9 Sep 2026). Groq
- * and NIM aren't listed because their prices weren't checked: set them in
- * MODEL_PRICES ("model=input/output,…") from the providers' consoles, and
- * until then their answers say the cost is unknown instead of $0.
+ * Z.ai's regular price after its launch discount ended (9 Sep 2026).
+ * Groq's are its list prices since 1 Dec 2026, when it raised GPT-OSS
+ * (checked 27 Dec 2026); a web search Groq runs itself may cost extra,
+ * which isn't counted. NIM isn't listed because its price wasn't checked,
+ * so its answers say the cost is unknown instead of $0. MODEL_PRICES
+ * ("model=input/output,…") changes or adds one.
  */
-export const DEFAULT_MODEL_PRICES = "claude-haiku-5-5=0.10/0.50,claude-sonnet-5-6=2/10,claude-opus-5-6=4/20,glm-5.3-flash=0.15/0.50";
+export const DEFAULT_MODEL_PRICES = "openai/gpt-oss-120b=0.33/0.71,openai/gpt-oss-20b=0.17/0.36,qwen/qwen3.8-27b=0.80/4.00,claude-haiku-5-5=0.10/0.50,claude-sonnet-5-6=2/10,claude-opus-5-6=4/20,glm-5.3-flash=0.15/0.50";
 
 export interface ModelPrice {
   inputDollarsPerMillion: number;

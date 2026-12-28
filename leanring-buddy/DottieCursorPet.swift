@@ -88,7 +88,8 @@ final class DottieCursorPet: ObservableObject {
     private var wasPaused = true
 
     init() {
-        if let savedData = UserDefaults.standard.data(forKey: Self.defaultsKey),
+        // A saved shape stays saved while shapes are hidden, so it comes back with them.
+        if DottieExtraFeatures.isShown(.gamesAndLevels), let savedData = UserDefaults.standard.data(forKey: Self.defaultsKey),
            let savedCostume = try? JSONDecoder().decode(Costume.self, from: savedData) {
             costume = savedCostume
         }

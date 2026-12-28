@@ -227,7 +227,7 @@ final class DottieVoiceTools {
     /// Every tool voice Dottie can use: her own, screen actions, Mac tools,
     /// work tools, the cursor's shape, teaching, the smart home and the
     /// registry's voice tools. Only the everyday ones are declared up front
-    /// (see directFunctionDeclarations); the rest are found with find_tool
+    /// (DottieTalkerProtocol.requestToolNames); the rest are found with find_tool
     /// and run with use_tool, through the same dispatch.
     ///
     /// Made once: none of them change while Dottie runs, and every
@@ -244,24 +244,16 @@ final class DottieVoiceTools {
         return declarations
     }()
 
-    /// What the session's setup declares: the everyday tools, plus find_tool
-    /// and use_tool for the rest. Every declaration is read again at the
-    /// start of each session, so the rarely used ones stay out of it.
-    static var directFunctionDeclarations: [[String: Any]] {
-        let everydayDeclarations = everyFunctionDeclaration.filter { declaration in
+    /// Everything Claude isn't given up front, which is what find_tool
+    /// searches. It used to leave out a second, older list too, so sixteen
+    /// tools (guides, memory, the calendar, a helper's status…) were in
+    /// neither and Claude could never learn they exist (the teardown, 27 Dec).
+    static var findableFunctionDeclarations: [[String: Any]] {
+        let notOfferedNames = DottieVoiceToolCatalog.notOfferedToolNames(shownExtras: DottieExtraFeatures.shownNow)
+        return everyFunctionDeclaration.filter { declaration in
             guard let toolName = declaration["name"] as? String else { return false }
-            return DottieVoiceToolCatalog.directFunctionNames.contains(toolName)
+            return !DottieTalkerProtocol.requestToolNames.contains(toolName) && !notOfferedNames.contains(toolName)
         }
-        return everydayDeclarations + [
-            DottieVoiceToolCatalog.findToolFunctionDeclaration,
-            DottieVoiceToolCatalog.useToolFunctionDeclaration
-        ]
-    }
-
-    /// The tools not declared up front, which find_tool searches.
-    private static let hiddenFunctionDeclarations: [[String: Any]] = everyFunctionDeclaration.filter { declaration in
-        guard let toolName = declaration["name"] as? String else { return false }
-        return !DottieVoiceToolCatalog.directFunctionNames.contains(toolName)
     }
 
     private static let everyFunctionName: Set<String> = Set(everyFunctionDeclaration.compactMap { $0["name"] as? String })
@@ -316,13 +308,13 @@ final class DottieVoiceTools {
     /// Multi-step jobs on the screen, done by DottieScreenTaskRunner.
     private static let doTaskOnScreenFunctionDeclaration: [String: Any] = [
         "name": "do_task_on_screen",
-        "description": "Do a job on the user's screen that takes several steps, all in one go. If a job is already running, this one waits in line and starts when it finishes: opening apps, going to sites, searching, clicking through pages, typing, scrolling, and reading what's there. Example: 'open opera, search kaggle, go to my competitions, open the RSNA knee one and tell me my rank'. Also for a goal that sounds like one click but needs more to be done, like 'sign in with this account' (done when signed in, not when the account is clicked). Pass the whole goal, every step; it works out the steps itself and asks the user only if it must. Dottie's cursor does it step by step and you'll get the result in a later message to tell the user. Never for opening an app, folder or file, music, volume or moving a window: quick_mac_action does those instantly, and run_applescript drives apps by their own scripting. Only when the user asks you to do it, and when no connected app (apps_and_tools) can do it instead: a connected GitHub, Notion, Gmail and the like answer far faster and more surely than clicking. After calling, just say you're on it in a few words.",
+        "description": "Do a job on the user's screen that takes several steps, all in one go. If a job is already running, this one waits in line and starts when it finishes: opening apps, going to sites, searching, clicking through pages, typing, scrolling, and reading what's there. Example: 'open opera, search kaggle, go to my competitions, open the RSNA knee one and tell me my rank'. Also for a goal that sounds like one click but needs more to be done, like 'sign in with this account' (done when signed in, not when the account is clicked). Pass the whole goal, every step, even when it has several parts (check for something, then download it if it's missing, then find the next thing): one call does them all. It works out the steps itself and asks the user only if it must. Dottie's cursor does it step by step and you'll get the result in a later message to tell the user. Never for opening an app, folder or file, music, volume or moving a window: quick_mac_action does those instantly, and run_applescript drives apps by their own scripting. Only when the user asks you to do it, and when no connected app (apps_and_tools) can do it instead: a connected GitHub, Notion, Gmail and the like answer far faster and more surely than clicking. After calling, just say you're on it in a few words.",
         "parameters": [
             "type": "OBJECT",
             "properties": [
                 "task": [
                     "type": "STRING",
-                    "description": "The whole job in the user's words, every step in order, plus details from the conversation (names, apps, what to report back)."
+                    "description": "The whole job in the user's words, every step in order, keeping each \"if … then …\", plus details from the conversation (names, apps, what to report back). On a retry, send the whole job again with what to do differently first. Never add a limit they didn't give, like \"don't download anything yet\"."
                 ],
                 "reference_images": [
                     "type": "ARRAY",
@@ -340,7 +332,7 @@ final class DottieVoiceTools {
 
     private static let stopScreenTaskFunctionDeclaration: [String: Any] = [
         "name": "stop_screen_task",
-        "description": "Manage on-screen jobs: stop everything and clear the waiting list (scope all: stop, cancel, never mind), skip only the running job so the next one starts (scope current: skip this one, next), or hear what's running and waiting (scope list).",
+        "description": "Manage on-screen jobs, and never start a new one when the user only asks to stop: stop everything and clear the waiting list (scope all: stop, cancel, never mind), skip only the running job so the next one starts (scope current: skip this one, next), or hear what's running and waiting (scope list).",
         "parameters": [
             "type": "OBJECT",
             "properties": [
@@ -374,16 +366,17 @@ final class DottieVoiceTools {
     /// with their descriptions and argument schemas, for use_tool.
     private func handleFindToolCall(functionCallID: String, functionArguments: [String: Any]) {
         let whatTheUserWants = (functionArguments["what"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let findableDeclarations = Self.findableFunctionDeclarations
         Task { [weak self] in
             // Needle's sense of meaning nudges the word match (a few ms;
             // nothing when Needle isn't there).
             let toolsRankedByMeaning = await DottieNeedleRouter.shared.hiddenToolsRankedByMeaning(
                 for: whatTheUserWants,
-                amongHiddenDeclarations: Self.hiddenFunctionDeclarations
+                amongHiddenDeclarations: findableDeclarations
             )
             let matchingToolsText = DottieVoiceToolCatalog.matchingToolsText(
                 for: whatTheUserWants,
-                amongHiddenDeclarations: Self.hiddenFunctionDeclarations,
+                amongHiddenDeclarations: findableDeclarations,
                 toolsRankedByMeaning: toolsRankedByMeaning
             )
             self?.finishToolCall(functionCallID: functionCallID, functionName: DottieVoiceToolCatalog.findToolFunctionName,
@@ -403,7 +396,8 @@ final class DottieVoiceTools {
         }
         guard requestedToolName != DottieVoiceToolCatalog.findToolFunctionName,
               requestedToolName != useToolFunctionName,
-              Self.everyFunctionName.contains(requestedToolName) else {
+              Self.everyFunctionName.contains(requestedToolName),
+              !DottieVoiceToolCatalog.notOfferedToolNames(shownExtras: DottieExtraFeatures.shownNow).contains(requestedToolName) else {
             finishToolCall(functionCallID: functionCallID, functionName: useToolFunctionName,
                                  response: ["error": "there's no tool named \(requestedToolName). call find_tool with what the user wants to get the right name."])
             return

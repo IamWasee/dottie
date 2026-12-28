@@ -67,7 +67,7 @@ enum DottieJevBossPlan {
     static let maximumRechecksPerJob = 3
     /// Questions Dottie may ask the user in one job; after that it hands over.
     static let maximumQuestionsPerJob = 2
-    static let maximumQuestionCharacters = 160
+    static let maximumQuestionCharacters = 300
     static let maximumAnswerCharacters = 400
 
     /// Why Jev's answer was unsure, in the same order `DottieJevDriverPlan.decision`
@@ -114,10 +114,16 @@ enum DottieJevBossPlan {
         return "I'm stuck on \"\(cutTask)\". What should I click or do next on this screen?"
     }
 
+    /// A question over the limit is cut after a whole word, with "…". It
+    /// used to be cut at 160 characters, mid-word:
+    /// "Which insurance company should I ente" (Denise's test, 27 Dec).
     static func trimmedQuestion(_ question: String) -> String? {
         let trimmed = question.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
-        return String(trimmed.prefix(maximumQuestionCharacters))
+        guard trimmed.count > maximumQuestionCharacters else { return trimmed }
+        let start = String(trimmed.prefix(maximumQuestionCharacters - 1))
+        let wholeWords = start.lastIndex(where: \.isWhitespace).map { String(start[..<$0]) } ?? start
+        return wholeWords.trimmingCharacters(in: .whitespacesAndNewlines) + "…"
     }
 
     /// What Jev reads after the user answered.
@@ -127,7 +133,8 @@ enum DottieJevBossPlan {
 
     // MARK: Answering a question from the screen's words
 
-    static func screenAnswerPrompt(taskText: String, screenLines: [(text: String, centerX: Double, centerY: Double)]) -> String {
+    static func screenAnswerPrompt(taskText: String, screenLines: [(text: String, centerX: Double, centerY: Double)],
+                                   openFolderText: String = "") -> String {
         let shownLines = screenLines
             .sorted { $0.centerY == $1.centerY ? $0.centerX < $1.centerX : $0.centerY < $1.centerY }
             .prefix(DottieJevAdvisorPlan.maximumScreenLines * 2)
@@ -135,8 +142,8 @@ enum DottieJevBossPlan {
         return """
         The user asked Dottie, their Mac assistant: \(taskText)
         Dottie went to the right place on the screen. The text on the screen now, top to bottom, (x,y) from 0 to 100:
-        \(shownLines.joined(separator: "\n"))
-        Answer the user's question from this text only, in one short spoken sentence. Don't guess: if the answer isn't in the text, say so.
+        \(shownLines.joined(separator: "\n"))\(openFolderText.isEmpty ? "" : "\n" + openFolderText)
+        Answer the user's question from this text only, in one short spoken sentence. Don't guess: if the answer isn't in the text, say so. A window can show only part of a list, so never say something is missing, or the only one, unless the whole list is above.
         Answer JSON only: {"found":true,"answer":"Your rank is 312th."} or {"found":false}
         """
     }

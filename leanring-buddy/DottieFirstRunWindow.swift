@@ -7,8 +7,8 @@
 //  plan first (Pro, Max or Control; Wasee, 23 Dec); Welcome; Let me
 //  see and help, the five must-have permissions with one Allow button that
 //  walks through them as the rows turn green; Dottie will reopen, said
-//  before macOS restarts her for Screen Recording; Pick a voice; and Say
-//  hi, which starts the intro and the demo. It picks up where it was when
+//  before macOS restarts her for Screen Recording; Pick a voice; a yes or
+//  no to learning the user's apps as they use them; and Say hi, which starts the intro and the demo. It picks up where it was when
 //  macOS reopens Dottie. The pages and their order are DottieFirstRunPlan.
 //
 
@@ -98,6 +98,7 @@ private struct DottieFirstRunView: View {
             case .permissions: permissionsPage
             case .reopenNotice: reopenNoticePage
             case .voice: voicePage
+            case .learnApps: learnAppsPage
             case .sayHi: sayHiPage
             }
         }
@@ -270,6 +271,31 @@ private struct DottieFirstRunView: View {
                 }
             }
             DottieKitButton(title: "Continue", kind: .primary) { goToPage(after: .voice) }
+            Spacer(minLength: 0)
+        }
+    }
+
+    /// Learning apps by watching is what Dottie is for, and it needs a
+    /// clear yes, so it's asked once here instead of sitting behind two
+    /// switches nobody finds.
+    private var learnAppsPage: some View {
+        VStack(spacing: 14) {
+            Spacer(minLength: 0)
+            Image(systemName: "eye")
+                .font(.system(size: 32, weight: .medium))
+                .foregroundColor(DS.Colors.accentText)
+            centredText("Can I learn your apps as you use them?", style: .title3)
+            centredText("I\u{2019}ll remember the words and buttons on the pages you open and what each click does, so I\u{2019}m quicker there. It\u{2019}s kept on this Mac, and parts of it go to my AI when I do a job in that app. Password apps are never read.",
+                        style: .body, color: DS.Colors.textSecondary)
+            DottieKitButton(title: "Yes, learn them", kind: .primary) {
+                DottieAppMemory.shared.setLearnsAppsAsUserGoes(true)
+                goToPage(after: .learnApps)
+            }
+            .padding(.top, 6)
+            DottieKitButton(title: "Not now", kind: .plain) {
+                DottieAppMemory.shared.setLearnsAppsAsUserGoes(false)
+                goToPage(after: .learnApps)
+            }
             Spacer(minLength: 0)
         }
     }

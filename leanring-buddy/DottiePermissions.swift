@@ -294,7 +294,7 @@ final class DottiePermissions: ObservableObject {
     /// noErr when allowed, errAEEventWouldRequireUserConsent when not asked
     /// yet, errAEEventNotPermitted when the user said no. Asking blocks
     /// until the user answers, so it runs off the main thread.
-    nonisolated private static func automationPermission(bundleIdentifier: String, askIfNeeded: Bool) async -> OSStatus {
+    nonisolated static func automationPermission(bundleIdentifier: String, askIfNeeded: Bool) async -> OSStatus {
         await Task.detached {
             var target = AEAddressDesc()
             let utf8Identifier = Array(bundleIdentifier.utf8)

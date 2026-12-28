@@ -55,7 +55,10 @@ struct CompanionPanelView: View {
                 voiceRow
                 dotsRow
                 awayModeRow
-                gameplayRecordingRow
+                // The owner's only, and shown while one runs so it can be stopped.
+                if DottieExtraFeatures.isShown(.gameplayRecording) || gameplayRecorder.isRecording {
+                    gameplayRecordingRow
+                }
             }
             panelRule
             if companionManager.hasCompletedOnboarding {

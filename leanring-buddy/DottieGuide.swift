@@ -720,7 +720,7 @@ final class DottieGuide {
         let stepInstruction = Self.instruction(goal: goal, mode: mode, history: history, remainingRounds: remainingRounds, frontmostApp: frontmostApp, howToText: howToText)
         let requestBody: [String: Any] = [
             "provider": "groq",
-            "model": DottieModelPicker.shared.pick(.normal),
+            "model": DottieModelPicker.normalModelName,
             "systemInstruction": ["parts": [["text": Self.systemInstruction]]],
             "contents": [[
                 "role": "user",

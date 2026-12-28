@@ -210,7 +210,7 @@ final class DottieSelfCheck: ObservableObject {
     }
 
     private static func checkGeminiReply() async -> Item {
-        let model = DottieModelPicker.shared.pick(.tiny)
+        let model = DottieModelPicker.quickModelName
         var request = URLRequest(url: ClickyWorkerConfiguration.url(forRoute: "/chat"))
         request.httpMethod = "POST"
         request.timeoutInterval = 20

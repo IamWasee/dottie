@@ -724,10 +724,4 @@ enum DottieAutoTyperTools: DottieToolModule {
             }
         ]
     }
-
-    static var voicePromptSection: String {
-        DottieAdminMode.isUnlockedInDefaults
-            ? "to type text out like a human (beta), find and use auto_type."
-            : ""
-    }
 }

@@ -674,7 +674,8 @@ enum DottieAppTaskPlan {
         for task in tasks {
             let score = fitScore(of: task, forRequest: request)
             let isInTaskPlace = !placeKeys.isDisjoint(with: task.places)
-            guard score >= (isInTaskPlace ? fitInSamePlace : fitElsewhere) else { continue }
+            guard score >= (isInTaskPlace ? fitInSamePlace : fitElsewhere),
+                  !DottieAskedWords.rulesOutWhatWasAsked(task.stepsRecordedFor, request: request) else { continue }
             if let currentBest = best,
                (currentBest.score, currentBest.task.timesSucceeded) >= (score, task.timesSucceeded) { continue }
             best = (task, score)
@@ -1085,6 +1086,13 @@ final class DottieAppTasks: ObservableObject {
     func forget(placeKey: String) {
         tasks = DottieAppNotesPlan.tasksAfterForgetting(tasks, placeKey: placeKey)
         cardsByPlace.removeValue(forKey: placeKey.lowercased())
+        saveTasks()
+        saveCards()
+    }
+
+    func forgetAll() {
+        tasks = []
+        cardsByPlace = [:]
         saveTasks()
         saveCards()
     }

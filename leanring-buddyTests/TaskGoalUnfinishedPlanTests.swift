@@ -84,11 +84,15 @@ struct ScreenJobStepLimitTests {
         #expect(DottieScreenTaskRunner.maximumLongJobSteps > DottieScreenTaskRunner.maximumSteps)
     }
 
-    /// The loop runs up to the biggest limit and stops at the current one,
-    /// so a job that becomes long mid-way gets the longer limit.
-    @Test func theLoopReachesEveryLimit() {
-        for isLongJob in [false, true] {
-            #expect(DottieScreenTaskRunner.stepLimit(isLongJob: isLongJob) <= DottieScreenTaskRunner.maximumLongJobSteps)
+    /// Handed over in round 2 of 80, a job had 120 looks for 79 rounds.
+    @Test func aRepeatedJobGetsLooksForEveryRoundLeft() {
+        #expect(DottieScreenTaskRunner.stepLimit(isLongJob: false, roundsLeft: 3) == DottieScreenTaskRunner.maximumSteps * 3)
+        #expect(DottieScreenTaskRunner.stepLimit(isLongJob: true, roundsLeft: 2) == DottieScreenTaskRunner.maximumLongJobSteps)
+        #expect(DottieScreenTaskRunner.stepLimit(isLongJob: true, roundsLeft: 80) == DottieScreenTaskRunner.maximumSteps * 80)
+        // The loop's own end is never before the current limit.
+        for roundsLeft in [0, 1, 5, 5_000] {
+            #expect(DottieScreenTaskRunner.stepLimit(isLongJob: false, roundsLeft: roundsLeft)
+                <= DottieScreenTaskRunner.stepLimit(isLongJob: true, roundsLeft: roundsLeft))
         }
     }
 }

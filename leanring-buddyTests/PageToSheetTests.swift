@@ -366,7 +366,6 @@ struct PageToSheetPlaceTests {
 
     @Test func claudeHasTheToolAndIsToldToUseIt() {
         #expect(DottieTalkerProtocol.requestToolNames.contains(Plan.functionName))
-        #expect(DottieVoiceToolCatalog.directFunctionNames.contains(Plan.functionName))
         let prompt = DottieTalkerProtocol.requestSystemPrompt(personalityLine: "", profile: "")
         #expect(prompt.contains("copy_page_to_sheet, never a screen job"))
     }

@@ -61,7 +61,7 @@ final class BuddyDictationManager: NSObject, ObservableObject {
         return AVCaptureDevice.authorizationStatus(for: .audio) == .notDetermined
     }
 
-    private let transcriptionProvider: any BuddyTranscriptionProvider
+    private var transcriptionProvider: any BuddyTranscriptionProvider
     private let audioEngine = AVAudioEngine()
     private var activeTranscriptionSession: (any BuddyStreamingTranscriptionSession)?
     private var activeStartSource: BuddyDictationStartSource?
@@ -454,12 +454,24 @@ final class BuddyDictationManager: NSObject, ObservableObject {
             return false
         }
 
+        // Allowed since the last turn: Apple's recognizer is better, so go back to it.
+        if transcriptionProvider is DottieWhistleTranscriptionProvider, SFSpeechRecognizer.authorizationStatus() == .authorized {
+            transcriptionProvider = BuddyTranscriptionProviderFactory.makeDefaultProvider()
+        }
         guard transcriptionProvider.requiresSpeechRecognitionPermission else {
             return true
         }
 
         let hasSpeechRecognitionPermission = await requestSpeechRecognitionPermissionIfNeeded()
         guard hasSpeechRecognitionPermission else {
+            // The user said no to Speech Recognition: the speech model inside
+            // the app hears short turns instead.
+            if let whistleProvider = DottieWhistleTranscriptionProvider.ifAvailable() {
+                DottieLog.notice("🎙️ Speech Recognition isn't allowed, so Whistle hears this turn")
+                currentPermissionProblem = nil
+                transcriptionProvider = whistleProvider
+                return true
+            }
             lastErrorMessage = "speech recognition permission is required for push to talk."
             return false
         }

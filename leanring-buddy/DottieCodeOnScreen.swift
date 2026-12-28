@@ -136,7 +136,7 @@ final class DottieCodeOnScreen {
         At most \(Self.maximumFileCount) files, in the order a developer would write them (structure first, e.g. index.html, then styles.css, then script.js). Keep each file under 200 lines, cleanly indented with spaces, no tabs, and no placeholder comments: everything works as written. Plain HTML, CSS and JavaScript unless the task names another language.
         """
         let requestBody: [String: Any] = [
-            "model": DottieModelPicker.shared.pick(.hard),
+            "model": DottieModelPicker.carefulModelName,
             "contents": [["role": "user", "parts": [["text": prompt]]]],
             "generationConfig": ["responseMimeType": "application/json", "maxOutputTokens": 32000]
         ]
@@ -173,7 +173,7 @@ final class DottieCodeOnScreen {
 
         Reply with only the whole fixed file, no code fences.
         """
-        guard var fixedContent = await DottieChat.ask(prompt, model: DottieModelPicker.shared.pick(.hard)) else { return nil }
+        guard var fixedContent = await DottieChat.ask(prompt, model: DottieModelPicker.carefulModelName) else { return nil }
         if fixedContent.hasPrefix("```") {
             fixedContent = fixedContent.components(separatedBy: "\n").dropFirst().filter { !$0.hasPrefix("```") }.joined(separator: "\n")
         }

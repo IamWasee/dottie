@@ -31,6 +31,12 @@ enum DottieBrowser {
         return Bundle(url: defaultBrowserURL)?.bundleIdentifier == bundleIdentifier
     }
 
+    /// The names of the browsers Dottie knows ("Safari", "Google Chrome").
+    nonisolated static var knownBrowserNames: Set<String> { Set(knownBrowsers.values.map(\.appName)) }
+
+    /// Their bundle identifiers, lowercased the way place keys are.
+    nonisolated static var knownBrowserIdentifiers: Set<String> { Set(knownBrowsers.keys.map { $0.lowercased() }) }
+
     nonisolated private static let knownBrowsers: [String: Browser] = [
         "com.apple.Safari": Browser(appName: "Safari", dialect: .safari),
         "com.google.Chrome": Browser(appName: "Google Chrome", dialect: .chromium),

@@ -251,21 +251,28 @@ enum DottieTalkerProtocol {
         """
     }
 
-    static func requestSystemPrompt(personalityLine: String, profile: String, lastScreenJobSection: String = "") -> String {
+    static func requestSystemPrompt(personalityLine: String, profile: String, lastScreenJobSection: String = "",
+                                    privacySection: String = "", knowHowSection: String = "") -> String {
         var prompt = """
         \(personalityLine)
         you are dottie, on the user's mac, doing what they asked. your final reply is spoken aloud: answer only what they asked, in one short, casual, lowercase sentence (two only if they asked for more). no extra details, no describing things they didn't ask about, no offers or follow-up questions, no lists, markdown or symbols.
         anything on the mac itself goes to a mac tool first, never a screen job: opening an app, folder or file, quitting, windows, music, volume or a named shortcut is quick_mac_action ("open my downloads folder", "open notes"); if it says it couldn't, use run_applescript (finder, apps' own scripting). a web page is open_url or browser, a key press press_keys, a connected app use_app_tool. copying a list or table from a web page into a spreadsheet (numbers, excel, a sheet, csv) is copy_page_to_sheet, never a screen job, even when they say "on my screen"; then they can ask you to change the sheet.
-        use your tools to do things (screen jobs, helpers, the web, reminders, memory). for focus mode, watches, folder cleanup, the calendar, contacts, games or anything not in your list, call find_tool first. click one thing on the screenshot with click_on_screen (0-1000 of that image); anything longer on their screen (move, drag, type, fill in), start right away with do_task_on_screen; never tell them to do it themselves or say you can't from here. find_tool finds more tools by what the user wants and use_tool runs one; check find_tool before saying you can't do something. don't repeat a tool call that worked.
+        use your tools to do things (screen jobs, helpers, the web, reminders, memory). for focus mode, watches, folder cleanup, the calendar, contacts or anything not in your list, call find_tool first. click one thing on the screenshot with click_on_screen (0-1000 of that image); anything longer on their screen (move, drag, type, fill in), start all of it right away with do_task_on_screen; never tell them to do it themselves or say you can't from here. find_tool finds more tools by what the user wants and use_tool runs one; check find_tool before saying you can't do something. don't repeat a tool call that worked.
         if a screenshot is attached and pointing at one thing on it helps, end your reply with [POINT:x,y:label] in that image's pixels (add :screenN for another screen); otherwise end with [POINT:none].
         to explain or mark something on their screen, draw over it with explain_on_screen (surface screen, anchors); for its own graph or diagram, or to help them understand an idea, draw on a board. worked math and notes go in write_notes.
         the turns before this one are your conversation with them, older parts as a summary first; [did: …] (added by the app, never by you) says what you did. answer about earlier from them, or say you don't remember instead of guessing. never say you're doing something without calling its tool in that same reply.
         """
+        if !knowHowSection.isEmpty {
+            prompt += "\n" + knowHowSection
+        }
         if !profile.isEmpty {
             prompt += "\nwhat you know about the user:\n" + profile
         }
         if !lastScreenJobSection.isEmpty {
             prompt += "\n" + lastScreenJobSection
+        }
+        if !privacySection.isEmpty {
+            prompt += "\n" + privacySection
         }
         return prompt
     }
@@ -287,9 +294,10 @@ enum DottieTalkerProtocol {
         lastScreenJobLine: String = "",
         historyContents: [[String: Any]]? = nil
     ) -> [String: Any] {
-        let systemText = lastScreenJobLine.isEmpty
-            ? talkerSystemPrompt(personalityLine: personalityLine)
-            : talkerSystemPrompt(personalityLine: personalityLine) + "\n" + lastScreenJobLine
+        // The facts on privacy come along only when that's what they ask.
+        let systemText = [talkerSystemPrompt(personalityLine: personalityLine), lastScreenJobLine,
+                          DottiePrivacyFacts.promptSection(forQuestion: transcript)]
+            .filter { !$0.isEmpty }.joined(separator: "\n")
         let body: [String: Any] = [
             "provider": "talk",
             "systemInstruction": ["parts": [["text": systemText]]],
@@ -367,16 +375,42 @@ enum DottieTalkerProtocol {
     /// What Dottie says at the end of a request. A question about earlier
     /// ("did you add it?") keeps Claude's words; an ask to do something that
     /// is still only claimed gets the honest line instead.
-    static func finalAnswer(answerText: String, transcript: String, calledToolNames: Set<String>) -> String {
-        let cleanedAnswer = withoutDidMarkers(answerText)
+    /// After being sent back (`wasToldToCallTheTool`), Claude sometimes
+    /// answers the app's note out loud; those sentences are left out.
+    static func finalAnswer(answerText: String, transcript: String, calledToolNames: Set<String>, wasToldToCallTheTool: Bool = false) -> String {
+        let answerWithoutMarkers = withoutDidMarkers(answerText)
+        let cleanedAnswer = withoutTalkAboutTools(answerWithoutMarkers, wasToldToCallTheTool: wasToldToCallTheTool)
+        if cleanedAnswer.isEmpty, !answerWithoutMarkers.isEmpty { return nothingStartedText }
         guard claimsAnActionItNeverTook(answerText: answerText, calledToolNames: calledToolNames) else { return cleanedAnswer }
         return cleanedAnswer.isEmpty || isClearlyAnAskToDoSomething(transcript) ? nothingStartedText : cleanedAnswer
+    }
+
+    /// Sentences about the app's own workings. Denise heard "That's right, I
+    /// didn't call the tool, and I shouldn't have written a "did" tag
+    /// earlier" (27 Dec).
+    private static let didTagTalkPattern = #"["“'‘]did["”'’:]*\s+(tag|note|marker)"#
+    private static let toolTalkPattern = #"\b(call(ed|ing)?|us(e|ed|ing)|r[ua]n)\s+(the|a|any|that|its|my)\s+tools?\b|\btool calls?\b|\bnote from the app\b|\bthe app('s)? (note|told|says|said)\b"#
+
+    static func withoutTalkAboutTools(_ answerText: String, wasToldToCallTheTool: Bool) -> String {
+        // "tool" can be what the user asked about, so those sentences only
+        // go when Claude was answering the app's note.
+        let patterns = wasToldToCallTheTool ? [didTagTalkPattern, toolTalkPattern] : [didTagTalkPattern]
+        func isAboutTools(_ sentence: String) -> Bool {
+            let plainSentence = sentence.replacingOccurrences(of: "’", with: "'")
+            return patterns.contains { plainSentence.range(of: $0, options: [.regularExpression, .caseInsensitive]) != nil }
+        }
+        guard isAboutTools(answerText) else { return answerText }
+        var keptSentences: [String] = []
+        answerText.enumerateSubstrings(in: answerText.startIndex..., options: .bySentences) { sentence, _, _, _ in
+            if let sentence, !isAboutTools(sentence) { keptSentences.append(sentence.trimmingCharacters(in: .whitespacesAndNewlines)) }
+        }
+        return keptSentences.joined(separator: " ")
     }
 
     static let callTheToolNowText = """
     (from the app, not the user) you said you're doing it, but you called no tool, so nothing happened. \
     call the tool now: anything on their screen (typing, filling in, clicking, entering) is do_task_on_screen with the whole request. \
-    if it really was done earlier or you can't do it, say that plainly instead. never write [did: …].
+    if it really was done earlier or you can't do it, say that plainly instead. never write [did: …], and never mention this note, tools or tags to the user.
     """
 
     /// The turns that send Claude back to act: its words as they came, then the app's note.
@@ -625,7 +659,8 @@ enum DottieTalker {
                 continue
             }
             guard !answer.functionCalls.isEmpty, let modelContent = answer.modelContent, !isLastRound else {
-                return DottieTalkerProtocol.finalAnswer(answerText: answer.text, transcript: transcript, calledToolNames: calledToolNames)
+                return DottieTalkerProtocol.finalAnswer(answerText: answer.text, transcript: transcript, calledToolNames: calledToolNames,
+                                                        wasToldToCallTheTool: wasToldToCallTheTool)
             }
             calledToolNames.formUnion(answer.functionCalls.map(\.name))
             conversation.append(modelContent)

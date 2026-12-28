@@ -33,6 +33,25 @@ struct HelperApprovalLevelTests {
     }
 }
 
+struct HelperScreenAndFolderPermissionTests {
+
+    private let replyWithScreenSteps = "Found the post.\n<SCREEN_JOB>Open Safari and read the comments.</SCREEN_JOB>"
+
+    @Test func screenStepsWaitForAnAllowUnlessTheTurnHadOne() {
+        let request = DottieWorkRoutes.screenJobRequestNeedingAllow(in: replyWithScreenSteps, isTurnApprovedToAct: false)
+        #expect(request?.steps == "Open Safari and read the comments.")
+        #expect(request?.replyWithoutBlock == "Found the post.")
+        #expect(DottieWorkRoutes.screenJobRequestNeedingAllow(in: replyWithScreenSteps, isTurnApprovedToAct: true) == nil)
+        #expect(DottieWorkRoutes.screenJobRequestNeedingAllow(in: "All done.", isTurnApprovedToAct: false) == nil)
+    }
+
+    @Test func theUsersOwnFoldersOpenOnlyWithAnAllowOrTheSwitch() {
+        #expect(DottieWorkRoutes.homeFolderURLs(isTurnApprovedToAct: false, areAlwaysOpenToHelpers: false).isEmpty)
+        #expect(DottieWorkRoutes.homeFolderURLs(isTurnApprovedToAct: true, areAlwaysOpenToHelpers: false).count == 3)
+        #expect(DottieWorkRoutes.homeFolderURLs(isTurnApprovedToAct: false, areAlwaysOpenToHelpers: true).count == 3)
+    }
+}
+
 struct HelperSearchCommandTests {
 
     /// The command the way Gemini CLI writes it before checking its rules: inside JSON, as `"command":"…"`.

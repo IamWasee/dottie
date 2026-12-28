@@ -62,10 +62,10 @@ struct HomeBrainView: View {
         .sheet(isPresented: $isEditingProfile) { profileEditorSheet }
         .sheet(isPresented: $isEditingToolsJSON) { toolsJSONSheet }
         .alert("Forget everything?", isPresented: $isConfirmingForget) {
-            Button("Forget", role: .destructive) { brain.forgetEverything() }
+            Button("Forget", role: .destructive) { DottieForgetting.forgetEverythingLearned(brain: brain) }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("Deletes every memory, the timeline and the notes about you. Shared folders and tools stay.")
+            Text("Deletes every memory, the timeline, the notes about you, everything learned about your apps and the records of past jobs. Your conversation, Smart Replays, skills, shared folders and tools stay.")
         }
     }
 

@@ -93,7 +93,7 @@ final class DottieReplayPlayer {
             guard let target = step.target else { return "no saved target" }
             onProgress?(progressPrefix + "clicking \(target.label ?? target.title ?? "it")")
             guard let point = await locate(target) else { return "couldn't find \(target.label ?? target.title ?? "the thing to click")" }
-            // A saved Send or Delete still gets its countdown with Cancel.
+            // A saved Send or Delete is checked like any other.
             guard await DottieRiskyCountdown.shared.allowRiskyClick(modelLabel: target.label ?? target.title ?? "", at: point) else {
                 return "the user cancelled \(target.label ?? target.title ?? "the click")"
             }
@@ -122,6 +122,7 @@ final class DottieReplayPlayer {
             }
             if flag("press_enter") {
                 try? await Task.sleep(nanoseconds: 150_000_000)
+                guard await DottieRiskyCountdown.shared.allowRiskyKeys("return") else { return "the user said no to Return" }
                 DottieScreenActionPerformer.press(keyCombination: "enter")
             }
             return nil

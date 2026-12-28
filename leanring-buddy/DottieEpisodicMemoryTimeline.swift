@@ -217,7 +217,7 @@ struct DottieScreenMemorySettings: View {
     @ObservedObject var brain: DottieBrain
     @ObservedObject var screenMemory: DottieScreenMemory
     @ObservedObject var habits: DottieHabits
-    @AppStorage(DottieAppMemory.enabledDefaultsKey) private var isAppMemorySwitchedOn = true
+    @State private var isLearningApps = DottieAppMemory.shared.isEnabled
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
@@ -235,13 +235,15 @@ struct DottieScreenMemorySettings: View {
                 HomeMoreRowDivider()
                 HomeMoreRow(
                     title: "Learn my apps as I use them",
-                    subtitle: screenMemory.isEnabled
-                        ? "A memory of each app\u{2019}s pages and buttons, so screen jobs find things faster. Never what you type."
-                        : "Needs \u{201C}Remember what\u{2019}s on my screen\u{201D} on too.",
+                    subtitle: "A memory of each app\u{2019}s pages and buttons, so screen jobs find things faster. Never what you type.",
                     trailing: {
-                        DottieToggle(isOn: $isAppMemorySwitchedOn, accessibilityTitle: "Learn my apps as I use them")
-                            .disabled(!screenMemory.isEnabled)
-                            .opacity(screenMemory.isEnabled ? 1 : 0.5)
+                        DottieToggle(
+                            isOn: Binding(get: { isLearningApps }, set: { newValue in
+                                DottieAppMemory.shared.setLearnsAppsAsUserGoes(newValue)
+                                isLearningApps = newValue
+                            }),
+                            accessibilityTitle: "Learn my apps as I use them"
+                        )
                     }
                 )
                 HomeMoreRowDivider()

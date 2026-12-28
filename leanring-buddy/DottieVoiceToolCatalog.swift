@@ -21,39 +21,31 @@ enum DottieVoiceToolCatalog {
     static let findToolFunctionName = "find_tool"
     static let useToolFunctionName = "use_tool"
 
-    /// Tools a user reaches for in a normal day, kept direct so they never
-    /// cost an extra round trip through find_tool.
-    static let directFunctionNames: Set<String> = [
-        "point_at_element", "send_to_higher_model", "search_web",
-        "do_task_on_screen", "stop_screen_task", "answer_screen_job",
-        "guide_user", "guide_next", "stop_guide",
-        "start_helper", "list_helpers", "check_helper",
-        "recall_memory", "remember", "ask_brain",
-        "control_device",
-        "click_on_screen", "press_keys", "open_url", "type_text", "copy_to_clipboard",
-        "run_applescript", "get_schedule", "add_reminder",
-        // The user's connected apps (Home → Tools). Through use_tool, a
-        // connected app's arguments were JSON inside JSON, and Live often
-        // gave up or sent them wrong.
-        "apps_and_tools", "use_app_tool",
-        // Drawing. Through use_tool, a drawing's steps were JSON inside
-        // JSON, and asks that didn't say "draw" never found the tool.
-        "explain_on_screen", "draw_on_screen", "clear_drawings", "write_notes", "read_closely",
-        // Opening apps, windows, music and volume done on the Mac by the
-        // instant lane and Needle, mid-answer, with no screenshot.
-        "quick_mac_action",
-        // A web page's list or table into a new sheet, read from the browser.
-        "copy_page_to_sheet"
-    ]
+    /// Tools never offered to Claude: the one left over from Gemini Live
+    /// (Claude points with a [POINT:] tag) and the tools of hidden features.
+    static func notOfferedToolNames(shownExtras: Set<DottieExtraFeatures.Feature>) -> Set<String> {
+        DottieExtraFeatures.hiddenToolNames(shown: shownExtras).union(["point_at_element"])
+    }
 
-    /// One line for the voice prompt naming what the hidden tools cover, so
-    /// the model knows to look for them. Keep it in step with what isn't in
-    /// directFunctionNames.
-    static let hiddenToolAreasSummary = "scrolling, your cursor's shape (change_cursor), the browser and its tabs, screenshots, apple shortcuts, adding calendar events, the reminders list and ticking one off, contacts, meeting notes, projects (list_projects) and helper teams, stopping helpers and opening what they made, saved pictures (find_pictures, save_picture), smart home device list (home_devices) and tv jobs, memories by time and forgetting (memories), games, recording gameplay (gameplay_recording), your level, 24/7 jobs, rewriting selected text, watching the screen for something, focus mode, folder cleanup, replays of past screen jobs, learned shortcuts (learned_shortcuts), the user's saved form details (form_details), smart replays (smart_replays: watch the user do a job once, then redo it by meaning; commercial ones for filming), self-check, about yourself and your settings (about_me), saving the user's corrections about how an app works (save_app_lesson), installing skills for the Dots from a folder (install_skills), installing command-line tools, the code editor (code_editor: open, show or change code in Home → Code), watch-and-learn how-tos (watch_and_learn), and away mode (away_mode)"
+    /// One line for Claude's prompt naming what find_tool covers, so it
+    /// knows to look. Keep it in step with what isn't in
+    /// DottieTalkerProtocol.requestToolNames.
+    static let findableToolAreasSummary = "guiding the user through an app step by step or a tour of it (guide_user, guide_next, stop_guide), remembering a fact and recalling the past (remember, recall_memory, memories), digging through their files and tools (ask_brain), the calendar and today's schedule (get_schedule, add_calendar_event), the reminders list, contacts, how helpers are doing and what they made (list_helpers, check_helper, stop_helper, open_helper_result), helper teams, projects (list_projects), 24/7 jobs (keep_working), reading small print closely (read_closely), typing text into the box in front (type_text), scrolling, simple marks on the screen (draw_on_screen, clear_drawings), screenshots, apple shortcuts, meeting notes, saved pictures (find_pictures, save_picture), rewriting selected text, watching the screen for something, focus mode, folder cleanup, replays of past screen jobs, learned shortcuts (learned_shortcuts), the user's saved form details (form_details), smart replays (smart_replays), watching or being taught a job (watch_and_learn), the user's corrections about an app (save_app_lesson), self-check, about yourself and your settings (about_me), installing skills or command-line tools, and away mode (away_mode)"
 
     /// Extra words find_tool matches on, for asks that don't share words
     /// with the tool's description ("turn into a cat" → change_cursor).
     private static let extraSearchWordsByToolName: [String: String] = [
+        "guide_user": "guide teach show me how walk through learn tutorial tour rundown steps where find in app",
+        "send_to_higher_model": "think harder smarter careful closer look reason hard question explain code bug why",
+        "guide_next": "guide next continue done got it step",
+        "stop_guide": "guide stop end enough",
+        "remember": "remember fact save memory note about me keep in mind",
+        "recall_memory": "recall remember memory past earlier yesterday what was i working on find again",
+        "ask_brain": "brain dig files folder search my documents resume repos",
+        "get_schedule": "schedule calendar agenda today tomorrow week meetings events free busy day",
+        "list_helpers": "helpers dots list who running working status",
+        "check_helper": "helper dot check status progress how is doing finished stuck",
+        "control_device": "smart home light lights lamp tv plug thermostat turn on off dim",
         "stop_helper": "stop cancel helper dot",
         "gameplay_recording": "record recording gameplay game me playing capture keys keybinds clip replay play back do what i recorded routine",
         "open_helper_result": "open show result website file folder helper made",
@@ -117,7 +109,7 @@ enum DottieVoiceToolCatalog {
 
     static let findToolFunctionDeclaration: [String: Any] = [
         "name": findToolFunctionName,
-        "description": "Find one of your other tools (listed by area in your instructions) for what the user wants. Returns the best matches with their description and arguments; then run one with use_tool. Skip it when you already know the tool's name and arguments.",
+        "description": "Find one of your other tools for what the user wants. They cover " + findableToolAreasSummary + ". Returns the best matches with their description and arguments; then run one with use_tool. Skip it when you already know the tool's name and arguments.",
         "parameters": [
             "type": "OBJECT",
             "properties": [
@@ -166,14 +158,12 @@ enum DottieVoiceToolCatalog {
         return parsedArguments
     }
 
-    /// find_tool's answer: the best few hidden tools for the ask, each with
-    /// its name, description and argument schema. When nothing matches, the
-    /// names of every hidden tool, so the model can try again.
-    static func matchingToolsText(
-        for whatTheUserWants: String,
-        amongHiddenDeclarations hiddenDeclarations: [[String: Any]],
+    /// The best few tools for the ask, most fitting first; empty when none fit.
+    static func toolsMatching(
+        _ whatTheUserWants: String,
+        in hiddenDeclarations: [[String: Any]],
         toolsRankedByMeaning: [(name: String, similarity: Float)] = []
-    ) -> String {
+    ) -> [[String: Any]] {
         let queryWords = searchWords(in: whatTheUserWants)
         let normalizedQuery = whatTheUserWants.lowercased().replacingOccurrences(of: " ", with: "_")
         // Needle's closest three by meaning get a nudge (3, 2, 1), but only
@@ -208,11 +198,21 @@ enum DottieVoiceToolCatalog {
             }
         }
 
-        let bestDeclarations = scoredDeclarations
+        return scoredDeclarations
             .sorted { $0.score > $1.score }
             .prefix(maximumToolsPerSearch)
             .map { scoredDeclaration in scoredDeclaration.declaration }
+    }
 
+    /// find_tool's answer: the best few hidden tools for the ask, each with
+    /// its name, description and argument schema. When nothing matches, the
+    /// names of every hidden tool, so the model can try again.
+    static func matchingToolsText(
+        for whatTheUserWants: String,
+        amongHiddenDeclarations hiddenDeclarations: [[String: Any]],
+        toolsRankedByMeaning: [(name: String, similarity: Float)] = []
+    ) -> String {
+        let bestDeclarations = toolsMatching(whatTheUserWants, in: hiddenDeclarations, toolsRankedByMeaning: toolsRankedByMeaning)
         guard !bestDeclarations.isEmpty else {
             let hiddenToolNames = hiddenDeclarations.compactMap { $0["name"] as? String }.sorted()
             return "no tool matched \"\(whatTheUserWants)\". the tools you can find are: \(hiddenToolNames.joined(separator: ", ")). call find_tool again with other words or one of these names."

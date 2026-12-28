@@ -109,11 +109,21 @@ function secondsUntilNextDay(now: Date): number {
 }
 
 /**
+ * How many times the day's limits a signed-in account's Mac gets. What an
+ * account may spend is decided by its plan's month (accounts.ts), so for it
+ * the day only stops something running away; without this a paid plan met
+ * the same daily wall as a stranger.
+ */
+export const SIGNED_IN_DAILY_LIMIT_MULTIPLIER = 10;
+
+/**
  * Counts this request, and answers with the refusal to send back when the
  * install has used up the area for today (or is new on a day that already
- * took in its share of new installs). Undefined means go ahead.
+ * took in its share of new installs). Undefined means go ahead. Someone who
+ * signed in is never turned away for being new: that cap is for copies
+ * nobody has signed in to.
  */
-export async function usageRefusal(request: Request, url: URL, settings: UsageLimitSettings): Promise<Response | undefined> {
+export async function usageRefusal(request: Request, url: URL, settings: UsageLimitSettings, isSignedIn = false): Promise<Response | undefined> {
   const area = usageArea(request.method, url.pathname);
   if (!area || !settings.INSTALL_USAGE) return undefined;
 
@@ -128,7 +138,7 @@ export async function usageRefusal(request: Request, url: URL, settings: UsageLi
     const counter = settings.INSTALL_USAGE.get(settings.INSTALL_USAGE.idFromName(identity));
     const counterResponse = await counter.fetch("https://install-usage/count", {
       method: "POST",
-      body: JSON.stringify({ area, limit: limits[area], newInstallLimit: limits.newInstalls, day: now.toISOString().slice(0, 10) }),
+      body: JSON.stringify({ area, limit: limits[area] * (isSignedIn ? SIGNED_IN_DAILY_LIMIT_MULTIPLIER : 1), newInstallLimit: isSignedIn ? null : limits.newInstalls, day: now.toISOString().slice(0, 10) }),
     });
     verdict = await counterResponse.json();
   } catch (error) {
@@ -164,7 +174,7 @@ export class InstallUsage {
       return jsonResponse({ days });
     }
 
-    const body = await request.json<{ area?: string; limit?: number; newInstallLimit?: number; day?: string; category?: string } & Partial<AnswerSpend>>().catch(() => ({}) as Record<string, undefined>);
+    const body = await request.json<{ area?: string; limit?: number; newInstallLimit?: number | null; day?: string; category?: string } & Partial<AnswerSpend>>().catch(() => ({}) as Record<string, undefined>);
     const day = body.day ?? "";
     const limit = body.limit ?? 0;
 
@@ -196,7 +206,9 @@ export class InstallUsage {
       return jsonResponse({ allowed: true });
     }
 
-    if (!(await storage.get<boolean>("known"))) {
+    if (body.newInstallLimit === null) {
+      await storage.put("known", true);
+    } else if (!(await storage.get<boolean>("known"))) {
       const directory = this.settings.INSTALL_USAGE?.get(this.settings.INSTALL_USAGE.idFromName("directory"));
       const directoryResponse = await directory?.fetch("https://install-usage/new-install", { method: "POST", body: JSON.stringify({ limit: body.newInstallLimit ?? 0, day }) });
       const directoryVerdict = (await directoryResponse?.json<{ allowed: boolean }>()) ?? { allowed: true };

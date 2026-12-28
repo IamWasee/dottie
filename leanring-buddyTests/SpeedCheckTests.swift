@@ -53,6 +53,16 @@ struct SpeedCheckTests {
         #expect(milliseconds < 250, "100 asks took \(milliseconds) ms")
     }
 
+    @Test func checkingLongAnswersForFalsePrivacyPromises() {
+        let longAnswer = String(repeating: "i never look at that page, and your notes are on the left side of the screen. ", count: 25)
+        let milliseconds = fastestMilliseconds {
+            for _ in 0..<10 {
+                _ = DottiePrivacyFacts.truthfulAnswer(longAnswer, question: "where do my notes go when i close the app?")
+            }
+        }
+        #expect(milliseconds < 500, "10 answers took \(milliseconds) ms")
+    }
+
     @Test func fillingTheContextWindowFromAFullConversation() {
         let longMessage = String(repeating: "word ", count: 48)
         let savedEntries = (0..<200).map { entryNumber in
@@ -106,6 +116,16 @@ struct SpeedCheckTests {
             _ = DottieJevDriverPlan.requestBody(goal: taskText, movesSoFar: [], knownHowTo: "", options: options)
         }
         #expect(milliseconds < 200, "one Jev step took \(milliseconds) ms")
+    }
+
+    @Test func readingABigFolderAndALongRequestOnEachStep() {
+        let itemNames = (0..<3_000).map { "mod number \($0).jar" }
+        let longRequest = String(repeating: "open the folder, do not download, move or delete anything, then check it. ", count: 40)
+        let milliseconds = fastestMilliseconds {
+            _ = DottieOpenFolderPlan.text(folderName: "mods", itemNames: itemNames)
+            _ = DottieAskedWords.withoutLimits(longRequest)
+        }
+        #expect(milliseconds < 400, "a 3,000 item folder took \(milliseconds) ms")
     }
 
     @Test func doingASavedTasksStepOnAPackedScreen() throws {

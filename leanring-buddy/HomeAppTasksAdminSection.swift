@@ -123,12 +123,12 @@ struct HomeAppTasksAdminSection: View {
             }
             Button("Cancel", role: .cancel) { placeToForget = nil }
         } message: {
-            Text("Its remembered pages, tasks, how it works, watched how-tos, keyboard shortcuts and your notes are removed. Dottie learns it again only if she uses it or you teach her.")
+            Text("Its remembered pages, tasks, how it works, watched how-tos, replays, tips, keyboard shortcuts, your notes and its moments in the timeline are removed. Your Smart Replays and conversation stay. Dottie learns it again only if she uses it or you teach her.")
         }
     }
 
     private func forget(_ place: DottieKnownPlace) {
-        appNotes.forgetEverything(aboutPlace: place.placeKey)
+        DottieForgetting.forget(placeKey: place.placeKey, appName: place.appName)
         expandedPlaceKeys.remove(place.placeKey)
         draftNotesByPlace[place.placeKey] = nil
         memoryPlaces = DottieAppMemory.shared.knownPlacesForAdmin()

@@ -84,6 +84,12 @@ enum DottieQuickMacAction {
             foundPlan = await DottieNeedleRouter.shared.plan(for: actionText)
         }
         guard let foundPlan, kind(of: foundPlan).mayRunFromAModel else {
+            // A folder or file deeper than the usual places, found by its
+            // name the way a person would search the Mac for it.
+            if let openedText = await DottieNamedItemOpener.openAnywhere(actionText) {
+                DottieLog.notice("⚡ quick_mac_action searched the Mac for what to open")
+                return openedText
+            }
             DottieLog.notice("⚡ quick_mac_action: no instant way, the model does it")
             return "couldn't do \"\(actionText)\" instantly. Do this step your usual way."
         }
@@ -110,9 +116,5 @@ enum DottieQuickMacActionTools: DottieToolModule {
                 }
             )
         ]
-    }
-
-    static var voicePromptSection: String {
-        "Quick Mac actions: when a step is opening or quitting an app, opening a folder or file, moving a window, music, volume, a Google/YouTube search, a named shortcut or a reminder, use quick_mac_action with a few plain words; it's instant and needs no screenshot."
     }
 }

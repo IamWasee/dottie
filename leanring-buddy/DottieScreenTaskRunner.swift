@@ -55,9 +55,15 @@ final class DottieScreenTaskRunner {
 
     /// How many looks a job gets. A job can turn long after it starts
     /// (the model plans it), so this is asked again on every step.
-    static func stepLimit(isLongJob: Bool) -> Int {
-        return isLongJob ? maximumLongJobSteps : maximumSteps
+    /// A repeated job handed over with 80 patients still to add gets looks
+    /// for all of them, not 120 for everything that's left.
+    static func stepLimit(isLongJob: Bool, roundsLeft: Int = 1) -> Int {
+        max(isLongJob ? maximumLongJobSteps : maximumSteps, maximumSteps * min(max(roundsLeft, 1), DottieJobMemory.maximumRounds))
     }
+
+    /// The screen was already waited for after the last move.
+    private var hasSettledSinceLastMove = false
+
     /// Fast and on the free tier; the Worker falls back to other Flash
     /// models when it's busy.
     private static let taskModel = DottieModelPicker.normalModelName
@@ -108,10 +114,6 @@ final class DottieScreenTaskRunner {
     /// The front window's controls, numbered for the step model, kept so a
     /// picked one is checked again right before acting.
     private let screenElements = DottieScreenElements()
-    /// The model for this job's steps (DottieModelPicker), and how hard
-    /// the job looked: simple jobs use the quickest model.
-    private var jobModel: String?
-    private var jobTier: DottieModelPicker.Tier = .normal
     /// "⚡ done from memory in 2.1s" when the last job used a replay.
     private(set) var lastReplayReport: String?
     /// Every move and tool call of the job running now or that just ended,
@@ -144,6 +146,9 @@ final class DottieScreenTaskRunner {
     private var finishRejectionCount = 0
     /// Jev's "not done yet" on a fresh screen held a finish back this job.
     private var jevHeldBackAFinish = false
+    /// The job ended while a check still said it wasn't done: nothing of it
+    /// is kept as a way that works (DottieFinishDoubt).
+    private var lastFinishWasDoubted = false
     /// The job running now repeats a task (several rounds).
     private var isRepeatedJobRunning = false
     private static let maximumFinishRejections = 2
@@ -156,9 +161,6 @@ final class DottieScreenTaskRunner {
     private var lastTypedIntoSecureField = false
     /// How long a question waits for the user before the job stops.
     private static let answerWaitSeconds: Double = 180
-    /// Risky buttons the user allowed from their phone during this job, so
-    /// a second click on the same one doesn't ask again.
-    private var approvedRiskyLabels: Set<String> = []
 
     var isRunning: Bool { runTask != nil }
     /// The running job's turn with the pointer (DottieScreenJobPointer).
@@ -181,15 +183,14 @@ final class DottieScreenTaskRunner {
         currentTaskText = taskText
         DottieScreenJobHints.shared.reset()
         DottieScreenJobHints.shared.jobIsRunning = true
-        jobModel = nil
-        jobTier = .normal
         lastReplayReport = nil
         currentGoal = nil
         isLongJob = false
         finishRejectionCount = 0
         jevHeldBackAFinish = false
+        lastFinishWasDoubted = false
         userSecrets = [:]
-        approvedRiskyLabels = []
+        DottieRiskyCountdown.shared.beginJob(taskText: taskText)
         lastTypedIntoSecureField = false
         pendingExtraImageParts = []
         referenceImageParts = referenceImages.enumerated().flatMap { index, referenceImage -> [[String: Any]] in
@@ -220,7 +221,8 @@ final class DottieScreenTaskRunner {
             DottieUserTakeover.shared.endJob(pointerJobNumber)
             guard !Task.isCancelled else { return }
             DottieScreenJobHints.shared.jobIsRunning = false
-            if case .finished = outcome {
+            if case .finished = outcome, !self.lastFinishWasDoubted {
+                DottieEarlierTries.shared.finished()
                 DottieScriptRuns.shared.forget(request: taskText)
                 DottieScreenJobHints.shared.keepWorkingHintsAsLessons(taskText: taskText, appName: NSWorkspace.shared.frontmostApplication?.localizedName)
             }
@@ -311,6 +313,16 @@ final class DottieScreenTaskRunner {
         // runs again from memory, and Gemini only steps in where the
         // screen doesn't match.
         let jobContext = DottieReplayContext.current()
+        // The job was asked for in Home, which is still in front: it goes
+        // behind the app the job is about.
+        await DottieOwnWindowsAside.stepAside()
+        if Task.isCancelled { return .stopped }
+        // The same job asked again after a try that got stuck starts knowing
+        // what did nothing.
+        let earlierTry = DottieEarlierTries.shared.begin(taskText: taskText)
+        var missedClicks = DottieJobMissedClicks()
+        var clickLabelsSinceLastLook: [String] = []
+        if let earlierTry { lessonsText = earlierTry.note + "\n" + lessonsText }
         // Understand the goal before acting. Quick asks skip this; long
         // ones get a goal and plan without a model call when one's known.
         let jobSize = DottieTaskGoals.size(of: taskText)
@@ -357,6 +369,7 @@ final class DottieScreenTaskRunner {
                     replayedStepCount = playedSteps.count
                     lessonsText += "\nDottie already did every step of this job from memory: \(playedSteps.map(\.summary).joined(separator: "; ")). Check the screen: if the task is done, call finish with the answer, read fresh from the screen. If not, carry on from here."
                 case .handedOver(let playedSteps, let note):
+                    if let refusedMove = DottieRiskyCountdown.shared.refusedMove { return Self.stoppedBefore(refusedMove) }
                     replayUsed = replay
                     recordedSteps = playedSteps
                     replayedStepCount = playedSteps.count
@@ -412,10 +425,12 @@ final class DottieScreenTaskRunner {
         // Dottie could do now (screen texts, the request's words, sites,
         // apps). The step model below only carries on where Jev got unsure.
         if referenceImageParts.isEmpty, replayUsed == nil {
+            showRoundProgress(round: jobMemory.currentRound, totalRounds: jobMemory.totalRounds)
             let jevActions = DottieJevDriver.Actions(
                 progress: { [weak self] stepNumber, line in self?.onProgress?(stepNumber, line) },
                 click: { [weak self] point, label, clickCount, isRightClick, screen, stepNumber in
-                    _ = await self?.performClick(at: point, label: label, isDoubleClick: clickCount == 2, isRightClick: isRightClick, screen: screen, stepNumber: stepNumber)
+                    guard let result = await self?.performClick(at: point, label: label, isDoubleClick: clickCount == 2, isRightClick: isRightClick, screen: screen, stepNumber: stepNumber) else { return false }
+                    return DottieJevDriverPlan.clickWasMade(result)
                 },
                 hover: { [weak self] point, label, screen, stepNumber in
                     _ = await self?.performHover(at: point, label: label, screen: screen, stepNumber: stepNumber)
@@ -430,16 +445,19 @@ final class DottieScreenTaskRunner {
                 askUser: { [weak self] question, stepNumber in
                     await self?.waitForUserAnswer(question: question, kind: "missing_info", stepNumber: stepNumber)
                 },
-                mayGoOn: { [weak self] in self?.refusedFinalButton == nil }
+                mayGoOn: { [weak self] in self?.refusedFinalButton == nil && DottieRiskyCountdown.shared.refusedMove == nil },
+                roundStarted: { [weak self] round, totalRounds in self?.showRoundProgress(round: round, totalRounds: totalRounds) }
             )
             let jevOutcome = await DottieJevDriver.run(taskText: taskText, knownHowTo: lessonsText, startKnowledge: startKnowledge,
-                                                       usesAppMemory: usesAppMemory, startMemory: jobMemory, actions: jevActions)
+                                                       usesAppMemory: usesAppMemory, startMemory: jobMemory,
+                                                       earlierMissedClicks: Set((earlierTry?.missedClicks ?? [:]).keys), actions: jevActions)
             jobReport.addJevRun(DottieJevDriver.lastRunStats)
             lastJobJevStats = DottieJevDriver.lastRunStats
             jevRecording = DottieJevDriver.lastRecording
             jevPathProblem = DottieJevDriver.lastPathProblem
+            missedClicks = DottieJevDriver.lastMissedClicks
             taskKeptThisJob = guessDidSteps || earlierRun != nil || DottieJevDriver.lastRunKeptItsTask
-            if let refusedFinalButton { return Self.stoppedBefore(refusedFinalButton) }
+            if let refusedMove = refusedFinalButton ?? DottieRiskyCountdown.shared.refusedMove { return Self.stoppedBefore(refusedMove) }
             // The step model goes on from the round Jev got to.
             jobMemory = DottieJevDriver.lastJobMemory
             if Task.isCancelled { return .stopped }
@@ -447,7 +465,7 @@ final class DottieScreenTaskRunner {
             case .finished(let stepCount):
                 DottieScreenLessons.shared.recordOutcome(lessonIDs: lessonSelection.lessonIDs, succeeded: true)
                 lastReplayReport = "🎯 done on her own in \(stepCount) step\(stepCount == 1 ? "" : "s")"
-                return .finished(answer: "Done.")
+                return .finished(answer: DottieScreenJobDoneSummary.line(recordedSteps: jevRecording.steps, jobMemory: jobMemory))
             case .answered(let answer, let stepCount):
                 DottieScreenLessons.shared.recordOutcome(lessonIDs: lessonSelection.lessonIDs, succeeded: true)
                 lastReplayReport = "🎯 got there in \(stepCount) step\(stepCount == 1 ? "" : "s") and the answer was read off the screen"
@@ -458,21 +476,27 @@ final class DottieScreenTaskRunner {
                 break
             }
         }
+        // The step model follows the plan and says which step it's on.
+        if let currentGoal {
+            onPlanChanged?(currentGoal.steps, currentGoal.currentStepIndex)
+        } else {
+            showRoundProgress(round: jobMemory.currentRound, totalRounds: jobMemory.totalRounds)
+        }
         // The step model gets the app's card and the saved task's notes too.
         if !appKnowledgeText.isEmpty {
             lessonsText += "\n" + appKnowledgeText
         }
-        // How hard the job is decides the model; asked while the first
-        // screenshot is taken.
-        let tierTask = Task { () -> DottieModelPicker.Tier in
-            return await DottieModelPicker.isSimpleScreenJob(taskText) ? .tiny : .normal
-        }
+        // Words that don't say whether the job is long: the Mac's own model
+        // is asked while the first screenshot is taken.
+        let looksSimpleTask = Task { jobSize == .unsure ? await DottieModelPicker.isSimpleScreenJob(taskText) : true }
 
-        var stepLimit = Self.stepLimit(isLongJob: isLongJob)
-        for stepNumber in 1...Self.maximumLongJobSteps {
+        let roundsLeftAtHandOver = jobMemory.totalRounds - jobMemory.currentRound + 1
+        var stepLimit = Self.stepLimit(isLongJob: isLongJob, roundsLeft: roundsLeftAtHandOver)
+        // A job can turn long on the way, so the loop runs to the longer limit.
+        for stepNumber in 1...Self.stepLimit(isLongJob: true, roundsLeft: roundsLeftAtHandOver) {
             if Task.isCancelled { return .stopped }
-            if let refusedFinalButton { return Self.stoppedBefore(refusedFinalButton) }
-            stepLimit = Self.stepLimit(isLongJob: isLongJob)
+            if let refusedMove = refusedFinalButton ?? DottieRiskyCountdown.shared.refusedMove { return Self.stoppedBefore(refusedMove) }
+            stepLimit = Self.stepLimit(isLongJob: isLongJob, roundsLeft: roundsLeftAtHandOver)
             if stepNumber > stepLimit { break }
             jobReport.stepModelSteps += 1
 
@@ -484,6 +508,8 @@ final class DottieScreenTaskRunner {
                 windowChangeNote = await Self.followWindowChanges(since: windowsBefore)
             }
 
+            await DottieOwnWindowsAside.stepAside()
+            if Task.isCancelled { return .stopped }
             let screenshotDimension = Self.maximumScreenshotDimension
             guard let screen = await DottieDisplayCapture.captureActiveDisplay(maximumDimension: screenshotDimension) else {
                 return .failed(reason: "I couldn't see the screen. Dottie needs Screen Recording permission.")
@@ -510,14 +536,22 @@ final class DottieScreenTaskRunner {
             if jobMemory.isRepeatedJob || stepNumber > Self.stepsBeforeJobMemoryNote {
                 screenNote += "\n" + jobMemory.stateText()
             }
+            let openFolderText = await DottieOpenFolderContents.textForFrontFolder()
+            if !openFolderText.isEmpty {
+                screenNote += "\n" + openFolderText
+            }
             let controlListText = screenElements.readList(onDisplay: screen.displayFrame)
             if !controlListText.isEmpty {
                 screenNote += "\n" + controlListText
             }
             if didActSinceLastLook,
                let previousScreenFingerprint, Self.isSameScreen(previousScreenFingerprint, screenFingerprint) {
-                DottieBackgroundInput.noteLastMoveChangedNothing()
-                screenNote += "\nThe screen looks exactly the same as before your last action, so it probably didn't work (or it was already done). Don't repeat it: look at what's really on screen and try a different way, like pressing return, clicking a different spot or result, closing a popup, scrolling, or waiting."
+                let missedWithoutThePointer = DottieBackgroundInput.noteLastMoveChangedNothing()
+                let mayClickAgain = missedWithoutThePointer && !clickLabelsSinceLastLook.isEmpty
+                    && clickLabelsSinceLastLook.allSatisfy { DottieBackgroundInputPlan.mayClickAgainWithRealPointer(label: $0) }
+                screenNote += mayClickAgain
+                    ? "\nThe screen looks exactly the same as before your last action: the click may not have reached the app. If it's still the right thing to click, click it once more (it now uses the real mouse); otherwise try a different way."
+                    : "\nThe screen looks exactly the same as before your last action, so it probably didn't work (or it was already done). Don't repeat it: look at what's really on screen and try a different way, like pressing return, clicking a different spot or result, closing a popup, scrolling, or waiting."
                 // Clicks that changed nothing aren't part of the replay, and
                 // are remembered on their page so the next job skips them.
                 let frontPageNow = DottieAppMemory.shared.frontPageForScreenJob(context: DottieReplayContext.current())
@@ -531,18 +565,20 @@ final class DottieScreenTaskRunner {
                     }
                     recordedSteps.remove(at: index)
                 }
-                escalateModelIfSimple()
+                for missedLabel in mayClickAgain ? [] : clickLabelsSinceLastLook
+                where missedClicks.noteMiss("click:" + missedLabel.lowercased(), moveNumber: jobMemory.totalMovesNoted) {
+                    DottieEarlierTries.shared.noteMiss(signature: "click:" + missedLabel.lowercased(), summary: "clicked \(missedLabel)")
+                }
             }
+            clickLabelsSinceLastLook = []
             unconfirmedStepIndices = []
             if let repeatedAction = Self.repeatedAction(in: recentActionSignatures) {
                 screenNote += "\nYou've done \(repeatedAction) several times and it isn't getting you further. Stop doing it. Check which steps of the task are already done on this screen and move to the next one, or try a completely different way."
-                escalateModelIfSimple()
             } else if let actionCycle = Self.alternatingActions(in: recentActionSignatures) {
                 // Back and forth (scroll up, scroll down…) or round in a
                 // circle of three: on the OpenEMR demo (27 Nov) the job
                 // scrolled up and down for 18 steps unnoticed.
                 screenNote += "\nYou keep going round in a loop: \(actionCycle). It isn't getting you anywhere. Stop it: check what this screen shows is already done, then do the next part of the task a different way (another control, Tab to the next field, or finish if it's done)."
-                escalateModelIfSimple()
             }
             previousScreenFingerprint = screenFingerprint
             didActSinceLastLook = false
@@ -553,13 +589,8 @@ final class DottieScreenTaskRunner {
             userParts.append(["inlineData": ["mimeType": "image/jpeg", "data": screen.jpegData.base64EncodedString()]])
             userParts.append(contentsOf: pendingExtraImageParts)
             pendingExtraImageParts = []
-            if jobModel == nil {
-                jobTier = await tierTask.value
-                jobModel = DottieModelPicker.shared.pick(jobTier)
-                // Words that didn't say, and a job that doesn't look simple.
-                if jobSize == .unsure, jobTier == .normal {
-                    isLongJob = true
-                }
+            if stepNumber == 1, !(await looksSimpleTask.value) {
+                isLongJob = true
             }
             let planReminder = isLongJob ? (currentGoal.map { $0.promptText + "\n" } ?? "") : ""
             userParts.append(["text": contents.isEmpty
@@ -594,6 +625,11 @@ final class DottieScreenTaskRunner {
                 if Task.isCancelled { return .stopped }
                 consecutiveRequestFailures += 1
                 DottieLog.warning("⚠️ Screen task step \(stepNumber) failed: \(error.localizedDescription)")
+                // The month's use is spent or the plan doesn't include this:
+                // asking again gets the same no, so say it now, in its words.
+                if let planRefusal = (error as NSError).userInfo[Self.planRefusalKey] as? String {
+                    return .failed(reason: planRefusal)
+                }
                 let isRateLimited = (error as NSError).code == 429
                 if consecutiveRequestFailures >= 3 {
                     let statusCode = (error as NSError).code
@@ -604,10 +640,6 @@ final class DottieScreenTaskRunner {
                 // little later each time so a per-minute limit can reset.
                 contents.removeLast()
                 pendingFunctionResponseParts = functionResponsesForThisTurn
-                // A busy or slow model is skipped for a while; after two
-                // misses in a row the quickest model takes over the steps.
-                let failedModel = jobModel ?? ""
-                jobModel = DottieModelPicker.shared.pick(consecutiveRequestFailures >= 2 ? .tiny : jobTier, avoiding: [failedModel])
                 onProgress?(stepNumber, "slow answer, asking again (\(consecutiveRequestFailures) of 2)")
                 let backoffSeconds = UInt64(consecutiveRequestFailures) * (isRateLimited ? 5 : 1)
                 try? await Task.sleep(nanoseconds: backoffSeconds * 1_000_000_000)
@@ -668,6 +700,8 @@ final class DottieScreenTaskRunner {
                                                             matchedTaskID: startKnowledge.task?.id, pathProblem: jevPathProblem)
                         }
                         recentActionSignatures = []
+                        if currentGoal == nil { showRoundProgress(round: jobMemory.currentRound, totalRounds: jobMemory.totalRounds) }
+                        missedClicks = DottieJobMissedClicks()
                         onProgress?(stepNumber, "round \(jobMemory.currentRound) of \(jobMemory.totalRounds)")
                         respond("round \(jobMemory.currentRound - 1) done. Now round \(jobMemory.currentRound) of \(jobMemory.totalRounds): do the same steps as round 1 for the next one.")
                     } else {
@@ -722,21 +756,32 @@ final class DottieScreenTaskRunner {
                         respond("not finished: \(problem)")
                         continue
                     }
+                    // It ended while its own checks still said no: the user
+                    // hears that, and none of it is kept as a way that works.
+                    let checkStillSaysNotDone = didSucceed
+                        ? await finishCheckStillSaysNo(actedThisTurn: actedThisTurn, doneCheck: arguments.dottieString("done_check")) : false
+                    if Task.isCancelled { return .stopped }
+                    let answerSaysPartIsLeft = DottieLastScreenJob.finishShouldCarryOn(answer: answer)
+                    let isDoubted = DottieFinishDoubt.isDoubted(saidItSucceeded: didSucceed, checkStillSaysNotDone: checkStillSaysNotDone,
+                                                                answerSaysPartIsLeft: answerSaysPartIsLeft, hasRoundsLeft: jobMemory.hasRoundsLeft)
+                    lastFinishWasDoubted = isDoubted
+                    if isDoubted { DottieLog.notice("🧭 The job ended without its checks agreeing, so it isn't kept as a way that works") }
                     // The reward for the tips (and plan) this job was given.
-                    DottieScreenLessons.shared.recordOutcome(lessonIDs: lessonSelection.lessonIDs + learnedPlanLessonIDs, succeeded: didSucceed)
+                    DottieScreenLessons.shared.recordOutcome(lessonIDs: lessonSelection.lessonIDs + learnedPlanLessonIDs, succeeded: !isDoubted)
                     // A long job that got done keeps its plan for next time.
-                    if didSucceed, isLongJob, let currentGoal, !currentGoal.steps.isEmpty {
+                    if !isDoubted, isLongJob, let currentGoal, !currentGoal.steps.isEmpty {
                         DottieScreenLessons.shared.addPlan(currentGoal, task: taskText, appName: jobContext.appName)
                     }
                     if let lesson = (arguments["lesson"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !lesson.isEmpty {
-                        DottieScreenLessons.shared.add(lesson, task: taskText, appName: NSWorkspace.shared.frontmostApplication?.localizedName, cameFromSuccess: didSucceed)
+                        DottieScreenLessons.shared.add(lesson, task: taskText, appName: NSWorkspace.shared.frontmostApplication?.localizedName, cameFromSuccess: !isDoubted)
                     }
-                    let finalAnswer = answer.isEmpty ? "All done." : answer
-                    if didSucceed, referenceImageParts.isEmpty, !taskKeptThisJob {
+                    let finalAnswer = DottieFinishDoubt.answer(answer.isEmpty ? "All done." : answer, saidItSucceeded: didSucceed,
+                                                               checkStillSaysNotDone: checkStillSaysNotDone, answerSaysPartIsLeft: answerSaysPartIsLeft)
+                    if !isDoubted, referenceImageParts.isEmpty, !taskKeptThisJob {
                         taskKeptThisJob = keepJobAsTask(taskText: taskText, jevRecording: jevRecording, stepModelSteps: recordedSteps,
                                                         matchedTaskID: startKnowledge.task?.id, pathProblem: jevPathProblem)
                     }
-                    if didSucceed, referenceImageParts.isEmpty, !recordedSteps.isEmpty, !guessDidSteps {
+                    if !isDoubted, referenceImageParts.isEmpty, !recordedSteps.isEmpty, !guessDidSteps {
                         saveReplay(taskText: taskText, context: jobContext, steps: recordedSteps, answer: finalAnswer, replacing: replayUsed)
                         if replayedStepCount > 0 {
                             lastReplayReport = "⚡ \(replayedStepCount) of \(recordedSteps.count) steps from memory"
@@ -764,33 +809,19 @@ final class DottieScreenTaskRunner {
                 // new tab each time) piles up tabs, so the third click in a
                 // row is refused.
                 let modelClickLabel = arguments.dottieString("label") ?? ""
-                // While away, the words on the real control (read on the Mac)
-                // count too, so an empty or vague label can't hide a Send.
-                var clickLabel = modelClickLabel
-                if functionName == "click", DottieAwayMode.shared.isAway,
-                   let awayClickPoint = Self.clickPoint(arguments: arguments, screen: screen) {
-                    let controlText = DottieAX.controlText(atAppKitPoint: awayClickPoint)
-                    if DottieAwayMode.isRiskyLabel(controlText), !DottieAwayMode.isRiskyLabel(modelClickLabel) {
-                        clickLabel = modelClickLabel.isEmpty ? controlText : "\(modelClickLabel) (\(controlText))"
-                    }
-                }
                 if functionName == "click",
                    recentActionSignatures.suffix(4).filter({ $0 == actionSignature }).count >= 3 {
                     result = "not clicked: you've already clicked this 3 times. It probably worked and opened somewhere else (a new tab, a new window or another app), or it doesn't do what you think. Look at the window title and the tab bar, switch to the tab or app it opened, or try a different way. Don't click it again."
-                } else if functionName == "click", DottieAwayMode.shared.isAway,
-                          DottieAwayMode.isRiskyLabel(clickLabel), !approvedRiskyLabels.contains(clickLabel.lowercased()),
-                          !(await confirmRiskyClickWhileAway(label: clickLabel, taskText: taskText, screen: screen, stepNumber: stepNumber)) {
-                    // Away, nothing that pays, sends, posts or deletes is
-                    // clicked without a yes from the user's phone. With no
-                    // phone to ask, it waits for the user at the Mac.
-                    if Task.isCancelled { return .stopped }
-                    result = "not clicked: the user said no, didn't answer, or can't be asked right now about clicking \"\(clickLabel)\". Don't click it or anything that does the same. Finish now, saying what's done and that this step is waiting for them."
+                } else if functionName == "click", missedClicks.struckOff.contains("click:" + modelClickLabel.lowercased()) {
+                    result = "not clicked: clicking \"\(modelClickLabel)\" already did nothing twice in this job. Check the right app is in front (open_app brings it there), then take another way."
                 } else {
                     // What it takes to do this step again without Gemini.
                     // Passwords and codes the user gave are never saved.
                     let typesUserSecret = functionName == "type_text" && ((arguments["text"] as? String) ?? "").contains("{{")
                     let replayStep = typesUserSecret ? nil : await replayStep(functionName: functionName, arguments: arguments, screen: screen)
+                    hasSettledSinceLastMove = false
                     result = await perform(functionName: functionName, arguments: arguments, screen: screen, stepNumber: stepNumber)
+                    if functionName == "click", !modelClickLabel.isEmpty { clickLabelsSinceLastLook.append(modelClickLabel) }
                     let typedIntoPasswordBox = functionName == "type_text" && lastTypedIntoSecureField
                     if let replayStep, Self.resultLooksDone(result), !typedIntoPasswordBox {
                         if replayStep.action == "click" || replayStep.action == "scroll" {
@@ -818,8 +849,8 @@ final class DottieScreenTaskRunner {
 
             // Let pages load and animations finish before the next look. A
             // turn that only planned has nothing to wait for.
-            if actedThisTurn {
-                try? await Task.sleep(nanoseconds: 900_000_000)
+            if actedThisTurn, !hasSettledSinceLastMove {
+                await DottieJevDriver.waitForScreenToSettle(opensSomethingNew: false)
             }
         }
 
@@ -849,9 +880,6 @@ final class DottieScreenTaskRunner {
         let player = DottieReplayPlayer()
         player.onProgress = { [weak self] text in self?.onProgress?(0, text) }
         player.onWillClick = { [weak self] point, displayFrame in await self?.onWillClick?(point, displayFrame) }
-        if let planSteps = replay.planSteps, !planSteps.isEmpty {
-            onPlanChanged?(planSteps, 0)
-        }
         isReplaying = true
         let result = await player.play(replay)
         isReplaying = false
@@ -980,15 +1008,6 @@ final class DottieScreenTaskRunner {
         ))
     }
 
-    /// A job that looked simple but isn't going well moves to the normal
-    /// model.
-    private func escalateModelIfSimple() {
-        guard jobTier == .tiny else { return }
-        jobTier = .normal
-        jobModel = DottieModelPicker.shared.pick(.normal)
-        DottieLog.notice("🧭 Screen task: moving to \(jobModel ?? "the normal model")")
-    }
-
     // MARK: - Goals and plans (DottieTaskGoal)
 
     /// The goal and plan a long job starts with: a plan that worked before
@@ -1005,8 +1024,15 @@ final class DottieScreenTaskRunner {
         }
         if let currentGoal {
             DottieLog.notice("🎯 Goal (\(currentGoal.source.rawValue)): \(currentGoal.goal). Done when: \(currentGoal.doneWhen)")
-            onPlanChanged?(currentGoal.steps, currentGoal.currentStepIndex)
         }
+    }
+
+    /// What the progress card shows while Jev drives. Jev doesn't follow the
+    /// plan's steps, so the card stood on "Step 1 of 4" until the job was
+    /// over (Denise's test, 27 Dec). It shows the round of a repeated job,
+    /// and no step count otherwise.
+    private func showRoundProgress(round: Int, totalRounds: Int) {
+        onPlanChanged?(DottieScreenJobRoundProgress.steps(totalRounds: totalRounds), round - 1)
     }
 
     /// The lesson a learned plan came from, to score it with the outcome.
@@ -1119,27 +1145,6 @@ final class DottieScreenTaskRunner {
         }
     }
 
-    /// Away mode: asks the phone, with the screenshot, before clicking a
-    /// button that pays, sends, posts or deletes. True when allowed. False
-    /// when no phone is paired or it can't be reached, so the click waits
-    /// for the user at the Mac instead of going ahead.
-    private func confirmRiskyClickWhileAway(label: String, taskText: String, screen: DottieDisplayCapture.Screenshot, stepNumber: Int) async -> Bool {
-        guard DottieAwayMode.shared.questionsGoToPhone else {
-            onProgress?(stepNumber, "leaving \"\(label)\" for you: no phone to ask")
-            DottieAwayMode.shared.record(.asked, title: "Waiting for you at the Mac", detail: "For \"\(taskText.prefix(160))\", didn't click \"\(label)\" because no phone could be asked.", screenshotJPEG: screen.jpegData)
-            return false
-        }
-        onProgress?(stepNumber, "asking your phone before \"\(label)\"")
-        let isAllowed = await DottieAwayMode.shared.confirmOnPhone(
-            "For \"\(taskText.prefix(160))\", I'm about to click \"\(label)\". Go ahead?",
-            screenshotJPEG: screen.jpegData
-        )
-        if isAllowed {
-            approvedRiskyLabels.insert(label.lowercased())
-        }
-        return isAllowed
-    }
-
     /// Why a finish can't count yet, or nil when it can: the done-when has
     /// to show on a screen taken after the last action. Text recognition on
     /// the Mac catches "still on the password page" without a model call.
@@ -1167,16 +1172,29 @@ final class DottieScreenTaskRunner {
         // the finish back, so a slow or unsure Jev never stops a done job.
         // It holds back once at most, and never on a repeated job, whose
         // done-when (every new patient added) can't show on one screen.
-        if !jevHeldBackAFinish, !isRepeatedJobRunning,
-           let specificDoneWhen = currentGoal?.doneWhen, !specificDoneWhen.isEmpty,
-           let freshScreen = await DottieDisplayCapture.captureActiveDisplay(maximumDimension: Self.maximumScreenshotDimension),
-           let doneProbability = await DottieJev.probability(of: specificDoneWhen, in: freshScreen.image),
-           DottieJevProtocol.clearlyNotDone(probability: doneProbability) {
+        if !jevHeldBackAFinish, !isRepeatedJobRunning, await jevClearlySaysNotDone() {
             DottieLog.notice("🎯 Jev says the job isn't done yet")
             jevHeldBackAFinish = true
             return "a check of the screen says it isn't done yet (done when: \(doneWhen)). Look at the next screenshot and keep going; finish only once it shows."
         }
         return nil
+    }
+
+    /// Jev on a fresh screen: true only for a clear "no".
+    private func jevClearlySaysNotDone() async -> Bool {
+        guard let specificDoneWhen = currentGoal?.doneWhen, !specificDoneWhen.isEmpty,
+              let freshScreen = await DottieDisplayCapture.captureActiveDisplay(maximumDimension: Self.maximumScreenshotDimension),
+              let doneProbability = await DottieJev.probability(of: specificDoneWhen, in: freshScreen.image) else { return false }
+        return DottieJevProtocol.clearlyNotDone(probability: doneProbability)
+    }
+
+    /// A long job that finishes after its checks held it back: whether they
+    /// still say it isn't done. A job never held back was checked just now.
+    private func finishCheckStillSaysNo(actedThisTurn: Bool, doneCheck: String?) async -> Bool {
+        guard isLongJob, !isRepeatedJobRunning else { return false }
+        if finishRejectionCount >= Self.maximumFinishRejections,
+           await doneCheckProblem(actedThisTurn: actedThisTurn, doneCheck: doneCheck) != nil { return true }
+        return jevHeldBackAFinish ? await jevClearlySaysNotDone() : false
     }
 
     /// True when a common goal's "not done yet" words are on screen now.
@@ -1270,7 +1288,7 @@ final class DottieScreenTaskRunner {
             guard let appName = text("name") else { return "error: no app name" }
             onProgress?(stepNumber, "opening \(appName)")
             let didOpen = await Self.openApplication(named: appName)
-            try? await Task.sleep(nanoseconds: 1_200_000_000)
+            if didOpen { await settleAfterOpening() }
             return didOpen ? "opened \(appName); it's in front now" : "couldn't find an app called \(appName)"
 
         case DottieQuickMacAction.functionName:
@@ -1370,6 +1388,14 @@ final class DottieScreenTaskRunner {
         }
     }
 
+    /// Waits until the app or page just opened has finished drawing, the
+    /// way Jev's moves do, instead of a fixed second or two that was too
+    /// long on quick pages and too short on slow ones.
+    private func settleAfterOpening() async {
+        await DottieJevDriver.waitForScreenToSettle(opensSomethingNew: true)
+        hasSettledSinceLastMove = true
+    }
+
     /// Opens a web address in the browser the model named, or the user's own.
     private func performOpenURL(address givenAddress: String?, browserName: String?, stepNumber: Int) async -> String {
         guard var address = givenAddress else { return "error: no url" }
@@ -1380,7 +1406,7 @@ final class DottieScreenTaskRunner {
         onProgress?(stepNumber, "opening \(url.host ?? address)")
         // The page already open in a tab (in any browser) is used as it is.
         if await DottieBrowser.bringOpenTabForward(address: address) {
-            try? await Task.sleep(nanoseconds: 500_000_000)
+            await settleAfterOpening()
             return "\(address) was already open in a tab, so switched to that tab; it's in front now"
         }
         let didOpen: Bool
@@ -1389,7 +1415,7 @@ final class DottieScreenTaskRunner {
         } else {
             didOpen = await DottieBrowser.openInUsersBrowser(url)
         }
-        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        if didOpen { await settleAfterOpening() }
         return didOpen ? "opened \(address)" : "couldn't open \(address)"
     }
 
@@ -1422,7 +1448,7 @@ final class DottieScreenTaskRunner {
             return await performOpenURL(address: address, browserName: nil, stepNumber: stepNumber)
         }
         _ = DottieScreenActionPerformer.press(keyCombination: "return")
-        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        await settleAfterOpening()
         return "opened \(fullAddress) in the same tab"
     }
 
@@ -1465,12 +1491,14 @@ final class DottieScreenTaskRunner {
         guard let point = clickPoint else { return "error: box_2d must be [ymin, xmin, ymax, xmax] from 0 to 1000" }
         await waitWhileUserIsBusy(stepNumber: stepNumber)
         if Task.isCancelled { return "stopped" }
+        let lessonWasUntried = untriedLessonName != nil
         if !isRightClick, !(await userAllowsFirstTry(of: label, stepNumber: stepNumber)) {
             return "not clicked: the user didn't say yes. Do nothing else."
         }
-        // Sending, deleting, paying or quitting waits a few seconds with
-        // Cancel and Do it now in the notch (DottieRiskyCountdown).
-        if !(await DottieRiskyCountdown.shared.allowRiskyClick(modelLabel: label, at: point)) {
+        let justSaidYes = lessonWasUntried && untriedLessonName == nil
+        // Sending, deleting, paying or agreeing waits for a yes or a few
+        // seconds with Cancel in the notch, or for the phone (DottieRiskyCountdown).
+        if !justSaidYes, !(await DottieRiskyCountdown.shared.allowRiskyClick(modelLabel: label, at: point)) {
             return Task.isCancelled ? "stopped" : DottieRiskyCountdownPlan.cancelledResult(label: label)
         }
         onProgress?(stepNumber, "clicking \(label)")
@@ -1481,6 +1509,11 @@ final class DottieScreenTaskRunner {
         await onWillClick?(point, screen.displayFrame)
         if Task.isCancelled { return "stopped" }
         windowsBeforeLastClick = Self.windowSnapshot()
+        // A double-click on something in Finder opens it by its path: Finder
+        // often ignores clicks that don't come from the real mouse.
+        if isDoubleClick, !isRightClick, let openedName = await DottieOpenFolderContents.openItem(labeled: label) {
+            return "opened \(openedName)"
+        }
         DottieScreenActionPerformer.click(at: point, clickCount: isDoubleClick ? 2 : 1, isRightClick: isRightClick)
         if !isRightClick { DottieScriptRuns.shared.noteClick(label: label, request: currentTaskText) }
         return "clicked \(label)"
@@ -1554,6 +1587,9 @@ final class DottieScreenTaskRunner {
         }
         if pressesEnter {
             try? await Task.sleep(nanoseconds: 150_000_000)
+            guard await DottieRiskyCountdown.shared.allowRiskyKeys("return") else {
+                return Task.isCancelled ? "stopped" : "typed it, but Return was " + DottieRiskyCountdownPlan.cancelledResult(label: "Return")
+            }
             DottieScreenActionPerformer.press(keyCombination: "enter")
         }
         return pressesEnter ? "typed it and pressed return" : "typed it"
@@ -1678,9 +1714,20 @@ final class DottieScreenTaskRunner {
         let runningApplication = NSWorkspace.shared.runningApplications.first(where: {
             $0.activationPolicy == .regular && comparableApplicationName($0.localizedName ?? "") == wantedName
         })
-        let applicationURL = runningApplication?.bundleURL
-            ?? applicationURL(named: appName)
+        let installedApplicationURL = applicationURL(named: appName)
             ?? DottieInstalledApps.shared.installedApp(matchingSpokenName: appName)?.url
+        // An app kept as a file (TLauncher.jar on the Desktop): a running one
+        // shows as Java, so its file is what's opened or brought forward.
+        let isRunningFromItsOwnApp = runningApplication?.bundleURL
+            .map { comparableApplicationName($0.lastPathComponent) == wantedName } ?? false
+        if installedApplicationURL == nil, !isRunningFromItsOwnApp, let itemURL = DottieNamedItemOpener.itemURL(named: appName) {
+            return await DottieNamedItemOpener.open(itemURL)
+        }
+        // Not an app and not in the usual folders: anywhere in the home folder.
+        if installedApplicationURL == nil, runningApplication == nil, let foundURL = await DottieNamedItemOpener.itemAnywhere(named: appName) {
+            return await DottieNamedItemOpener.open(foundURL)
+        }
+        let applicationURL = runningApplication?.bundleURL ?? installedApplicationURL
         if let applicationURL {
             let configuration = NSWorkspace.OpenConfiguration()
             configuration.activates = true
@@ -1849,6 +1896,8 @@ final class DottieScreenTaskRunner {
     - To type into a field, pass the field's box_2d to type_text so it's clicked first; use press_enter to submit.
     - Prefer keyboard shortcuts when one exists, they never miss: close tab cmd+w, new tab cmd+t, reopen closed tab cmd+shift+t, next/previous tab ctrl+tab / ctrl+shift+tab, address bar cmd+l, reload cmd+r, back cmd+[, find cmd+f, close window cmd+shift+w.
     - After an action that loads something, the next screenshot shows the result; use wait if it's still loading.
+    - A window shows only part of a long list. Before saying what a folder or list holds, or that something is missing, scroll through all of it, or use the folder's full list when the screen note gives one.
+    - Do every part the task asks for, "if it's missing, download it" included. Finishing after the first part isn't done; if one part truly can't be done, do the others and say which one wasn't.
     - Scroll to find things that aren't visible. Prefer obvious, direct paths: menus, tabs, search boxes, profile pages.
     - When the task names several things ("merge PR 36 and 37", "reply to sam, then anna"), do them one at a time in exactly the order the user gave, even when a later one is listed first on screen or is easier to reach. Finish one completely before starting the next.
     - Every turn, check the new screenshot against the task before acting: what's already done? If the step you were on already happened (the chat is open, the text is typed, the page loaded), move on to the next step instead of doing it again.
@@ -2065,7 +2114,7 @@ final class DottieScreenTaskRunner {
         request.timeoutInterval = 20
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         ClickyWorkerConfiguration.applyAuthenticationHeaders(to: &request)
-        let requestModel = jobModel ?? Self.taskModel
+        let requestModel = Self.taskModel
         var requestContents = Self.recentSteps(of: contents)
         if !referenceImageParts.isEmpty, var firstParts = requestContents.first?["parts"] as? [[String: Any]] {
             firstParts.insert(contentsOf: referenceImageParts, at: 0)
@@ -2104,13 +2153,27 @@ final class DottieScreenTaskRunner {
             var errorBody = Data()
             for try await byte in byteStream {
                 errorBody.append(byte)
-                if errorBody.count >= 300 { break }
+                if errorBody.count >= 2000 { break }
             }
-            throw NSError(domain: "DottieScreenTaskRunner", code: statusCode, userInfo: [
-                NSLocalizedDescriptionKey: "The step model returned \(statusCode): \(String(decoding: errorBody, as: UTF8.self))"
-            ])
+            throw Self.stepRequestError(statusCode: statusCode, body: errorBody)
         }
         return byteStream.lines.makeAsyncIterator()
+    }
+
+    /// Where a step's error keeps the Worker's words about the plan.
+    static let planRefusalKey = "DottiePlanRefusal"
+
+    /// The error for a step the Worker didn't answer, with the plan's own
+    /// words when that's why ("That's this month's Dottie use…"). It used to
+    /// be told as "the AI models are too busy", after two more tries.
+    static func stepRequestError(statusCode: Int, body: Data) -> NSError {
+        var userInfo: [String: Any] = [
+            NSLocalizedDescriptionKey: "The step model returned \(statusCode): \(String(decoding: body.prefix(300), as: UTF8.self))"
+        ]
+        if let planRefusal = DottieAccountPlan.planRefusalMessage(statusCode: statusCode, body: body) {
+            userInfo[planRefusalKey] = planRefusal
+        }
+        return NSError(domain: "DottieScreenTaskRunner", code: statusCode, userInfo: userInfo)
     }
 
     /// Reads the answer until its first parts arrive (a move or words).

@@ -453,10 +453,28 @@ final class DottieAppMemory {
         UserDefaults.standard.object(forKey: Self.enabledDefaultsKey) as? Bool ?? true
     }
 
-    /// Watching happens only while the Brain's "Remember what's on my
-    /// screen" is on too (celly's rule); everything stays on this Mac.
+    /// The user's yes to "learn my apps as I use them", asked in first run
+    /// and in Home → Apps she knows.
+    static let consentDefaultsKey = "dottieAppMemoryAllowedByUser"
+
+    /// Watching happens only after the user said yes to it, here or by
+    /// turning on the Brain's "Remember what's on my screen".
     var isEnabled: Bool {
-        isSwitchedOn && UserDefaults.standard.bool(forKey: DottieBrain.screenJournalDefaultsKey)
+        Self.mayWatch(
+            isSwitchedOn: isSwitchedOn,
+            isScreenJournalOn: UserDefaults.standard.bool(forKey: DottieBrain.screenJournalDefaultsKey),
+            hasUserConsent: UserDefaults.standard.bool(forKey: Self.consentDefaultsKey)
+        )
+    }
+
+    nonisolated static func mayWatch(isSwitchedOn: Bool, isScreenJournalOn: Bool, hasUserConsent: Bool) -> Bool {
+        isSwitchedOn && (isScreenJournalOn || hasUserConsent)
+    }
+
+    /// The user's answer to "learn my apps as I use them".
+    func setLearnsAppsAsUserGoes(_ isAllowed: Bool) {
+        UserDefaults.standard.set(isAllowed, forKey: Self.consentDefaultsKey)
+        UserDefaults.standard.set(isAllowed, forKey: Self.enabledDefaultsKey)
     }
 
     private let folderURL: URL
@@ -901,6 +919,17 @@ final class DottieAppMemory {
                 }
             }
         }
+    }
+
+    /// Forgets every app's pages and flows.
+    func forgetAll() {
+        finishSaving()
+        filesByBundleIdentifier = [:]
+        flowsByBundleIdentifier = [:]
+        currentFlow = nil
+        pendingUserClick = nil
+        lastPageKey = nil
+        try? FileManager.default.removeItem(at: folderURL)
     }
 
     /// One app's or site's remembered pages and the user's flows there, for

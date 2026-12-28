@@ -252,9 +252,12 @@ final class DottieScreenJobGuesser {
             return opened ? nil : "couldn't open the link"
         case "menu":
             let path = (rawStep["path"] as? [String]) ?? []
+            if DottieAwayMode.isRiskyLabel(path.last ?? "") { return "it's a menu item that pays, sends, posts or deletes, so it needs a look first" }
             return await Self.retryingUntilItWorks { Self.selectMenu(path: path) }
         case "keys":
-            guard let keys = rawStep["keys"] as? String, DottieScreenActionPerformer.press(keyCombination: keys) else { return "couldn't press those keys" }
+            guard let keys = rawStep["keys"] as? String else { return "no keys" }
+            guard await DottieRiskyCountdown.shared.allowRiskyKeys(keys) else { return "the user said no to \(keys)" }
+            guard DottieScreenActionPerformer.press(keyCombination: keys) else { return "couldn't press those keys" }
             return nil
         case "type":
             guard let text = rawStep["text"] as? String, !text.isEmpty else { return "nothing to type" }

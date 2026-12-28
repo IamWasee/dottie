@@ -115,4 +115,30 @@ struct BackgroundInputTests {
             #expect(Plan.way(for: situation(roles: [role], offersPress: [true])) == .pressControl)
         }
     }
+
+    @Test func aPressThatDidNothingGivesWayToTheRealPointer() {
+        var buttonSituation = situation(roles: ["AXStaticText", "AXButton"], offersPress: [false, true])
+        #expect(Plan.way(for: buttonSituation) == .pressControl)
+        buttonSituation.pressDidNothingInApp = true
+        #expect(Plan.way(for: buttonSituation) == .realPointer)
+    }
+
+    @Test func aFileNameInFinderIsClickedNotFocused() {
+        var fileName = situation(roles: ["AXTextField", "AXCell"], offersPress: [false, false])
+        fileName.isInFinder = true
+        #expect(Plan.way(for: fileName) == .sendToApp)
+        // Finder's search box is a real text box.
+        var searchBox = situation(roles: ["AXSearchField"], offersPress: [false])
+        searchBox.isInFinder = true
+        #expect(Plan.way(for: searchBox) == .focusTextBox)
+    }
+
+    @MainActor @Test func aClickThatDidNothingIsMadeOnceMoreUnlessItCouldSendOrSave() {
+        for label in ["mods", "TLauncher.jar", "Libraries", "Next page"] {
+            #expect(Plan.mayClickAgainWithRealPointer(label: label), "\(label)")
+        }
+        for label in ["Send", "Pay now", "Delete", "Create New Patient", "Save"] {
+            #expect(!Plan.mayClickAgainWithRealPointer(label: label), "\(label)")
+        }
+    }
 }

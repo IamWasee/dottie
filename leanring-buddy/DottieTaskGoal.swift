@@ -242,7 +242,7 @@ enum DottieTaskGoals {
 
     /// The ready-made goal for a common request, or nil.
     static func template(for taskText: String) -> DottieTaskGoal? {
-        guard let template = templateMatch(for: taskText.lowercased()) else { return nil }
+        guard let template = templateMatch(for: taskText.lowercased()), !hasSeveralParts(taskText) else { return nil }
         return DottieTaskGoal(
             goal: template.goal,
             doneWhen: template.doneWhen,
@@ -269,7 +269,21 @@ enum DottieTaskGoals {
     }
 
     private static func templateMatch(for lowercasedText: String) -> Template? {
-        templates.first { lowercasedText.range(of: $0.pattern, options: .regularExpression) != nil }
+        // "Do not click any purchase buttons" isn't asking to buy (Wasee, 27 Dec).
+        let askedText = DottieAskedWords.withoutLimits(lowercasedText)
+        return templates.first { askedText.range(of: $0.pattern, options: .regularExpression) != nil }
+    }
+
+    /// A request longer than this is more than one common goal.
+    private static let mostWordsForACommonGoal = 30
+
+    /// Whether a request asks for more than one common goal covers. A
+    /// ready-made plan would drop the rest, so the model writes one.
+    static func hasSeveralParts(_ taskText: String) -> Bool {
+        let askedText = DottieAskedWords.withoutLimits(taskText.lowercased())
+        if askedText.split(whereSeparator: \.isWhitespace).count > mostWordsForACommonGoal { return true }
+        let matchingGoalCount = templates.filter { askedText.range(of: $0.pattern, options: .regularExpression) != nil }.count
+        return matchingGoalCount > 1
     }
 
     /// "hey dottie can you please scroll down" → "scroll down".
@@ -422,11 +436,5 @@ enum DottieScreenGoalTools: DottieToolModule {
                 return "passed it on; the job tries their way next. say okay in two or three words, nothing more."
             }
         ]
-    }
-
-    static var voicePromptSection: String {
-        """
-        finishing the whole job: work out what the user really wants done, not just the first click. "sign in with this account" means get them signed in, not click the account; "send this to sam" means sent. if getting there takes more than one action, call do_task_on_screen once with the whole goal in their words (plus names and details from the conversation). don't split one goal into several calls, don't do its first step yourself, and don't narrate its steps. the job works out the steps and asks only when it must; when it asks the user something, pass their reply to answer_screen_job.
-        """
     }
 }

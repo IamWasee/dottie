@@ -739,13 +739,12 @@ enum DottieTeaching {
         \(itemList)
         Reply with only JSON: {"items": [{"name": "...", "box_2d": [ymin, xmin, ymax, xmax]}]}, coordinates normalized 0-1000 across the image, one entry per thing, tight around the thing itself. For a point or dot, a small box around the dot itself, not its label. For the end of a line, a small box at that end. For a circle or shape, the box around the whole shape. Leave out anything you can't see.
         """
-        // The normal model thinks a little first; the quickest one joins in
-        // when it's slow, and the first answer wins. Waiting for one, then
+        // The first ask thinks a little; when it's slow a second one goes out
+        // without thinking, and the first answer wins. Waiting for one, then
         // the other, left the drawing stuck on "finding it on your screen"
-        // for most of a minute when the free models were busy, and then
-        // drew without its anchors. Both skip models that are busy right now.
-        let normalModel = DottieModelPicker.shared.pick(.normal)
-        let quickModel = DottieModelPicker.shared.pick(.tiny)
+        // for most of a minute, and then drew without its anchors.
+        let normalModel = DottieModelPicker.normalModelName
+        let quickModel = DottieModelPicker.quickModelName
         let quickModelDelayNanoseconds = UInt64(quickModelDelaySeconds * 1_000_000_000)
         let foundBoxes: (model: String, boxes: [(String, [Double])])? = await withTaskGroup(
             of: (model: String, boxes: [(String, [Double])])?.self
