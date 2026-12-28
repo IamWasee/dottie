@@ -95,6 +95,8 @@ struct DottieJevRunStats: Equatable {
     /// Saved steps Jev got past so the rest could go on, and pop-ups put away.
     var repairedSteps = 0
     var popUpsClosed = 0
+    /// Claude's last orders to Jev, for the job's record (DottieBrainTalk).
+    var orders: [String] = []
 
     mutating func noteStuck(_ reason: DottieJevStuckReason) {
         stuckReasons[reason, default: 0] += 1

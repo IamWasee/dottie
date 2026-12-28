@@ -13,8 +13,11 @@
 //  only then, or when Jev is unsure, a move failed, the user gave a hint or
 //  a time shows on screen, the advisor is asked once: it picks one of Jev's
 //  options, says how long to wait, or leaves a short note for the next
-//  steps, and Jev carries on. Calls per job are capped so a long job stays
-//  cheap. The plan part is Foundation only, so it can be unit tested.
+//  steps, and Jev carries on. From start to finish the two also talk
+//  (DottieBrainTalk): Jev reports what happened, Claude answers with the
+//  next exact order, alongside Jev's moves. Calls per job are capped so a
+//  long job stays cheap. The plan part is Foundation only, so it can be
+//  unit tested.
 //
 
 import Foundation
@@ -38,6 +41,8 @@ enum DottieJevAdvisorPlan {
     struct Brief: Equatable, Sendable {
         let steps: [String]
         let checkpoints: [Checkpoint]
+        /// What Jev should do first, spelled out (DottieBrainTalk).
+        var firstOrder: DottieBrainTalkPlan.Order?
 
         static let empty = Brief(steps: [], checkpoints: [])
     }
@@ -72,6 +77,8 @@ enum DottieJevAdvisorPlan {
         case wait(seconds: Int)
         /// A short instruction for Jev's next steps.
         case note(String)
+        /// The next exact order, with what to type, press or open (DottieBrainTalk).
+        case order(DottieBrainTalkPlan.Order)
         /// The whole job is already done: Jev couldn't tell, so the advisor
         /// says so (Wasee, 27 Nov: a YouTube job that had worked ended in
         /// "slow answer" instead of finishing).
@@ -116,15 +123,36 @@ enum DottieJevAdvisorPlan {
 
     // MARK: The brief, once per job
 
-    static func briefPrompt(taskText: String, appKnowledge: String = "") -> String {
+    /// `screenLines`: the words on the screen as the job starts, so the plan
+    /// fits what's really there instead of the job line alone (Wasee, 28 Dec).
+    static func briefPrompt(
+        taskText: String, appKnowledge: String = "", briefing: DottieBrainTalkPlan.Briefing = .none,
+        screenLines: [(text: String, centerX: Double, centerY: Double)] = []
+    ) -> String {
+        let screenPart = screenLines.isEmpty ? "" : """
+
+        Text on the screen now, top to bottom, (x,y) from 0 to 100:
+        \(screenLinesText(screenLines))
+        \(DottieBrainTalkPlan.screenIsNotTheUserLine)
         """
-        You advise Jev, a fast model that does a job on a Mac screen one move at a time. Jev picks moves well but can't judge or compare, reason, or wait.
-        The job: \(taskText)\(appKnowledgeLines(appKnowledge))
+        return """
+        \(DottieBrainTalkPlan.rolesText)
+        The job: \(taskText)\(appKnowledgeLines(appKnowledge))\(DottieBrainTalkPlan.briefingLines(briefing))\(screenPart)
         Write:
-        - steps: the steps in order, short, at most \(maximumSteps).
+        - steps: every part the user asked for, in order, short, at most \(maximumSteps). The quickest way a Mac expert would do it: open an app, folder or file by its name instead of clicking around for it, use shortcuts and menus.
+        - order: what Jev does first, exactly, from the screen as it is now. "type", "keys" and "open" only when that order needs them.
         - checkpoints: up to \(maximumCheckpoints) moments where Jev will need you: judging or comparing (newest, cheapest, most viewed, the right one), waiting (something loads, exports, uploads, a timer runs), or reasoning (check a total, read and decide). For each: "watch": 1 to 3 words that will be on the screen at that moment, "kind": judge, wait or reason, "advice": what to do then, one line. Only real ones; none is fine.
-        Answer JSON only: {"steps":["..."],"checkpoints":[{"watch":["..."],"kind":"judge","advice":"..."}]}
+        Answer JSON only: {"steps":["..."],"order":"...","type":"...","keys":"...","open":"...","checkpoints":[{"watch":["..."],"kind":"judge","advice":"..."}]}
         """
+    }
+
+    /// The screen's words for a prompt, top to bottom, each with its place.
+    static func screenLinesText(_ screenLines: [(text: String, centerX: Double, centerY: Double)]) -> String {
+        screenLines
+            .sorted { $0.centerY == $1.centerY ? $0.centerX < $1.centerX : $0.centerY < $1.centerY }
+            .prefix(maximumScreenLines)
+            .map { "(\(Int($0.centerX * 100)),\(Int($0.centerY * 100))) \($0.text)" }
+            .joined(separator: "\n")
     }
 
     /// What Dottie knows about the app and the task, on its own lines
@@ -152,7 +180,8 @@ enum DottieJevAdvisorPlan {
                 .prefix(3)
             return Checkpoint(watchWords: Array(watchWords), kind: kind, advice: String(advice.prefix(maximumNoteCharacters)))
         }
-        return Brief(steps: Array(steps), checkpoints: Array(checkpoints.prefix(maximumCheckpoints)))
+        return Brief(steps: Array(steps), checkpoints: Array(checkpoints.prefix(maximumCheckpoints)),
+                     firstOrder: DottieBrainTalkPlan.order(from: object))
     }
 
     /// The first checkpoint not yet used whose watch words are all on the
@@ -177,27 +206,25 @@ enum DottieJevAdvisorPlan {
         screenLines: [(text: String, centerX: Double, centerY: Double)],
         optionDescriptions: [String],
         jobStateText: String,
-        appKnowledge: String = ""
+        appKnowledge: String = "",
+        briefing: DottieBrainTalkPlan.Briefing = .none
     ) -> String {
-        let shownLines = screenLines
-            .sorted { $0.centerY == $1.centerY ? $0.centerX < $1.centerX : $0.centerY < $1.centerY }
-            .prefix(maximumScreenLines)
-            .map { "(\(Int($0.centerX * 100)),\(Int($0.centerY * 100))) \($0.text)" }
         let shownOptions = optionDescriptions.prefix(maximumOptionsShown).enumerated().map { "\($0.offset + 1). \($0.element)" }
         return """
-        You advise Jev on one step of a job on a Mac screen. Jev picks moves but can't judge, reason or wait.
-        The job: \(taskText)\(appKnowledgeLines(appKnowledge))
+        \(DottieBrainTalkPlan.rolesText)
+        The job: \(taskText)\(appKnowledgeLines(appKnowledge))\(DottieBrainTalkPlan.briefingLines(briefing))
         Why you're asked: \(trigger.reasonText)\(stuckLine(for: trigger))
         \(jobStateText)
         Text on the screen now, top to bottom, (x,y) from 0 to 100:
-        \(shownLines.joined(separator: "\n"))
+        \(screenLinesText(screenLines))
+        \(DottieBrainTalkPlan.screenIsNotTheUserLine)
         Jev's options:
         \(shownOptions.joined(separator: "\n"))
         Answer with the JSON object only, nothing before or after it, one of:
-        {"do":"pick","option":N,"note":"why, short"} to do one of Jev's options now;
+        {"do":"pick","option":N,"then":"exactly what Jev does after that"} to do one of Jev's options now;
         {"do":"wait","seconds":N} when the screen is busy (loading, exporting, a timer);
-        {"do":"note","note":"..."} a short instruction for Jev's next moves when no option fits yet;
-        {"do":"click","thing":"the empty text box to the right of DOB","type":"1990-05-12"} when what to click isn't one of Jev's options (a box with no name beside its label, a spot in a form): describe it by what is next to it so it can be found on the screen; "type" is optional text to type into it after the click;
+        \(DottieBrainTalkPlan.orderFormat) the exact order for Jev's next moves when no option fits yet;
+        {"do":"click","thing":"the empty text box to the right of DOB","type":"1990-05-12"} when what to click isn't one of Jev's options (a box with no name beside its label, a spot in a form): describe it by what is next to it so it can be found on the screen; "type" is optional text to type into it after the click, "then" is optional too: what Jev does after that;
         {"do":"done"} when the moves so far and the screen show every part of the job is already done;
         {"do":"none"} when you can't help.
         """
@@ -230,6 +257,8 @@ enum DottieJevAdvisorPlan {
         case "note":
             guard let note, !note.isEmpty else { return nil }
             return .note(note)
+        case "order":
+            return DottieBrainTalkPlan.order(from: object).map(Advice.order)
         case "done":
             return .done
         case "click":
@@ -242,11 +271,20 @@ enum DottieJevAdvisorPlan {
         case "ask":
             guard let question = (object["question"] as? String).flatMap(DottieJevBossPlan.trimmedQuestion) else { return nil }
             return .ask(question: question)
-        case "none":
+        case "none", "go on", "go_on":
             return Advice.none
         default:
             return nil
         }
+    }
+
+    /// The order for after a pick or a click ("then"), so Jev knows what
+    /// comes next instead of only the one move.
+    static func followingOrder(fromAnswer answerText: String) -> DottieBrainTalkPlan.Order? {
+        guard let object = jsonObject(in: answerText), let action = (object["do"] as? String)?.lowercased(),
+              ["pick", "click"].contains(action),
+              let text = (object["then"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { return nil }
+        return DottieBrainTalkPlan.Order(text: String(text.prefix(DottieBrainTalkPlan.maximumOrderCharacters)))
     }
 
     // MARK: Waiting
@@ -471,10 +509,10 @@ enum DottieJevAdvisorPlan {
 /// Asks the Worker's advisor role. nil when it fails or is too slow; the
 /// job then goes on as if there were no advisor.
 enum DottieJevAdvisor {
-    static func brief(forTask taskText: String, appKnowledge: String = "") async -> DottieJevAdvisorPlan.Brief? {
+    static func brief(prompt: String) async -> DottieJevAdvisorPlan.Brief? {
         let requestBody: [String: Any] = [
             "provider": "advisor",
-            "contents": [["role": "user", "parts": [["text": DottieJevAdvisorPlan.briefPrompt(taskText: taskText, appKnowledge: appKnowledge)]]]],
+            "contents": [["role": "user", "parts": [["text": prompt]]]],
             "generationConfig": ["maxOutputTokens": DottieJevAdvisorPlan.briefAnswerTokenLimit]
         ]
         guard let answerText = await DottieChat.send(requestBody, timeout: 12) else { return nil }
@@ -483,9 +521,21 @@ enum DottieJevAdvisor {
         return brief
     }
 
+    /// The advice, and the order for after it when it's a pick or a click.
+    struct Reply {
+        let advice: DottieJevAdvisorPlan.Advice
+        let followingOrder: DottieBrainTalkPlan.Order?
+
+        init?(answerText: String, optionCount: Int) {
+            guard let advice = DottieJevAdvisorPlan.advice(fromAnswer: answerText, optionCount: optionCount) else { return nil }
+            self.advice = advice
+            followingOrder = DottieJevAdvisorPlan.followingOrder(fromAnswer: answerText)
+        }
+    }
+
     /// `screenshotJPEG`: the boss's look at the screen, only while Jev is
     /// stuck (DottieJevBoss); every other ask is text only.
-    static func advise(prompt: String, optionCount: Int, screenshotJPEG: Data? = nil) async -> DottieJevAdvisorPlan.Advice? {
+    static func advise(prompt: String, optionCount: Int, screenshotJPEG: Data? = nil) async -> Reply? {
         var parts: [[String: Any]] = [["text": prompt]]
         if let screenshotJPEG {
             parts.insert(["inlineData": ["mimeType": "image/jpeg", "data": screenshotJPEG.base64EncodedString()]], at: 0)
@@ -496,7 +546,7 @@ enum DottieJevAdvisor {
             "generationConfig": ["maxOutputTokens": DottieJevAdvisorPlan.adviceAnswerTokenLimit]
         ]
         guard let answerText = await DottieChat.send(requestBody, timeout: 10) else { return nil }
-        return DottieJevAdvisorPlan.advice(fromAnswer: answerText, optionCount: optionCount)
+        return Reply(answerText: answerText, optionCount: optionCount)
     }
 
     /// The stronger boss thinks before it answers, and that counts too.
@@ -505,7 +555,7 @@ enum DottieJevAdvisor {
 
     /// A second look at a stuck step by a stronger model (the Worker's
     /// "boss" route, BOSS_MODELS), when the normal boss had no move.
-    static func strongerAdvice(prompt: String, optionCount: Int, screenshotJPEG: Data?) async -> DottieJevAdvisorPlan.Advice? {
+    static func strongerAdvice(prompt: String, optionCount: Int, screenshotJPEG: Data?) async -> Reply? {
         var parts: [[String: Any]] = [["text": prompt]]
         if let screenshotJPEG {
             parts.insert(["inlineData": ["mimeType": "image/jpeg", "data": screenshotJPEG.base64EncodedString()]], at: 0)
@@ -516,7 +566,7 @@ enum DottieJevAdvisor {
             "generationConfig": ["maxOutputTokens": strongerBossAnswerTokenLimit]
         ]
         guard let answerText = await DottieChat.send(requestBody, timeout: strongerBossTimeoutSeconds) else { return nil }
-        return DottieJevAdvisorPlan.advice(fromAnswer: answerText, optionCount: optionCount)
+        return Reply(answerText: answerText, optionCount: optionCount)
     }
 
     /// A question job's answer, read off the screen's words (text only):
@@ -539,9 +589,9 @@ enum DottieJevAdvisor {
     }
 }
 
-/// One job's advisor: the brief (asked the moment the job starts, used as
-/// soon as it's back, never waited for), the checkpoints already used this
-/// round, the notes Jev reads, the advice calls left and the round's waits.
+/// One job's advisor: the brief (asked on the job's first look, used as
+/// soon as it's back), the order Jev is on and the talk so far, the
+/// checkpoints already used this round, the calls left and the round's waits.
 @MainActor
 final class DottieJevAdvisorSession {
     enum Help: Equatable {
@@ -568,20 +618,154 @@ final class DottieJevAdvisorSession {
     /// task's steps and problems), looked up once as the job started.
     let appKnowledge: String
 
-    init(taskText: String, rounds: Int, asksForBrief: Bool = true, appKnowledge: String = "") {
+    // The talk (DottieBrainTalk).
+    /// The user's own words and the conversation before this job.
+    let context: DottieBrainTalkPlan.JobContext
+    /// What Jev is told to do now. Nil once it's done.
+    private(set) var currentOrder: DottieBrainTalkPlan.Order?
+    /// The newest order, kept after it's done for the next report.
+    private(set) var lastOrder: DottieBrainTalkPlan.Order?
+    private(set) var orderState = DottieBrainTalkPlan.OrderState.underWay
+    private(set) var exchanges: [DottieBrainTalkPlan.Exchange] = []
+    /// Every order of the job, short, for its record.
+    private(set) var orderTexts: [String] = []
+    private(set) var reportsLeft: Int
+    private(set) var reportsMade = 0
+    /// Jev finished the order or can't do it, and Claude hasn't heard yet.
+    private(set) var orderNeedsAnAnswer = false
+    private(set) var isReporting = false
+    /// Counts orders and changes of plan, so an answer to an older report
+    /// never replaces what came after it.
+    private var orderNumber = 0
+    private let asksForBrief: Bool
+    private var briefAskedAt: Date?
+    private var briefIsBack = false
+
+    init(taskText: String, rounds: Int, asksForBrief: Bool = true, appKnowledge: String = "", context: DottieBrainTalkPlan.JobContext = .none) {
         self.taskText = taskText
         self.appKnowledge = appKnowledge
+        self.asksForBrief = asksForBrief
+        self.context = context
         adviceCallsLeft = DottieJevAdvisorPlan.adviceCallBudget(rounds: rounds)
-        guard asksForBrief else { return }
+        reportsLeft = DottieBrainTalkPlan.reportBudget(rounds: rounds)
+    }
+
+    /// The advisor's plan, put first in Jev's how-to (the how-to is cut at
+    /// its end when long). The order goes apart from it, at the top of what
+    /// Jev reads.
+    var howToText: String { DottieJevAdvisorPlan.howToText(brief: brief, notes: []) }
+
+    // MARK: The talk, start to finish
+
+    /// Asks for the plan and the first order, once, on the job's first look.
+    func startTalking(placeText: String, screenTexts: [DottieJevDriverPlan.ScreenText], openFolderText: String) {
+        guard asksForBrief, briefAskedAt == nil else { return }
+        briefAskedAt = Date()
+        let prompt = DottieJevAdvisorPlan.briefPrompt(
+            taskText: taskText, appKnowledge: appKnowledge,
+            briefing: DottieBrainTalkPlan.Briefing(
+                context: context, reportText: placeText.isEmpty ? "" : "In front now: \(placeText). I haven't done anything yet.",
+                openFolderText: openFolderText
+            ),
+            screenLines: Self.promptLines(screenTexts)
+        )
+        let orderNumberWhenAsked = orderNumber
         Task { [weak self] in
-            let askedBrief = await DottieJevAdvisor.brief(forTask: taskText, appKnowledge: appKnowledge)
-            self?.brief = askedBrief
+            let askedBrief = await DottieJevAdvisor.brief(prompt: prompt)
+            guard let self else { return }
+            self.brief = askedBrief
+            self.briefIsBack = true
+            if let firstOrder = askedBrief?.firstOrder, self.orderNumber == orderNumberWhenAsked {
+                self.give(firstOrder, answering: "I'm starting. In front: \(placeText)")
+            }
         }
     }
 
-    /// The advisor's plan and notes, put first in Jev's how-to (the how-to
-    /// is cut at its end when long).
-    var howToText: String { DottieJevAdvisorPlan.howToText(brief: brief, notes: notes) }
+    /// Jev's first pick waits this long for the first order, counted from
+    /// when it was asked, so it doesn't set off in the wrong direction.
+    /// Once a job; every later order comes while Jev keeps moving.
+    static let secondsToWaitForFirstOrder: TimeInterval = 2
+
+    func waitForFirstOrder() async {
+        guard let briefAskedAt else { return }
+        let deadline = briefAskedAt.addingTimeInterval(Self.secondsToWaitForFirstOrder)
+        while !briefIsBack, Date() < deadline, !Task.isCancelled {
+            try? await Task.sleep(nanoseconds: 50_000_000)
+        }
+    }
+
+    /// Claude's order becomes the one Jev is on.
+    func give(_ order: DottieBrainTalkPlan.Order, answering reportText: String) {
+        orderNumber += 1
+        currentOrder = order
+        lastOrder = order
+        orderState = .underWay
+        orderNeedsAnAnswer = false
+        exchanges = DottieBrainTalkPlan.keptExchanges(exchanges, adding: DottieBrainTalkPlan.Exchange(report: reportText, order: order.text))
+        orderTexts = Array((orderTexts + [order.text]).suffix(DottieBrainTalkPlan.maximumExchangesKept))
+        notes = DottieJevAdvisorPlan.keptNotes(notes, adding: order.text)
+        DottieLog.notice("🧭 Claude ordered Jev: \(order.text)")
+    }
+
+    /// What Jev said about its order with its last pick.
+    func noteOrderAnswer(for answeredOrder: DottieBrainTalkPlan.Order, doneProbability: Double?, possibleProbability: Double?) {
+        guard answeredOrder == currentOrder else { return }
+        if let doneProbability, doneProbability >= DottieBrainTalkPlan.doneProbabilityForOrder {
+            orderState = .done
+            orderNeedsAnAnswer = true
+            currentOrder = nil
+        } else if orderState == .underWay, let possibleProbability, possibleProbability <= DottieBrainTalkPlan.possibleProbabilityForOrder {
+            // Jev keeps the order (scrolling may bring it up) and says so once.
+            orderState = .cannotBeDone
+            orderNeedsAnAnswer = true
+        }
+    }
+
+    /// The user said how to do it: their way replaces Claude's order, also
+    /// one that is still on its way.
+    func dropOrder() {
+        orderNumber += 1
+        currentOrder = nil
+        lastOrder = nil
+        orderNeedsAnAnswer = false
+    }
+
+    /// Sends Jev's report while Jev keeps moving; the next order is there on
+    /// a later step. One report at a time; false when none was sent.
+    @discardableResult
+    func reportInBackground(
+        reportText: String, screenTexts: [DottieJevDriverPlan.ScreenText], jobStateText: String, openFolderText: String
+    ) -> Bool {
+        guard asksForBrief, !isReporting, reportsLeft > 0 else { return false }
+        isReporting = true
+        reportsLeft -= 1
+        reportsMade += 1
+        orderNeedsAnAnswer = false
+        let prompt = DottieBrainTalkPlan.reportPrompt(
+            taskText: taskText, planSteps: brief?.steps ?? [],
+            briefing: briefing(reportText: reportText, openFolderText: openFolderText), jobStateText: jobStateText,
+            screenLinesText: DottieJevAdvisorPlan.screenLinesText(Self.promptLines(screenTexts)),
+            appKnowledgeLines: DottieJevAdvisorPlan.appKnowledgeLines(appKnowledge)
+        )
+        let orderNumberWhenAsked = orderNumber
+        DottieLog.notice("🧭 Jev reports to Claude and keeps going (\(public: reportsLeft) reports left)")
+        Task { [weak self] in
+            let reply = await DottieJevAdvisor.advise(prompt: prompt, optionCount: 0)
+            guard let self else { return }
+            self.isReporting = false
+            guard case .some(.order(let order)) = reply?.advice, self.orderNumber == orderNumberWhenAsked else { return }
+            self.give(order, answering: reportText)
+        }
+        return true
+    }
+
+    private func briefing(reportText: String, openFolderText: String) -> DottieBrainTalkPlan.Briefing {
+        DottieBrainTalkPlan.Briefing(context: context, earlierExchanges: exchanges, reportText: reportText, openFolderText: openFolderText)
+    }
+
+    private static func promptLines(_ screenTexts: [DottieJevDriverPlan.ScreenText]) -> [(text: String, centerX: Double, centerY: Double)] {
+        screenTexts.map { (text: $0.text, centerX: $0.centerX / 1000, centerY: $0.centerY / 1000) }
+    }
 
     func triggerBeforeJev(screenTexts: [String], newHintTexts: [String], isStuck: Bool) -> DottieJevAdvisorPlan.Trigger? {
         let secondsShownOnScreen = DottieJevAdvisorPlan.secondsShown(in: screenTexts)
@@ -609,7 +793,9 @@ final class DottieJevAdvisorSession {
         jobStateText: String,
         hasRoundsLeft: Bool,
         roundHasMoves: Bool,
-        screenshotJPEG: Data? = nil
+        screenshotJPEG: Data? = nil,
+        reportText: String = "",
+        openFolderText: String = ""
     ) async -> Help {
         guard adviceCallsLeft > 0 else {
             DottieLog.notice("🧭 The advisor has no advice calls left for this job")
@@ -618,19 +804,29 @@ final class DottieJevAdvisorSession {
         adviceCallsLeft -= 1
         let prompt = DottieJevAdvisorPlan.advicePrompt(
             taskText: taskText, trigger: trigger,
-            screenLines: screenTexts.map { (text: $0.text, centerX: $0.centerX / 1000, centerY: $0.centerY / 1000) },
-            optionDescriptions: options.map(\.textForModels), jobStateText: jobStateText, appKnowledge: appKnowledge
+            screenLines: Self.promptLines(screenTexts),
+            optionDescriptions: options.map(\.textForModels), jobStateText: jobStateText, appKnowledge: appKnowledge,
+            briefing: briefing(reportText: reportText, openFolderText: openFolderText)
         )
-        var givenAdvice = await DottieJevAdvisor.advise(prompt: prompt, optionCount: options.count, screenshotJPEG: screenshotJPEG)
-        if !Task.isCancelled, DottieJevAdvisorPlan.needsStrongerBoss(after: givenAdvice, trigger: trigger, callsLeft: strongerBossCallsLeft) {
+        let orderNumberWhenAsked = orderNumber
+        var reply = await DottieJevAdvisor.advise(prompt: prompt, optionCount: options.count, screenshotJPEG: screenshotJPEG)
+        if !Task.isCancelled, DottieJevAdvisorPlan.needsStrongerBoss(after: reply?.advice, trigger: trigger, callsLeft: strongerBossCallsLeft) {
             strongerBossCallsLeft -= 1
             DottieLog.notice("🧭 The boss had no move; asking the stronger one (\(public: strongerBossCallsLeft) left for this job)")
-            let strongerAdvice = await DottieJevAdvisor.strongerAdvice(prompt: prompt, optionCount: options.count, screenshotJPEG: screenshotJPEG)
-            givenAdvice = DottieJevAdvisorPlan.adviceToFollow(firstAdvice: givenAdvice, strongerAdvice: strongerAdvice)
+            let strongerReply = await DottieJevAdvisor.strongerAdvice(prompt: prompt, optionCount: options.count, screenshotJPEG: screenshotJPEG)
+            if DottieJevAdvisorPlan.adviceToFollow(firstAdvice: reply?.advice, strongerAdvice: strongerReply?.advice) == strongerReply?.advice {
+                reply = strongerReply
+            }
         }
-        guard let advice = givenAdvice else {
+        guard let reply else {
             DottieLog.notice("🧭 The advisor didn't answer")
             return .noHelp
+        }
+        let advice = reply.advice
+        // What comes after the move, only when Jev waited for it: a move
+        // that comes back late may be dropped, and its "then" with it.
+        if let followingOrder = reply.followingOrder, DottieJevAdvisorPlan.mustWaitForAdvice(trigger) {
+            give(followingOrder, answering: reportText)
         }
         switch advice {
         case .pick(let optionNumber, _):
@@ -644,8 +840,12 @@ final class DottieJevAdvisorSession {
             DottieLog.notice("🧭 The advisor said to wait \(public: seconds) s")
             return .wait(seconds: seconds)
         case .note(let noteText):
-            notes = DottieJevAdvisorPlan.keptNotes(notes, adding: noteText)
-            DottieLog.notice("🧭 The advisor left Jev a note: \(noteText)")
+            guard orderNumber == orderNumberWhenAsked else { return .noHelp }
+            give(DottieBrainTalkPlan.Order(text: noteText), answering: reportText)
+            return .noted
+        case .order(let order):
+            guard orderNumber == orderNumberWhenAsked else { return .noHelp }
+            give(order, answering: reportText)
             return .noted
         case .clickThing(let description, let typeText):
             DottieLog.notice("🧭 The advisor told Jev where to click: \(description)")
@@ -689,7 +889,9 @@ final class DottieJevAdvisorSession {
         options: [DottieJevDriverPlan.Option],
         jobStateText: String,
         hasRoundsLeft: Bool,
-        roundHasMoves: Bool
+        roundHasMoves: Bool,
+        reportText: String = "",
+        openFolderText: String = ""
     ) -> AdviceInFlight {
         let inFlight = AdviceInFlight(askedOnScreen: askedOnScreen, trigger: trigger)
         DottieLog.notice("🧭 Asking the advisor alongside Jev (Jev doesn't wait)")
@@ -697,7 +899,7 @@ final class DottieJevAdvisorSession {
             guard let self else { return }
             inFlight.help = await self.help(
                 trigger: trigger, screenTexts: screenTexts, options: options, jobStateText: jobStateText,
-                hasRoundsLeft: hasRoundsLeft, roundHasMoves: roundHasMoves
+                hasRoundsLeft: hasRoundsLeft, roundHasMoves: roundHasMoves, reportText: reportText, openFolderText: openFolderText
             )
         }
         return inFlight
@@ -712,8 +914,9 @@ final class DottieJevAdvisorSession {
         secondsWaitedThisRound += max(seconds, 0)
     }
 
-    /// A new round: checkpoints can fire again, old notes and waits go.
+    /// A new round: checkpoints can fire again, old orders, notes and waits go.
     func startRound() {
+        dropOrder()
         firedCheckpointIndexes = []
         notes = []
         secondsWaitedThisRound = 0

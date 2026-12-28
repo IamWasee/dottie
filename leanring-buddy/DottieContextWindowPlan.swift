@@ -188,6 +188,20 @@ enum DottieContextWindowPlan {
         return contents
     }
 
+    /// A screen job's share of the conversation, for what "it" or "the other
+    /// one" in the request means.
+    static let screenJobTokenBudget = 1_200
+
+    /// The window as plain lines, for Claude while a screen job runs.
+    static func plainText(of window: Window) -> String {
+        var lines = window.summary.isEmpty ? [] : ["Earlier, summarized: " + window.summary]
+        for exchange in window.exchanges {
+            lines.append("User: " + userLine(of: exchange))
+            lines.append("Dottie: " + dottieLine(of: exchange))
+        }
+        return lines.joined(separator: "\n")
+    }
+
     static func userLine(of exchange: DottieContextExchange) -> String {
         let trimmedUserText = exchange.userText.trimmingCharacters(in: .whitespacesAndNewlines)
         return cut(trimmedUserText.isEmpty ? dottieSpokeFirstLine : trimmedUserText)

@@ -234,6 +234,12 @@ enum DottieJevDriverPlan {
         /// likely it worked and moved the request forward. Nil on the
         /// first step or when Jev didn't answer the check.
         var lastMoveWorkedProbability: Double? = nil
+        /// What Jev says about Claude's order (DottieBrainTalk): already
+        /// done, and whether one of its moves can do it here.
+        var orderDoneProbability: Double? = nil
+        var orderPossibleProbability: Double? = nil
+        /// The moves Jev found likeliest, best first, for its report when it guessed.
+        var likeliestMoves: [DottieBrainTalkPlan.RankedMove] = []
     }
 
     enum Decision: Equatable {
@@ -247,6 +253,8 @@ enum DottieJevDriverPlan {
     static let choiceQuestionName = "next_move"
     static let doneQuestionName = "done"
     static let stepCheckQuestionName = "last_move_worked"
+    static let orderDoneQuestionName = "order_done"
+    static let orderPossibleQuestionName = "order_possible"
     /// Jev's step check below this means the last move didn't work.
     static let lastMoveWorkedThreshold = 0.3
     /// This many failed step checks in a row hand the job over.
@@ -820,9 +828,13 @@ enum DottieJevDriverPlan {
         hintsText: String = "",
         isHoldingMouse: Bool = false,
         lastMoveSummary: String? = nil,
-        recheckLine: String? = nil
+        recheckLine: String? = nil,
+        order: DottieBrainTalkPlan.Order? = nil
     ) -> [String: Any] {
         var state = "The user asked Dottie, their Mac assistant, to do this on their Mac: \(goal)\n\(DottieJevProtocol.screenshotReferenceLine) (their screen right now)."
+        if let order {
+            state += "\n" + DottieBrainTalkPlan.orderLine(order)
+        }
         if let jobMemory {
             state += "\n" + jobMemory.stateText()
         } else if movesSoFar.isEmpty {
@@ -865,6 +877,11 @@ enum DottieJevDriverPlan {
                 "instructions": stepCheckInstructions(lastMoveSummary: lastMoveSummary)
             ]
         }
+        // Jev's side of the talk, in the same call that picks the move.
+        if let order {
+            questions[orderDoneQuestionName] = ["type": "noul", "instructions": DottieBrainTalkPlan.orderDoneQuestion(order)]
+            questions[orderPossibleQuestionName] = ["type": "noul", "instructions": DottieBrainTalkPlan.orderPossibleQuestion(order)]
+        }
         return [
             "state": state,
             "questions": questions
@@ -881,12 +898,26 @@ enum DottieJevDriverPlan {
         let probabilities = choiceAnswer["probabilities"] as? [String: Any]
         let probability = number(probabilities?[chosenKey]) ?? 0
         let confidence = number(choiceAnswer["confidence"]) ?? 0
-        let doneAnswer = answers[doneQuestionName] as? [String: Any]
-        let doneProbability = number(doneAnswer?["noul"]) ?? number(doneAnswer?["probability"]) ?? number(doneAnswer?["value"])
-        let stepCheckAnswer = answers[stepCheckQuestionName] as? [String: Any]
-        let lastMoveWorkedProbability = number(stepCheckAnswer?["noul"]) ?? number(stepCheckAnswer?["probability"]) ?? number(stepCheckAnswer?["value"])
-        return Answer(move: chosenOption.move, probability: probability, confidence: confidence, doneProbability: doneProbability,
-                      lastMoveWorkedProbability: lastMoveWorkedProbability)
+        func yesProbability(_ questionName: String) -> Double? {
+            let yesNoAnswer = answers[questionName] as? [String: Any]
+            return number(yesNoAnswer?["noul"]) ?? number(yesNoAnswer?["probability"]) ?? number(yesNoAnswer?["value"])
+        }
+        return Answer(move: chosenOption.move, probability: probability, confidence: confidence, doneProbability: yesProbability(doneQuestionName),
+                      lastMoveWorkedProbability: yesProbability(stepCheckQuestionName),
+                      orderDoneProbability: yesProbability(orderDoneQuestionName),
+                      orderPossibleProbability: yesProbability(orderPossibleQuestionName),
+                      likeliestMoves: likeliestMoves(probabilities: probabilities, options: options))
+    }
+
+    static let maximumLikeliestMoves = 3
+
+    private static func likeliestMoves(probabilities: [String: Any]?, options: [Option]) -> [DottieBrainTalkPlan.RankedMove] {
+        guard let probabilities else { return [] }
+        return options
+            .compactMap { option in number(probabilities[option.key]).map { (option: option, probability: $0) } }
+            .sorted { $0.probability > $1.probability }
+            .prefix(maximumLikeliestMoves)
+            .map { DottieBrainTalkPlan.RankedMove(description: $0.option.move.description, probability: $0.probability) }
     }
 
     /// `hasRoundsLeft`: a repeated job with rounds still to do, where
@@ -1050,6 +1081,7 @@ enum DottieJevDriver {
         taskText: String, knownHowTo givenHowTo: String,
         startKnowledge: DottieAppTasks.JobStartKnowledge = .nothing, usesAppMemory: Bool = true,
         startMemory: DottieJobMemory, earlierMissedClicks: Set<String> = [],
+        context: DottieBrainTalkPlan.JobContext = .none,
         actions: Actions
     ) async -> Outcome {
         var knownHowTo = givenHowTo
@@ -1131,10 +1163,16 @@ enum DottieJevDriver {
         var labelsClickedFromMemory = Set<String>()
         // Every move, and which round of a repeated job this is.
         var jobMemory = startMemory
-        // The advisor reads the task now, while Jev starts (DottieJevAdvisor),
-        // and is asked again only when a step needs judging, waiting or reasoning.
+        // Claude's side of the job: it plans on the first look, then the two
+        // talk until the job ends (DottieBrainTalk): Jev reports, Claude orders.
         let advisor = DottieJevAdvisorSession(taskText: taskText, rounds: jobMemory.totalRounds,
-                                              appKnowledge: usesAppMemory ? startKnowledge.fullText : "")
+                                              appKnowledge: usesAppMemory ? startKnowledge.fullText : "", context: context)
+        // What each move really did, for Jev's reports, and what's in front now.
+        var moveLog = DottieJevMoveLog()
+        var frontPlaceText = ""
+        var openFolderText = ""
+        var latestAnswer: DottieJevDriverPlan.Answer?
+        var hasWaitedForFirstOrder = DottieTaskGoals.size(of: taskText) == .short
         // The last moves changed nothing: the advisor gets one go before the
         // job hands over, and another only once a move has changed the screen.
         var isStuck = false
@@ -1192,7 +1230,8 @@ enum DottieJevDriver {
             lastJobMemory = jobMemory
             // The brief, and every advice call this job made.
             runStats.advisorCalls = 1 + DottieJevAdvisorPlan.adviceCallBudget(rounds: jobMemory.totalRounds) - advisor.adviceCallsLeft
-                + (askedAdvisorForScreenAnswer ? 1 : 0)
+                + (askedAdvisorForScreenAnswer ? 1 : 0) + advisor.reportsMade
+            runStats.orders = advisor.orderTexts
             lastRunStats = runStats
             lastRecording = recording
             lastPathProblem = pathProblem
@@ -1212,12 +1251,32 @@ enum DottieJevDriver {
             DottieLog.notice("🎯 Jev handed the screen job over after \(jobMemory.totalMovesNoted) moves (\(reason)); \(aloneReport)")
             var note = DottieJevDriverPlan.handOverNote(movesSoFar: movesSoFar, reason: reason)
             if jobMemory.isRepeatedJob { note += "\n" + jobMemory.stateText() }
+            // The step model is Claude too: it gets the talk so far, so it
+            // goes on from what was already tried.
+            if !note.isEmpty { note += "\n" + DottieBrainTalkPlan.handOverText(exchanges: advisor.exchanges, currentReport: jevsReport()) }
             return .handedOver(note: note)
+        }
+
+        /// Jev's report in words: what's in front, how the last order went,
+        /// what each move did, what it couldn't do and what it's unsure between.
+        func jevsReport() -> String {
+            let guessedBetween = latestAnswer.flatMap { $0.probability < DottieBrainTalkPlan.guessProbability ? $0.likeliestMoves : nil } ?? []
+            return DottieBrainTalkPlan.text(of: DottieBrainTalkPlan.Report(
+                inFront: frontPlaceText, lastOrder: advisor.lastOrder?.text, orderState: advisor.orderState,
+                moves: moveLog.entriesSinceReport, stillNotWorking: moveLog.stillNotWorking, unsureBetween: guessedBetween
+            ))
+        }
+
+        /// Everything Claude should know of the job so far, with what the
+        /// user said while it ran.
+        func jobStateForClaude() -> String {
+            ([jobMemory.stateText()] + userAnswerNotes + [DottieScreenJobHints.shared.stateText]).filter { !$0.isEmpty }.joined(separator: "\n")
         }
 
         func noteDone(_ move: DottieJevDriverPlan.Move) {
             movesSoFar.append(move.summary)
             jobMemory.noteMove(move.summary)
+            moveLog.noteMove(move.summary)
             switch move {
             case .typeIntoField(_, _, _, let typedText, _), .typeText(let typedText, _): typedOnThisPage.append(typedText)
             default: break
@@ -1231,6 +1290,7 @@ enum DottieJevDriver {
             let note = "tried this but it did NOT happen: \(move.summary)"
             movesSoFar.append(note)
             jobMemory.noteMove(note)
+            moveLog.noteMove(move.summary, result: .didNotHappen)
             failedSignaturesThisRound.insert(move.signature)
             DottieLog.notice("🎯 A move Jev picked didn't happen; trying another way")
         }
@@ -1417,6 +1477,7 @@ enum DottieJevDriver {
             let summary = DottieJevAdvisorPlan.summaryOfPointedMove(description: description, typeText: typeText, wasFound: found)
             movesSoFar.append(summary)
             jobMemory.noteMove(summary)
+            moveLog.noteMove(summary, result: found ? .notSeenYet : .didNotHappen)
             if found { await waitForScreenToSettle(opensSomethingNew: false) }
         }
 
@@ -1459,10 +1520,12 @@ enum DottieJevDriver {
             if isBoss { runStats.bossCalls += 1 }
             let help = await advisor.help(
                 trigger: trigger, screenTexts: screenTexts, options: options,
-                jobStateText: ([jobMemory.stateText()] + userAnswerNotes).joined(separator: "\n"),
+                jobStateText: jobStateForClaude(),
                 hasRoundsLeft: jobMemory.hasRoundsLeft, roundHasMoves: !jobMemory.movesThisRound.isEmpty,
-                screenshotJPEG: isBoss ? screen?.jpegData : nil
+                screenshotJPEG: isBoss ? screen?.jpegData : nil,
+                reportText: jevsReport(), openFolderText: openFolderText
             )
+            moveLog.startNextReport(place: frontPlaceText)
             switch help {
             case .decision(let advisedDecision):
                 if isBoss, case .act = advisedDecision { runStats.bossMoves += 1 }
@@ -1583,6 +1646,7 @@ enum DottieJevDriver {
             if !newHints.isEmpty {
                 triedSignaturesByScreen = [:]
                 movesWithoutChange = 0
+                advisor.dropOrder()
                 for newHint in newHints {
                     textPieces = DottieJevTextPieces.merged(DottieJevDriverPlan.textPieces(from: newHint.text), textPieces)
                     if let hintKeys = DottieScreenJobHintPlan.keyCombination(in: newHint.text) {
@@ -1677,6 +1741,12 @@ enum DottieJevDriver {
             }
             let namesBeforeLastMove = currentScreenNames
             currentScreenNames = DottieScreenNames(controls: screenControls, texts: allScreenTexts)
+            moveLog.noteScreenAfterLastMove(changedNothing: lastMoveSignature == nil ? nil : lastMoveChangedNothing,
+                                            newNames: DottieBrainTalkPlan.newNames(before: namesBeforeLastMove, after: currentScreenNames))
+            frontPlaceText = DottieBrainTalkPlan.placeText(appName: stepContext.appName, windowTitle: stepContext.windowTitle, siteHost: stepContext.siteHost)
+            // Everything in the folder open in Finder, also what's scrolled out of view.
+            openFolderText = await DottieOpenFolderContents.textForFrontFolder()
+            advisor.startTalking(placeText: frontPlaceText, screenTexts: allScreenTexts, openFolderText: openFolderText)
             if let earlierNames = namesBeforeRecordedMove {
                 if lastRecordedMoveSignature != nil, !lastMoveChangedNothing {
                     let newestLook = DottieScriptCheckPlan.look(before: earlierNames, after: currentScreenNames, requestText: taskText)
@@ -1906,6 +1976,17 @@ enum DottieJevDriver {
                     }
                 }
             }
+            // Jev's first own pick waits a moment for Claude's first order.
+            if !hasWaitedForFirstOrder, heldMouse == nil {
+                hasWaitedForFirstOrder = true
+                await advisor.waitForFirstOrder()
+                if Task.isCancelled { return .handedOver(note: "") }
+            }
+            // The order for this step: its moves are offered first and its
+            // text can be typed, so Jev can do exactly what Claude said.
+            let orderNow = advisor.currentOrder
+            let orderMoves = DottieBrainTalkPlan.moves(for: orderNow, requestText: taskText + " " + context.userWords)
+            let textPiecesNow = DottieJevTextPieces.merged(orderNow?.typeText.map { [$0] } ?? [], textPieces)
             let alreadyTriedSignatures = (triedSignaturesByScreen[screenKey] ?? [])
                 .union(openedSignaturesThisRound).union(failedSignaturesThisRound).union(missedClicks.struckOff)
             let frontSiteHost = stepContext.siteHost
@@ -1915,7 +1996,7 @@ enum DottieJevDriver {
                                                              screenControls: screenControls, alreadyTriedSignatures: alreadyTriedSignatures)
             } ?? DottieJevDriverPlan.options(
                 screenTexts: screenTexts,
-                textPieces: textPieces,
+                textPieces: textPiecesNow,
                 siteAddresses: siteAddresses,
                 appNames: appNames,
                 alreadyTriedSignatures: alreadyTriedSignatures,
@@ -1926,7 +2007,7 @@ enum DottieJevDriver {
                 // instead of a page of text it couldn't use.
                 offersAppMemory: false,
                 offersNextRound: jobMemory.hasRoundsLeft && !jobMemory.movesThisRound.isEmpty,
-                extraLeadingMoves: hintKeyMoves,
+                extraLeadingMoves: hintKeyMoves + orderMoves,
                 isBrowserInFront: DottieBrowser.isBrowser(bundleIdentifier: frontAppBundleIdentifier),
                 frontAppBundleIdentifier: frontAppBundleIdentifier,
                 // The user's own shortcuts for this app or site (Home → Admin).
@@ -1978,9 +2059,11 @@ enum DottieJevDriver {
                     if adviceInFlight == nil {
                         adviceInFlight = advisor.helpInBackground(
                             trigger: trigger, askedOnScreen: screenThumbnail, screenTexts: allScreenTexts, options: options,
-                            jobStateText: jobMemory.stateText(), hasRoundsLeft: jobMemory.hasRoundsLeft,
-                            roundHasMoves: !jobMemory.movesThisRound.isEmpty
+                            jobStateText: jobStateForClaude(), hasRoundsLeft: jobMemory.hasRoundsLeft,
+                            roundHasMoves: !jobMemory.movesThisRound.isEmpty,
+                            reportText: jevsReport(), openFolderText: openFolderText
                         )
+                        moveLog.startNextReport(place: frontPlaceText)
                     }
                 } else {
                     // Stuck: the job would hand over otherwise, so this one is worth the wait.
@@ -2001,8 +2084,17 @@ enum DottieJevDriver {
                     }
                 }
             }
-            // Everything in the folder open in Finder, also what's scrolled out of view.
-            let openFolderText = await DottieOpenFolderContents.textForFrontFolder()
+            // The talk goes on all through the job: Jev reports what happened
+            // and keeps moving, and Claude's next order is there a step later.
+            let jevWasGuessing = latestAnswer.map { $0.probability < DottieBrainTalkPlan.guessProbability } ?? false
+            if advisedDecision == nil, heldMouse == nil, adviceInFlight == nil, !advisor.isReporting, DottieBrainTalkPlan.isReportDue(
+                movesSinceReport: moveLog.movesSinceReport, orderNeedsAnAnswer: advisor.orderNeedsAnAnswer,
+                hadTrouble: moveLog.hadTrouble || jevWasGuessing, placeChanged: moveLog.placeChanged(to: frontPlaceText)
+            ) {
+                let reportWasSent = advisor.reportInBackground(reportText: jevsReport(), screenTexts: allScreenTexts,
+                                                               jobStateText: jobStateForClaude(), openFolderText: openFolderText)
+                if reportWasSent { moveLog.startNextReport(place: frontPlaceText) }
+            }
             let answer: DottieJevDriverPlan.Answer?
             if advisedDecision == nil {
                 let advisorHowTo = advisor.howToText
@@ -2013,7 +2105,8 @@ enum DottieJevDriver {
                     goal: taskText, movesSoFar: movesSoFar, knownHowTo: howToForJev,
                     options: options, jobMemory: jobMemory, hintsText: DottieScreenJobHints.shared.stateText,
                     isHoldingMouse: heldMouse != nil, lastMoveSummary: lastMove?.summary,
-                    recheckLine: recheckOnNextAsk ? DottieJevBossPlan.recheckLine : nil
+                    recheckLine: recheckOnNextAsk ? DottieJevBossPlan.recheckLine : nil,
+                    order: orderNow
                 )
                 recheckOnNextAsk = false
                 runStats.jevCalls += 1
@@ -2022,6 +2115,11 @@ enum DottieJevDriver {
                     return movesSoFar.isEmpty ? .notTried : handOver("Jev didn't answer.", because: .jevNoAnswer)
                 }
                 answer = jevAnswer
+                latestAnswer = jevAnswer
+                if let orderNow {
+                    advisor.noteOrderAnswer(for: orderNow, doneProbability: jevAnswer.orderDoneProbability,
+                                            possibleProbability: jevAnswer.orderPossibleProbability)
+                }
             } else {
                 answer = nil
             }
@@ -2050,6 +2148,7 @@ enum DottieJevDriver {
                             lastRecordedMoveSignature = nil
                         }
                         if let lastIndex = movesSoFar.indices.last { movesSoFar[lastIndex] += " (Jev's check: it didn't work)" }
+                        moveLog.noteLastMoveDidNotWork()
                         DottieLog.notice("🎯 Jev's step check: the last move didn't work")
                         if failedStepChecksInARow >= DottieJevDriverPlan.maximumFailedStepChecks {
                             // The boss's go before handing over.
