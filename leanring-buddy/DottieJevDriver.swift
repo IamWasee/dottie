@@ -1049,6 +1049,8 @@ enum DottieJevDriver {
         var askUser: @MainActor (_ question: String, _ stepNumber: Int) async -> String? = { _, _ in nil }
         /// False once the user said no to a lesson's final button: the job ends there.
         var mayGoOn: @MainActor () -> Bool = { true }
+        /// A repeated job got to this round, for the progress card.
+        var roundStarted: @MainActor (_ round: Int, _ totalRounds: Int) -> Void = { _, _ in }
     }
 
     private static let finishedCountKey = "DottieJevDriverFinishedCount"
@@ -2260,6 +2262,7 @@ enum DottieJevDriver {
                 describedSpotTries = [:]
                 movesSoFar.append("finished round \(jobMemory.currentRound - 1) of \(jobMemory.totalRounds)")
                 DottieLog.notice("🎯 Jev finished round \(jobMemory.currentRound - 1) of \(jobMemory.totalRounds)")
+                actions.roundStarted(jobMemory.currentRound, jobMemory.totalRounds)
                 actions.progress(stepNumber, "round \(jobMemory.currentRound) of \(jobMemory.totalRounds)")
             case .finished:
                 if DottieJevDriverPlan.asksForInformation(taskText) {
@@ -2431,7 +2434,7 @@ enum DottieJevDriver {
     /// loaded the page and two looks in a row matched the one before.
     /// One match let a page that hadn't started drawing pass, and Jev
     /// pressed keys before a video had loaded (Wasee's tests, 27 Nov).
-    private static func waitForScreenToSettle(opensSomethingNew: Bool) async {
+    static func waitForScreenToSettle(opensSomethingNew: Bool) async {
         let startedAt = Date()
         try? await Task.sleep(nanoseconds: UInt64(DottieScreenSettle.firstLookDelaySeconds * 1_000_000_000))
         var lastThumbnail: [UInt8]?
@@ -2558,7 +2561,7 @@ enum DottieJevDriver {
     private static func fillFormBox(_ boxToFill: DottieFormFillPlan.BoxToFill, screen: DottieDisplayCapture.Screenshot,
                                     stepNumber: Int, actions: Actions) async -> Bool {
         let control = boxToFill.control
-        await actions.click(screen.globalPoint(normalizedX: control.centerX, normalizedY: control.centerY), control.label, 1, false, screen, stepNumber)
+        guard await actions.click(screen.globalPoint(normalizedX: control.centerX, normalizedY: control.centerY), control.label, 1, false, screen, stepNumber) else { return false }
         try? await Task.sleep(nanoseconds: 150_000_000)
         if DottieScreenActionPerformer.isFocusedFieldSecure { return false }
         // A box that already holds something (an edit form) is replaced, not added to.
@@ -2606,7 +2609,7 @@ enum DottieJevDriver {
             actions.progress(stepNumber, "dragging \(fromLabel) onto \(toLabel)")
             await DottieScreenActionPerformer.drag(from: snappedPoint(centerX: fromX, centerY: fromY), to: screen.globalPoint(normalizedX: toX, normalizedY: toY))
         case .pressKeys(let keys, _):
-            // Quitting, closing or deleting waits a few seconds with Cancel in the notch.
+            // Quitting, closing, sending or deleting is checked first.
             guard await DottieRiskyCountdown.shared.allowRiskyKeys(keys) else { return false }
             actions.progress(stepNumber, "pressing \(keys)")
             // "g then i": keys pressed one after another (a user's own shortcut).
@@ -2641,6 +2644,7 @@ enum DottieJevDriver {
             let typing = await DottieTypingCheck.type(text)
             if pressesReturn, typing != .didNotLand {
                 try? await Task.sleep(nanoseconds: 150_000_000)
+                guard await DottieRiskyCountdown.shared.allowRiskyKeys("return") else { return false }
                 DottieScreenActionPerformer.press(keyCombination: "enter")
             }
         case .typeText(let text, let pressesReturn):
@@ -2648,9 +2652,11 @@ enum DottieJevDriver {
             let typing = await DottieTypingCheck.type(text)
             if pressesReturn, typing != .didNotLand {
                 try? await Task.sleep(nanoseconds: 150_000_000)
+                guard await DottieRiskyCountdown.shared.allowRiskyKeys("return") else { return false }
                 DottieScreenActionPerformer.press(keyCombination: "enter")
             }
         case .pressReturn:
+            guard await DottieRiskyCountdown.shared.allowRiskyKeys("return") else { return false }
             actions.progress(stepNumber, "pressing Return")
             DottieScreenActionPerformer.press(keyCombination: "enter")
         case .scrollDown, .scrollUp:

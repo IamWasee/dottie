@@ -163,12 +163,10 @@ extension CompanionManager {
                     self.runTypedInstantPlan(needlePlan, messageText: trimmedMessageText)
                     return
                 }
-                self.currentLiveTurnNamedShortcutName = DottieInstantLane.shared.namedShortcutRequest(in: trimmedMessageText)?.name
                 self.sendTypedMessageToGemini(trimmedMessageText, turnText: nil)
             }
             return
         }
-        if turnText == nil { currentLiveTurnNamedShortcutName = DottieInstantLane.shared.namedShortcutRequest(in: trimmedMessageText)?.name }
         sendTypedMessageToGemini(trimmedMessageText, turnText: turnText)
     }
 
@@ -314,6 +312,13 @@ extension CompanionManager {
         // A countdown before a risky move: Escape is its Cancel.
         if DottieRiskyCountdown.shared.isCounting {
             DottieRiskyCountdown.shared.cancel()
+            return
+        }
+        // Escape during a guide ends the guide; a job waiting for it goes on.
+        if guide.isActive, screenTaskRunner.isRunning {
+            DottieLog.notice("⎋ Escape: the guide ends and the waiting job carries on")
+            stopAllSpeechPlayback()
+            stopGuide()
             return
         }
         // A screen job pauses on the first Escape and stops on the second

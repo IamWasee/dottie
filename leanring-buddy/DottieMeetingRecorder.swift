@@ -4,11 +4,13 @@
 //
 //  Meeting mode. Off until the user starts it (Home → Meetings, or asking
 //  Dottie). While on, it hears the user's mic and the Mac's own audio (the
-//  other people on the call), transcribes it every 45 seconds, and when it
-//  stops writes a summary with decisions and action items. Each meeting is
-//  saved as a Markdown file and in the second brain. Audio is never kept.
-//  Live help (DottieMeetingLiveHelp) runs alongside it: the same audio,
-//  heard as it comes, for suggested answers in the notch.
+//  other people on the call) and Apple's speech recognizer writes both down
+//  as they talk; when it stops, the words are sent once for a summary with
+//  decisions and action items. Each meeting is saved as a Markdown file and
+//  in the second brain. Audio is never kept and never sent to Dottie's
+//  server (it used to be uploaded every 45 seconds to models that refuse
+//  audio, so the notes stayed empty). Live help (DottieMeetingLiveHelp)
+//  reads the same words for suggested answers in the notch.
 //
 
 import AVFoundation
@@ -41,25 +43,36 @@ final class DottieMeetingRecorder: ObservableObject {
         return applicationSupportURL.appendingPathComponent("Dottie/Meetings", isDirectory: true)
     }()
 
-    private static let transcriptionModel = DottieModelPicker.quickModelName
     private static let summaryModel = DottieModelPicker.normalModelName
-    private static let chunkSeconds: TimeInterval = 45
     private static let maximumDuration: TimeInterval = 3 * 3600
-    /// Below this loudness a chunk is silence and isn't sent.
-    private static let silenceLevel: Float = 0.002
+    /// Quiet this long after someone speaks ends what they said.
+    private static let pauseSecondsEndingSpeech: TimeInterval = 0.7
 
     private let audioMixer = MeetingAudioMixer()
+    private let microphoneSide: MeetingLiveSpeechSide
+    private let computerSide: MeetingLiveSpeechSide
+    private var transcript = DottieMeetingTranscript()
     /// Suggested answers while the meeting runs, when turned on.
-    let liveHelp = DottieMeetingLiveHelp()
+    let liveHelp: DottieMeetingLiveHelp
     private var captureStream: SCStream?
     private var streamOutput: MeetingStreamOutput?
     private var audioEngine: AVAudioEngine?
-    private var chunkTimer: Timer?
+    private var pauseCheckTimer: Timer?
     /// Stops the meeting when the plan's minutes for the month run out.
     private var planLimitTimer: Timer?
-    private var transcriptionChain: Task<Void, Never>?
 
     init() {
+        let microphoneSide = MeetingLiveSpeechSide(speakerName: DottieMeetingTranscript.youSpeakerName)
+        let computerSide = MeetingLiveSpeechSide(speakerName: DottieMeetingTranscript.themSpeakerName)
+        self.microphoneSide = microphoneSide
+        self.computerSide = computerSide
+        liveHelp = DottieMeetingLiveHelp(microphoneSide: microphoneSide, computerSide: computerSide)
+        for side in [microphoneSide, computerSide] {
+            let speakerName = side.speakerName
+            side.onSpeechEnded = { [weak self] spokenText in
+                self?.handleFinishedSpeech(spokenText, speakerName: speakerName)
+            }
+        }
         try? FileManager.default.createDirectory(at: Self.meetingsFolderURL, withIntermediateDirectories: true)
         reloadPastMeetings()
     }
@@ -75,7 +88,13 @@ final class DottieMeetingRecorder: ObservableObject {
         if let meetingRefusal = DottieAccount.shared.meetingRefusalMessage {
             return "couldn't start: \(meetingRefusal) tell them that in a few words."
         }
-        audioMixer.reset()
+        guard await MeetingLiveSpeechSide.speechRecognitionIsAllowed() else {
+            statusNote = "Meeting notes need Speech Recognition: allow Dottie in System Settings → Privacy & Security → Speech Recognition."
+            return "couldn't start: Dottie isn't allowed to use Speech Recognition, which writes down what's said. tell the user to allow it in System Settings, Privacy & Security, Speech Recognition."
+        }
+        // Another start may have finished while the question was open.
+        guard !isRecording else { return "meeting notes are already on (\(elapsedText))." }
+        transcript = DottieMeetingTranscript()
         transcriptLines = []
         statusNote = nil
 
@@ -93,11 +112,9 @@ final class DottieMeetingRecorder: ObservableObject {
 
         isRecording = true
         startedAt = Date()
+        startWritingDownSpeech()
         if DottieMeetingLiveHelp.isEnabled {
-            liveHelp.start(audioMixer: audioMixer)
-        }
-        chunkTimer = Timer.scheduledTimer(withTimeInterval: Self.chunkSeconds, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.handleChunkTimer() }
+            liveHelp.start()
         }
         if let minutesLeft = DottieAccount.shared.meetingMinutesLeft {
             planLimitTimer = Timer.scheduledTimer(withTimeInterval: max(60, minutesLeft * 60), repeats: false) { [weak self] _ in
@@ -112,21 +129,21 @@ final class DottieMeetingRecorder: ObservableObject {
         return "meeting notes are on. i'll write everything down and summarize when you say stop." + (statusNote.map { " note: \($0)" } ?? "")
     }
 
-    /// Stops, transcribes the last bit and writes the summary. Returns a
+    /// Stops, writes down the last bit and has the summary written. Returns a
     /// line for Dottie to say right away; the summary arrives through
     /// onMeetingSaved.
     @discardableResult
     func stop() -> String {
         guard isRecording else { return "meeting notes weren't on." }
         let meetingStart = startedAt ?? Date()
-        liveHelp.stop(audioMixer: audioMixer)
+        // Whatever is still being said counts as finished.
+        microphoneSide.finishCurrentSpeech()
+        computerSide.finishCurrentSpeech()
+        liveHelp.stop()
         stopCapture()
         isRecording = false
         isSummarizing = true
-        transcribeChunk(audioMixer.takeChunk())
-        let chainToFinish = transcriptionChain
         Task { [weak self] in
-            await chainToFinish?.value
             await self?.writeSummary(meetingStart: meetingStart)
         }
         return "stopped. writing up the notes now; i'll tell you when they're ready."
@@ -138,9 +155,9 @@ final class DottieMeetingRecorder: ObservableObject {
         UserDefaults.standard.set(isEnabled, forKey: DottieMeetingLiveHelp.isEnabledDefaultsKey)
         guard isRecording else { return }
         if isEnabled {
-            liveHelp.start(audioMixer: audioMixer)
+            liveHelp.start()
         } else {
-            liveHelp.stop(audioMixer: audioMixer)
+            liveHelp.stop()
         }
     }
 
@@ -224,8 +241,11 @@ final class DottieMeetingRecorder: ObservableObject {
     }
 
     private func stopCapture() {
-        chunkTimer?.invalidate()
-        chunkTimer = nil
+        audioMixer.setListeners(microphone: nil, computer: nil)
+        microphoneSide.stop()
+        computerSide.stop()
+        pauseCheckTimer?.invalidate()
+        pauseCheckTimer = nil
         planLimitTimer?.invalidate()
         planLimitTimer = nil
         if let audioEngine {
@@ -240,58 +260,42 @@ final class DottieMeetingRecorder: ObservableObject {
         streamOutput = nil
     }
 
-    private func handleChunkTimer() {
+    // MARK: - Writing down what's said
+
+    private func startWritingDownSpeech() {
+        microphoneSide.start()
+        computerSide.start()
+        let microphoneForwarder = microphoneSide.audioForwarder
+        let computerForwarder = computerSide.audioForwarder
+        audioMixer.setListeners(
+            // Sendable so they aren't tied to the main actor: they run on
+            // the audio threads.
+            microphone: { @Sendable samples in microphoneForwarder.send(samples) },
+            computer: { @Sendable samples in computerForwarder.send(samples) }
+        )
+        let timer = Timer(timeInterval: 0.2, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.checkForPausesAndTimeLimit()
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        pauseCheckTimer = timer
+    }
+
+    private func checkForPausesAndTimeLimit() {
         guard isRecording else { return }
         if let startedAt, Date().timeIntervalSince(startedAt) > Self.maximumDuration {
             stop()
             return
         }
-        transcribeChunk(audioMixer.takeChunk())
+        microphoneSide.finishSpeechIfPaused(pauseSeconds: Self.pauseSecondsEndingSpeech)
+        computerSide.finishSpeechIfPaused(pauseSeconds: Self.pauseSecondsEndingSpeech)
     }
 
-    // MARK: - Transcription
-
-    /// Chunks are transcribed one after another so lines stay in order.
-    private func transcribeChunk(_ samples: [Float]) {
-        guard !samples.isEmpty, Self.loudness(of: samples) > Self.silenceLevel else { return }
-        let wavData = Self.wavData(from: samples)
-        let chunkStart = Date().addingTimeInterval(-Double(samples.count) / MeetingAudioMixer.sampleRate)
-        let previousChain = transcriptionChain
-        transcriptionChain = Task { [weak self] in
-            await previousChain?.value
-            let transcript = await Self.transcribe(wavData)
-            guard let self, let transcript else { return }
-            let timeLabel = chunkStart.formatted(date: .omitted, time: .shortened)
-            let newLines = transcript.split(separator: "\n")
-                .map { $0.trimmingCharacters(in: .whitespaces) }
-                .filter { !$0.isEmpty }
-            guard !newLines.isEmpty else { return }
-            self.transcriptLines.append("[\(timeLabel)]")
-            self.transcriptLines.append(contentsOf: newLines)
-        }
-    }
-
-    private static func transcribe(_ wavData: Data) async -> String? {
-        let requestBody: [String: Any] = [
-            "model": transcriptionModel,
-            "contents": [[
-                "role": "user",
-                "parts": [
-                    ["inlineData": ["mimeType": "audio/wav", "data": wavData.base64EncodedString()]],
-                    ["text": """
-                    this is the latest \(Int(chunkSeconds)) seconds of a meeting or call the user is in: their microphone mixed with their computer's audio (the other people). transcribe what's said as short lines, one per speaker turn, like "Speaker 1: ...". use a person's name instead when someone says it clearly. leave out filler words and repeats. plain text only. if nothing intelligible is said, reply with exactly NOTHING.
-                    """]
-                ]
-            ]]
-        ]
-        // One retry: the free tier is sometimes busy for a moment.
-        for attempt in 1...2 {
-            if let answer = await DottieChat.send(requestBody, timeout: 60) {
-                return answer == "NOTHING" ? nil : answer
-            }
-            if attempt == 1 { try? await Task.sleep(nanoseconds: 3_000_000_000) }
-        }
-        return nil
+    private func handleFinishedSpeech(_ spokenText: String, speakerName: String) {
+        guard isRecording, transcript.heard(spokenText, from: speakerName, at: Date()) else { return }
+        transcriptLines = transcript.lines()
+        liveHelp.heard(spokenText, from: speakerName)
     }
 
     // MARK: - Summary
@@ -357,72 +361,27 @@ final class DottieMeetingRecorder: ObservableObject {
             }
             .sorted { $0.date > $1.date }
     }
-
-    // MARK: - Audio helpers
-
-    private static func loudness(of samples: [Float]) -> Float {
-        guard !samples.isEmpty else { return 0 }
-        var sumOfSquares: Float = 0
-        for sample in samples { sumOfSquares += sample * sample }
-        return (sumOfSquares / Float(samples.count)).squareRoot()
-    }
-
-    private static func wavData(from samples: [Float]) -> Data {
-        var pcmData = Data(capacity: samples.count * 2)
-        for sample in samples {
-            var value = Int16(max(-1, min(1, sample)) * Float(Int16.max)).littleEndian
-            withUnsafeBytes(of: &value) { pcmData.append(contentsOf: $0) }
-        }
-        return BuddyWAVFileBuilder.buildWAVData(fromPCM16MonoAudio: pcmData, sampleRate: Int(MeetingAudioMixer.sampleRate))
-    }
 }
 
 /// Collects mic and computer audio at 16 kHz mono from their own threads
-/// and mixes them into one chunk on request. Live help can also listen to
-/// each side as it arrives, kept apart so it knows who's talking.
+/// and hands each side on as it arrives, kept apart so it's clear who is
+/// talking. Nothing is kept.
 final class MeetingAudioMixer: @unchecked Sendable {
     nonisolated static let sampleRate: Double = 16_000
 
     private let lock = NSLock()
-    private var microphoneSamples: [Float] = []
-    private var computerSamples: [Float] = []
-    private var liveMicrophoneListener: (@Sendable ([Float]) -> Void)?
-    private var liveComputerListener: (@Sendable ([Float]) -> Void)?
+    private var microphoneListener: (@Sendable ([Float]) -> Void)?
+    private var computerListener: (@Sendable ([Float]) -> Void)?
     private var microphoneConverter: AVAudioConverter?
     private let targetFormat = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16_000, channels: 1, interleaved: false)!
 
-    nonisolated func reset() {
+    /// Hands on each new piece of 16 kHz audio, per side, from the audio
+    /// threads. Nil stops it.
+    nonisolated func setListeners(microphone: (@Sendable ([Float]) -> Void)?, computer: (@Sendable ([Float]) -> Void)?) {
         lock.lock()
-        microphoneSamples = []
-        computerSamples = []
+        microphoneListener = microphone
+        computerListener = computer
         lock.unlock()
-    }
-
-    /// Hands each new piece of 16 kHz audio to live help, per side, from
-    /// the audio threads. Nil stops it.
-    nonisolated func setLiveListeners(microphone: (@Sendable ([Float]) -> Void)?, computer: (@Sendable ([Float]) -> Void)?) {
-        lock.lock()
-        liveMicrophoneListener = microphone
-        liveComputerListener = computer
-        lock.unlock()
-    }
-
-    nonisolated func takeChunk() -> [Float] {
-        lock.lock()
-        let microphone = microphoneSamples
-        let computer = computerSamples
-        microphoneSamples = []
-        computerSamples = []
-        lock.unlock()
-        let length = max(microphone.count, computer.count)
-        guard length > 0 else { return [] }
-        var mixed = [Float](repeating: 0, count: length)
-        for index in 0..<length {
-            let microphoneSample = index < microphone.count ? microphone[index] : 0
-            let computerSample = index < computer.count ? computer[index] : 0
-            mixed[index] = max(-1, min(1, microphoneSample + computerSample))
-        }
-        return mixed
     }
 
     nonisolated func installMicrophoneTap(on inputNode: AVAudioInputNode, format inputFormat: AVAudioFormat) {
@@ -451,8 +410,7 @@ final class MeetingAudioMixer: @unchecked Sendable {
         guard conversionError == nil, let channelData = outputBuffer.floatChannelData else { return }
         let samples = Array(UnsafeBufferPointer(start: channelData[0], count: Int(outputBuffer.frameLength)))
         lock.lock()
-        microphoneSamples.append(contentsOf: samples)
-        let listener = liveMicrophoneListener
+        let listener = microphoneListener
         lock.unlock()
         listener?(samples)
     }
@@ -472,8 +430,7 @@ final class MeetingAudioMixer: @unchecked Sendable {
             }
         }
         lock.lock()
-        computerSamples.append(contentsOf: samplesAt16Kilohertz)
-        let listener = liveComputerListener
+        let listener = computerListener
         lock.unlock()
         listener?(samplesAt16Kilohertz)
     }

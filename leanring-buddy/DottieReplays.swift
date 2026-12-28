@@ -277,7 +277,7 @@ final class DottieReplayStore: ObservableObject {
         "me", "my", "a", "an", "to", "in", "on", "of", "it", "go", "do", "get", "some", "quickly"
     ]
 
-    /// Like CompanionManager's isSameJob: words longer than two letters,
+    /// Like DottieTaskMatching.isSameJob: words longer than two letters,
     /// and every number.
     static func words(_ text: String) -> Set<String> {
         Set(text.lowercased().components(separatedBy: CharacterSet.alphanumerics.inverted)
@@ -513,12 +513,36 @@ enum DottieAX {
     /// the label the model gave, so a "Send" button can't slip through
     /// under an empty or vague label.
     static func controlText(atAppKitPoint point: CGPoint) -> String {
-        guard AXIsProcessTrusted() else { return "" }
+        controlTextAndRole(atAppKitPoint: point).text
+    }
+
+    /// Where Return would be pressed now: the focused box, its app and
+    /// site, and the window's default button (DottieRiskPlan).
+    static func focusedFieldForReturn() -> DottieRiskPlan.FocusedField {
+        var field = DottieRiskPlan.FocusedField()
+        guard AXIsProcessTrusted() else { return field }
+        let context = DottieReplayContext.current()
+        field.appBundleIdentifier = context.appBundleIdentifier ?? ""
+        field.siteHost = context.siteHost ?? ""
+        if let window = focusedWindow(), let defaultButton = element(window, kAXDefaultButtonAttribute) {
+            field.defaultButtonText = string(defaultButton, kAXTitleAttribute) ?? string(defaultButton, kAXDescriptionAttribute) ?? ""
+        }
+        guard let focusedElement = element(AXUIElementCreateSystemWide(), kAXFocusedUIElementAttribute) else { return field }
+        field.role = string(focusedElement, kAXSubroleAttribute) == "AXSearchField" ? "AXSearchField" : string(focusedElement, kAXRoleAttribute) ?? ""
+        field.label = [kAXTitleAttribute as String, kAXDescriptionAttribute as String, "AXPlaceholderValue"]
+            .compactMap { string(focusedElement, $0) }.joined(separator: " ")
+        return field
+    }
+
+    /// The control's words and the role they came from.
+    static func controlTextAndRole(atAppKitPoint point: CGPoint) -> (text: String, role: String) {
+        guard AXIsProcessTrusted() else { return ("", "") }
         let pointInAXSpace = axPoint(fromAppKit: point)
         var hitElement: AXUIElement?
         guard AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(), Float(pointInAXSpace.x), Float(pointInAXSpace.y), &hitElement) == .success,
-              let hitElement else { return "" }
+              let hitElement else { return ("", "") }
         var texts: [String] = []
+        var clickableRole = ""
         var candidate: AXUIElement? = hitElement
         for _ in 0..<4 {
             guard let current = candidate else { break }
@@ -527,10 +551,13 @@ enum DottieAX {
                     texts.append(text)
                 }
             }
-            if let role = string(current, kAXRoleAttribute), strongClickableRoles.contains(role) { break }
+            if let role = string(current, kAXRoleAttribute), strongClickableRoles.contains(role) {
+                clickableRole = role
+                break
+            }
             candidate = element(current, kAXParentAttribute)
         }
-        return texts.joined(separator: " ")
+        return (texts.joined(separator: " "), clickableRole)
     }
 
     static let strongClickableRoles: Set<String> = [

@@ -4,9 +4,9 @@
 //
 //  Tests for the rule that Dottie offers to do an ask on the user's screen,
 //  and asks first, instead of saying she can't when no connected app or key
-//  covers it ("check my emails" with no Google connection). Covers what the
-//  rule must never lose (refusing harm, asking before risky steps) and that
-//  it reaches the voice prompt with every personality and the helpers.
+//  covers it ("check my emails" with no Google connection): what it must
+//  never lose (refusing harm, asking before risky steps), and that it's in
+//  the prompt Claude is really sent.
 //
 
 import Foundation
@@ -22,18 +22,11 @@ struct AskBeforeSayingNoTests {
         #expect(rule.contains("paying, sending, posting or deleting still waits for their yes"))
     }
 
-    @Test func everyPersonalitysVoicePromptCarriesTheRule() {
-        for personality in DottiePersonality.allCases {
-            let prompt = CompanionManager.liveVoiceSystemPrompt(personality: personality)
-            #expect(prompt.contains(rule), "\(personality.rawValue) should carry the ask-first rule")
-        }
-    }
-
-    @Test func theRuleComesAfterTheToolLinesSoItIsReadAsTheLastWordOnSayingNo() throws {
-        let prompt = CompanionManager.liveVoiceSystemPrompt(personality: .cheekyFriend)
-        let toolsLineRange = try #require(prompt.range(of: "more tools: find_tool"))
-        let ruleRange = try #require(prompt.range(of: rule))
-        #expect(toolsLineRange.lowerBound < ruleRange.lowerBound)
+    @Test func theRequestPromptThatIsSentCarriesTheRule() {
+        let prompt = DottieTalkerProtocol.requestSystemPrompt(
+            personalityLine: "", profile: "", knowHowSection: DottieRequestKnowHow.section(DottieRequestKnowHow.Facts())
+        )
+        #expect(prompt.contains(rule))
     }
 
     @Test func helpersStillAskBeforePayingSendingOrDeleting() {

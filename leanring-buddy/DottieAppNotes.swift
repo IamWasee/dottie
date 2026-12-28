@@ -390,9 +390,11 @@ final class DottieAppNotes: ObservableObject {
         }
     }
 
-    /// Home → Admin's Forget: everything Dottie learned about one app or
-    /// site goes (pages, tasks, card, watched how-tos, notes). The skills a
-    /// watch saved for the Dots stay in Home → Skills.
+    /// The app knowledge part of forgetting one app or site: pages, tasks,
+    /// guide, watched how-tos, lessons, notes and keyboard shortcuts. The
+    /// rest (replays, tips, the timeline) is DottieForgetting's, which is
+    /// what Forget in Home calls. The skills a watch saved for the Dots
+    /// stay in Home → Skills.
     func forgetEverything(aboutPlace placeKey: String) {
         notes = DottieAppNotesPlan.notesAfterForgetting(notes, placeKey: placeKey)
         statusByPlace[placeKey.lowercased()] = nil
@@ -405,6 +407,13 @@ final class DottieAppNotes: ObservableObject {
         DottieAppMemory.shared.forget(placeKey: placeKey)
         DottieUserShortcuts.shared.forgetEverything(aboutPlace: placeKey)
         DottieLog.notice("📝 Forgot everything about one app or site, as the user asked")
+    }
+
+    func forgetAll() {
+        notes = []
+        statusByPlace = [:]
+        placesBeingTaught = []
+        save()
     }
 
     func forget(noteID: UUID) {

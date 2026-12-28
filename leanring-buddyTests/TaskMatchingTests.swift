@@ -94,4 +94,18 @@ struct TaskMatchingTests {
                                                       howToAppName: "Notes")
         #expect(movingFits)
     }
+
+    // MARK: - The same job asked twice
+
+    @Test func aJobForAnotherPersonOrThingIsAnotherJob() {
+        #expect(!DottieTaskMatching.isSameJob("add patient Jane Smith in OpenEMR", "add patient John Smith in OpenEMR"))
+        #expect(!DottieTaskMatching.isSameJob("review and merge PR 36 on github", "review and merge PR 37 on github"))
+        #expect(!DottieTaskMatching.isSameJob("search youtube for cats and play the first video", "search youtube for dogs and play the first video"))
+    }
+
+    @Test func theSameJobInOtherWordsIsStillTheSame() {
+        #expect(DottieTaskMatching.isSameJob("add patient Jane Smith in OpenEMR", "please add the patient Jane Smith in OpenEMR now"))
+        #expect(DottieTaskMatching.isSameJob("export the report as PDF", "export the report as a PDF and email it to Sam"))
+        #expect(!DottieTaskMatching.isSameJob("", "export the report"))
+    }
 }

@@ -60,6 +60,11 @@ final class DottieLessons: ObservableObject {
         save()
     }
 
+    func forgetAll() {
+        lessons = []
+        save()
+    }
+
     private func save() {
         guard let lessonsData = try? JSONEncoder().encode(lessons) else { return }
         try? FileManager.default.createDirectory(at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)

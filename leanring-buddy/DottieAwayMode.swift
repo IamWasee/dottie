@@ -140,20 +140,10 @@ final class DottieAwayMode: ObservableObject {
         return answer == "Allow"
     }
 
-    /// Words on a button or link that pay, send, post or delete. Checked on
-    /// the Mac before every click while away, whatever the model thinks.
+    /// Whether a button or link pays, sends, posts, deletes or agrees to
+    /// something (DottieRiskPlan), whatever the model thinks.
     static func isRiskyLabel(_ label: String) -> Bool {
-        let words = label.lowercased()
-        let riskyPhrases = [
-            "pay", "buy", "purchase", "checkout", "check out", "place order", "order now", "subscribe", "donate", "transfer", "confirm payment",
-            "send", "post", "publish", "tweet", "reply all", "share now", "submit",
-            "delete", "remove", "erase", "empty trash", "discard", "unsubscribe", "cancel subscription", "close account", "deactivate"
-        ]
-        return riskyPhrases.contains { phrase in
-            // Whole words only: "send" yes, "sender" or "repost settings" no.
-            let pattern = "(^|[^a-z])" + NSRegularExpression.escapedPattern(for: phrase) + "($|[^a-z])"
-            return words.range(of: pattern, options: .regularExpression) != nil
-        }
+        DottieRiskPlan.kind(ofLabel: label) != nil
     }
 
     // MARK: - The log and the report
@@ -270,10 +260,6 @@ enum DottieAwayModeTools: DottieToolModule {
             }
         ]
     }
-
-    static var voicePromptSection: String {
-        "when the user is leaving the mac and wants you to keep working, or says they're back, use away_mode."
-    }
 }
 
 // MARK: - Settings → Working on its own
@@ -283,7 +269,7 @@ struct HomeWorkingAloneSettings: View {
     @ObservedObject private var awayMode = DottieAwayMode.shared
     @ObservedObject private var keepAwake = DottieKeepAwake.shared
     @AppStorage(DottieScreenJobGuesser.isEnabledDefaultsKey) private var screenJobsGuessFirst = true
-    @AppStorage(DottieWorkRoutes.helpersCanUseHomeFoldersDefaultsKey) private var helpersCanUseHomeFolders = true
+    @AppStorage(DottieWorkRoutes.helpersCanUseHomeFoldersDefaultsKey) private var helpersCanUseHomeFolders = false
     @AppStorage(DottieMacActions.alwaysAllowsScriptsDefaultsKey) private var alwaysAllowsScripts = false
     @AppStorage(DottieBackgroundInputPlan.settingKey) private var worksWithoutMovingPointer = true
     @AppStorage(DottieUserTakeoverPlan.settingKey) private var pausesWhenUserUsesTheMac = true
@@ -312,10 +298,10 @@ struct HomeWorkingAloneSettings: View {
             Toggle("Pause when I use the Mac", isOn: $pausesWhenUserUsesTheMac)
                 .toggleStyle(.switch)
                 .pointerCursor()
-            Toggle("Count down before sending, deleting or paying", isOn: $countsDownBeforeRiskyMoves)
+            Toggle("Check with me before sending, deleting or paying", isOn: $countsDownBeforeRiskyMoves)
                 .toggleStyle(.switch)
                 .pointerCursor()
-            Toggle("Helpers can use my Documents, Desktop and Downloads", isOn: $helpersCanUseHomeFolders)
+            Toggle("Helpers can change files in Documents, Desktop and Downloads without asking", isOn: $helpersCanUseHomeFolders)
                 .toggleStyle(.switch)
                 .pointerCursor()
             Toggle("Run scripts without asking", isOn: $alwaysAllowsScripts)

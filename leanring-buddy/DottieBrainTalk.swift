@@ -109,7 +109,8 @@ enum DottieBrainTalkPlan {
     private static let filesThatRunCode: Set<String> = ["jar", "command", "sh", "tool", "scpt", "workflow", "pkg", "terminal"]
 
     /// The moves an order adds to Jev's list: the keys it names and the
-    /// thing it opens. Keys that quit, close or delete are left out; Jev gets
+    /// thing it opens. Keys that quit, close, delete or send are left out
+    /// (DottieRiskPlan); Jev gets
     /// those only when the request itself asks (DottieJevQuickCommands).
     static func moves(for order: Order?, requestText: String) -> [DottieJevDriverPlan.Move] {
         guard let order else { return [] }

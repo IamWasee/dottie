@@ -166,7 +166,9 @@ struct ToolCallCheckTests {
     // MARK: - Integration: the real declarations Live gets
 
     @Test func everyDirectToolIsKnownToTheChecker() {
-        for declaration in DottieVoiceTools.directFunctionDeclarations {
+        for declaration in DottieTalkerProtocol.requestToolDeclarations(from: DottieVoiceTools.everyFunctionDeclaration, findAndUseDeclarations: [
+            DottieVoiceToolCatalog.findToolFunctionDeclaration, DottieVoiceToolCatalog.useToolFunctionDeclaration
+        ]) {
             let toolName = declaration["name"] as? String ?? ""
             let found = DottieToolCallCheck.problems(with: .init(name: toolName, arguments: [:]),
                                                      everyDeclaration: DottieVoiceTools.everyFunctionDeclaration)

@@ -117,8 +117,4 @@ enum DottieQuickMacActionTools: DottieToolModule {
             )
         ]
     }
-
-    static var voicePromptSection: String {
-        "Quick Mac actions: when a step is opening or quitting an app, opening a folder or file, moving a window, music, volume, a Google/YouTube search, a named shortcut or a reminder, use quick_mac_action with a few plain words; it's instant and needs no screenshot."
-    }
 }

@@ -264,10 +264,6 @@ enum DottieFormDetailsTools: DottieToolModule {
         ]
     }
 
-    static var voicePromptSection: String {
-        "filling in forms: screen jobs already get the user's saved form details and save new ones the user answers, so just pass the whole job to do_task_on_screen. when the user tells you their own details for forms ('my address is …'), save them with form_details. never save passwords, card, bank, ID or passport numbers."
-    }
-
     private static func formDetails(_ arguments: [String: Any]) -> String {
         let store = DottieFormDetails.shared
         switch arguments.dottieString("action")?.lowercased() ?? "list" {

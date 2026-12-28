@@ -128,13 +128,14 @@ final class GeminiAPI {
         conversationHistory: [(userPlaceholder: String, assistantResponse: String)] = [],
         userPrompt: String,
         modelOverride: String? = nil,
+        provider: String? = nil,
         maxOutputTokens: Int = 1024,
         onTextChunk: @MainActor @Sendable (String) -> Void
     ) async throws -> (text: String, duration: TimeInterval) {
         let startTime = Date()
 
         var request = makeAPIRequest()
-        let body = buildRequestBody(
+        var body = buildRequestBody(
             images: images,
             systemPrompt: systemPrompt,
             conversationHistory: conversationHistory,
@@ -142,6 +143,8 @@ final class GeminiAPI {
             maxOutputTokens: maxOutputTokens,
             modelOverride: modelOverride
         )
+        // Which of the Worker's models answers, when it isn't the usual one.
+        if let provider { body["provider"] = provider }
         let bodyData = try JSONSerialization.data(withJSONObject: body)
         request.httpBody = bodyData
         DottieLog.notice("🌐 Gemini streaming request: \(String(format: "%.1f", Double(bodyData.count) / 1_048_576.0))MB, \(images.count) image(s)")
@@ -172,15 +175,11 @@ final class GeminiAPI {
         // Gemini SSE: each event is "data: {GenerateContentResponse}". Each
         // response carries only the new text, so we accumulate it ourselves.
         var accumulatedResponseText = ""
-        var answeringModel: String?
         var lastUsageMetadata: [String: Any]?
         var lastAnswerUsage: DottieAskUsage?
         for try await line in byteStream.lines {
             guard line.hasPrefix("data: ") else { continue }
             let jsonString = String(line.dropFirst(6))
-            if answeringModel == nil {
-                answeringModel = DottieModelPicker.answeringModel(inText: jsonString)
-            }
             guard let jsonData = jsonString.data(using: .utf8),
                   let responsePayload = try? JSONSerialization.jsonObject(with: jsonData) as? [String: Any] else {
                 continue
@@ -208,7 +207,7 @@ final class GeminiAPI {
             DottieAskUsageLog.note(lastAnswerUsage, area: .voice, costCategory: "voice")
         }
         // Teaches the model picker how quick (or busy) this model is.
-        DottieModelPicker.shared.record(model: requestedModel, seconds: duration, statusCode: 200, answeredBy: answeringModel)
+        DottieModelPicker.shared.record(model: requestedModel, seconds: duration, statusCode: 200)
         return (text: accumulatedResponseText, duration: duration)
     }
 

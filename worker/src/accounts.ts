@@ -99,6 +99,15 @@ export const DEFAULT_PLAN_LIMITS: Record<PlanName, PlanLimits> = {
   control: { pictures: 100, budget: 325 },
 };
 
+/**
+ * How far past a spent budget work that already started may go: a tenth of
+ * it, and never less than 10 cents. Starts are refused right at the limit;
+ * without this a screen job was cut off halfway through a form.
+ */
+export function dollarsToFinishRunningWork(limit: number): number {
+  return limit > 0 ? Math.max(0.1, limit * 0.1) : 0;
+}
+
 /** The header the app puts on the request that starts a voice ask, screen job, guide or coding build ("screen_jobs"), or reports meeting minutes ("meeting_minutes=42"). */
 export const FEATURE_USE_HEADER = "x-dottie-use";
 
@@ -542,20 +551,18 @@ export class AccountStore {
       if (use && !AMOUNT_USES.includes(use.name) && typeof useLimit === "number" && useUsed >= useLimit) {
         return jsonResponse({ allowed: false, plan, limitName: use.name, limit: useLimit });
       }
-      const dollarLimit = planLimits.dollars;
-      if (typeof dollarLimit === "number" && ((await storage.get<number>("used:dollars")) ?? 0) >= dollarLimit) {
-        return jsonResponse({ allowed: false, plan, limitName: "dollars", limit: dollarLimit });
-      }
-      // The one bar people see: the month's budget.
-      const budgetLimit = planLimits.budget;
-      if (typeof budgetLimit === "number" && ((await storage.get<number>("used:budget")) ?? 0) >= budgetLimit) {
-        return jsonResponse({ allowed: false, plan, limitName: "budget", limit: budgetLimit });
-      }
-      // The side this request's spend goes on (talking or work) once its share of the month is spent.
+      // Dollars: all of them, the one bar people see (the month's budget),
+      // and the side this request's spend goes on (talking or work). A step
+      // of work that is already running gets a little more, to finish.
       const bar = (SPEND_BARS as unknown[]).includes(body.bar) ? (body.bar as SpendBar) : undefined;
-      const barLimit = bar ? planLimits[bar] : undefined;
-      if (bar && typeof barLimit === "number" && ((await storage.get<number>(`used:${bar}`)) ?? 0) >= barLimit) {
-        return jsonResponse({ allowed: false, plan, limitName: bar, limit: barLimit });
+      const isStepOfRunningWork = bar === "work_dollars" && use === undefined;
+      for (const limitName of ["dollars", "budget", ...(bar ? [bar] : [])] as MonthlyLimitName[]) {
+        const limit = planLimits[limitName];
+        if (typeof limit !== "number") continue;
+        const spent = (await storage.get<number>(`used:${limitName}`)) ?? 0;
+        if (spent >= limit + (isStepOfRunningWork ? dollarsToFinishRunningWork(limit) : 0)) {
+          return jsonResponse({ allowed: false, plan, limitName, limit });
+        }
       }
       if (area) await storage.put(`used:${area}`, areaUsed + 1);
       if (use) await storage.put(`used:${use.name}`, useUsed + use.amount);

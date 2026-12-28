@@ -227,7 +227,7 @@ final class DottieVoiceTools {
     /// Every tool voice Dottie can use: her own, screen actions, Mac tools,
     /// work tools, the cursor's shape, teaching, the smart home and the
     /// registry's voice tools. Only the everyday ones are declared up front
-    /// (see directFunctionDeclarations); the rest are found with find_tool
+    /// (DottieTalkerProtocol.requestToolNames); the rest are found with find_tool
     /// and run with use_tool, through the same dispatch.
     ///
     /// Made once: none of them change while Dottie runs, and every
@@ -244,24 +244,16 @@ final class DottieVoiceTools {
         return declarations
     }()
 
-    /// What the session's setup declares: the everyday tools, plus find_tool
-    /// and use_tool for the rest. Every declaration is read again at the
-    /// start of each session, so the rarely used ones stay out of it.
-    static var directFunctionDeclarations: [[String: Any]] {
-        let everydayDeclarations = everyFunctionDeclaration.filter { declaration in
+    /// Everything Claude isn't given up front, which is what find_tool
+    /// searches. It used to leave out a second, older list too, so sixteen
+    /// tools (guides, memory, the calendar, a helper's status…) were in
+    /// neither and Claude could never learn they exist (the teardown, 27 Dec).
+    static var findableFunctionDeclarations: [[String: Any]] {
+        let notOfferedNames = DottieVoiceToolCatalog.notOfferedToolNames(shownExtras: DottieExtraFeatures.shownNow)
+        return everyFunctionDeclaration.filter { declaration in
             guard let toolName = declaration["name"] as? String else { return false }
-            return DottieVoiceToolCatalog.directFunctionNames.contains(toolName)
+            return !DottieTalkerProtocol.requestToolNames.contains(toolName) && !notOfferedNames.contains(toolName)
         }
-        return everydayDeclarations + [
-            DottieVoiceToolCatalog.findToolFunctionDeclaration,
-            DottieVoiceToolCatalog.useToolFunctionDeclaration
-        ]
-    }
-
-    /// The tools not declared up front, which find_tool searches.
-    private static let hiddenFunctionDeclarations: [[String: Any]] = everyFunctionDeclaration.filter { declaration in
-        guard let toolName = declaration["name"] as? String else { return false }
-        return !DottieVoiceToolCatalog.directFunctionNames.contains(toolName)
     }
 
     private static let everyFunctionName: Set<String> = Set(everyFunctionDeclaration.compactMap { $0["name"] as? String })
@@ -374,16 +366,17 @@ final class DottieVoiceTools {
     /// with their descriptions and argument schemas, for use_tool.
     private func handleFindToolCall(functionCallID: String, functionArguments: [String: Any]) {
         let whatTheUserWants = (functionArguments["what"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let findableDeclarations = Self.findableFunctionDeclarations
         Task { [weak self] in
             // Needle's sense of meaning nudges the word match (a few ms;
             // nothing when Needle isn't there).
             let toolsRankedByMeaning = await DottieNeedleRouter.shared.hiddenToolsRankedByMeaning(
                 for: whatTheUserWants,
-                amongHiddenDeclarations: Self.hiddenFunctionDeclarations
+                amongHiddenDeclarations: findableDeclarations
             )
             let matchingToolsText = DottieVoiceToolCatalog.matchingToolsText(
                 for: whatTheUserWants,
-                amongHiddenDeclarations: Self.hiddenFunctionDeclarations,
+                amongHiddenDeclarations: findableDeclarations,
                 toolsRankedByMeaning: toolsRankedByMeaning
             )
             self?.finishToolCall(functionCallID: functionCallID, functionName: DottieVoiceToolCatalog.findToolFunctionName,
@@ -403,7 +396,8 @@ final class DottieVoiceTools {
         }
         guard requestedToolName != DottieVoiceToolCatalog.findToolFunctionName,
               requestedToolName != useToolFunctionName,
-              Self.everyFunctionName.contains(requestedToolName) else {
+              Self.everyFunctionName.contains(requestedToolName),
+              !DottieVoiceToolCatalog.notOfferedToolNames(shownExtras: DottieExtraFeatures.shownNow).contains(requestedToolName) else {
             finishToolCall(functionCallID: functionCallID, functionName: useToolFunctionName,
                                  response: ["error": "there's no tool named \(requestedToolName). call find_tool with what the user wants to get the right name."])
             return

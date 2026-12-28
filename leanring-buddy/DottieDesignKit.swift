@@ -6,11 +6,10 @@
 //  drawn once to the sizes, padding, colours and copy in the Figma
 //  plugin's "Components · Home kit" (design/figma-builder/src/98c-components.js
 //  and the kit in 35-home-kit.js): text styles, buttons, chips, badges,
-//  the toggle, the segmented control, sidebar items, message bubbles and
-//  action tags, checklist rows, permission rows, banners, the plan badge
-//  with its usage meter, status dots, Dottie's eyes, Dot logos and Dot
-//  tiles. Home pages and floating surfaces are rebuilt from these in the
-//  later steps; nothing uses them yet, so nothing on screen changes.
+//  the toggle, the segmented control, sidebar items, action tags, banners,
+//  status dots, Dottie's eyes, Dot logos and Dot tiles. The kit's message
+//  bubble, checklist row, permission row and plan badge aren't here: their
+//  pages draw their own.
 //
 
 import SwiftUI
@@ -555,137 +554,7 @@ struct DottieActionTag: View {
     }
 }
 
-/// A message bubble: the user's in accent with white text, Dottie's on
-/// surface 2; 14 pt radius, text up to 260 pt wide, an optional picture
-/// above and action tags below.
-struct DottieMessageBubble<PictureContent: View>: View {
-    let messageText: String
-    let isFromUser: Bool
-    var actionTags: [DottieActionTag] = []
-    @ViewBuilder var pictureContent: () -> PictureContent
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            pictureContent()
-            Text(messageText)
-                .dottieTextStyle(.body)
-                .foregroundColor(isFromUser ? .white : DS.Colors.textPrimary)
-                .frame(maxWidth: 260, alignment: .leading)
-                .fixedSize(horizontal: false, vertical: true)
-                .textSelection(.enabled)
-            if !actionTags.isEmpty {
-                HStack(spacing: 6) {
-                    ForEach(Array(actionTags.enumerated()), id: \.offset) { _, actionTag in actionTag }
-                }
-            }
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .background(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .fill(isFromUser ? DS.Colors.accent : DS.Colors.surface2)
-        )
-    }
-}
-
-extension DottieMessageBubble where PictureContent == EmptyView {
-    init(messageText: String, isFromUser: Bool, actionTags: [DottieActionTag] = []) {
-        self.init(messageText: messageText, isFromUser: isFromUser, actionTags: actionTags) { EmptyView() }
-    }
-}
-
-/// One line of a Claude-style checklist: done ✓, in progress ✱, not started ○,
-/// with an optional detail line when a done step is opened.
-struct DottieChecklistRow: View {
-    enum State {
-        case done
-        case inProgress
-        case notStarted
-    }
-
-    let stepTitle: String
-    let state: State
-    var detailText: String?
-
-    var body: some View {
-        HStack(spacing: 10) {
-            Image(systemName: iconName)
-                .font(.system(size: 13, weight: .semibold))
-                .frame(width: 16, height: 16)
-                .foregroundColor(iconColor)
-            Text(stepTitle)
-                .dottieTextStyle(state == .inProgress ? .bodyEmphasised : .body)
-                .foregroundColor(state == .notStarted ? DS.Colors.textTertiary : DS.Colors.textPrimary)
-            if let detailText, state == .done {
-                Text(detailText)
-                    .dottieTextStyle(.caption)
-                    .foregroundColor(DS.Colors.textTertiary)
-            }
-        }
-    }
-
-    private var iconName: String {
-        switch state {
-        case .done: return "checkmark.circle.fill"
-        case .inProgress: return "asterisk"
-        case .notStarted: return "circle"
-        }
-    }
-
-    private var iconColor: Color {
-        switch state {
-        case .done: return DS.Colors.success
-        case .inProgress: return DS.Colors.accentText
-        case .notStarted: return DS.Colors.textTertiary
-        }
-    }
-}
-
-// MARK: - Permission row, banner, plan badge
-
-/// A macOS permission and its state: allowed, off (with Open System
-/// Settings) or not asked yet. 44 pt tall on surface 1.
-struct DottiePermissionRow: View {
-    enum State {
-        case granted
-        case missing
-        case notAsked
-    }
-
-    let permissionName: String
-    let state: State
-    let openSystemSettings: () -> Void
-
-    var body: some View {
-        HStack(spacing: 10) {
-            Text(permissionName)
-                .dottieTextStyle(.body)
-                .foregroundColor(DS.Colors.textPrimary)
-            Spacer(minLength: 8)
-            switch state {
-            case .granted:
-                Image(systemName: "checkmark.circle.fill")
-                    .font(.system(size: 12))
-                    .foregroundColor(DS.Colors.success)
-                Text("Allowed")
-                    .dottieTextStyle(.body)
-                    .foregroundColor(DS.Colors.textSecondary)
-            case .missing:
-                Text("Off")
-                    .dottieTextStyle(.bodyEmphasised)
-                    .foregroundColor(DS.Colors.warningText)
-                DottieKitButton(title: "Open System Settings", kind: .secondary, action: openSystemSettings)
-            case .notAsked:
-                Text("Not asked yet")
-                    .dottieTextStyle(.body)
-                    .foregroundColor(DS.Colors.textTertiary)
-            }
-        }
-        .padding(.horizontal, 12)
-        .frame(minHeight: 44)
-        .background(RoundedRectangle(cornerRadius: DSRadius.medium, style: .continuous).fill(DS.Colors.surface1))
-    }
-}
+// MARK: - Banner
 
 /// A one-line banner at the top of a page: offline, an error, or news.
 struct DottieBanner: View {
@@ -726,46 +595,6 @@ struct DottieBanner: View {
         case .offline: return DS.Colors.textSecondary
         case .error: return DS.Colors.destructiveText
         case .info: return DS.Colors.accentText
-        }
-    }
-}
-
-/// The plan badge with its usage meter: Free with a meter (accent, then
-/// warning near the limit, then destructive at it) or Premium on its own.
-struct DottiePlanBadge: View {
-    let isPremium: Bool
-    var usedCount = 0
-    var allowedCount = 0
-    /// "3 of 10 screen jobs today", or what resets when, at the limit.
-    var meterCaption = ""
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            DottieBadge(title: isPremium ? "Premium" : "Free", tone: isPremium ? .premium : .neutral)
-            if !isPremium {
-                let meterLevel = DottieUsageMeterLevel.level(usedCount: usedCount, allowedCount: allowedCount)
-                let filledFraction = DottieUsageMeterLevel.filledFraction(usedCount: usedCount, allowedCount: allowedCount)
-                ZStack(alignment: .leading) {
-                    Capsule().fill(DS.Colors.surface3).frame(width: 160, height: 6)
-                    Capsule().fill(meterColor(meterLevel)).frame(width: 160 * filledFraction, height: 6)
-                }
-                .accessibilityElement()
-                .accessibilityLabel(meterCaption)
-                Text(meterCaption)
-                    .dottieTextStyle(.caption)
-                    .foregroundColor(meterLevel == .atLimit ? DS.Colors.destructiveText : DS.Colors.textTertiary)
-            }
-        }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 8)
-        .background(RoundedRectangle(cornerRadius: DSRadius.medium, style: .continuous).fill(DS.Colors.surface1))
-    }
-
-    private func meterColor(_ meterLevel: DottieUsageMeterLevel) -> Color {
-        switch meterLevel {
-        case .comfortable: return DS.Colors.accent
-        case .nearLimit: return DS.Colors.warning
-        case .atLimit: return DS.Colors.destructive
         }
     }
 }

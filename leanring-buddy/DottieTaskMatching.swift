@@ -47,6 +47,23 @@ nonisolated enum DottieTaskMatching {
         return Double(firstWords.intersection(secondWords).count) / Double(max(firstWords.count, secondWords.count))
     }
 
+    /// Two requests are the same job when nearly all the words of the
+    /// shorter one are in both and neither names something the other
+    /// doesn't: "add patient Jane Smith" and "add patient John Smith" share
+    /// three words of four and are two jobs, and "PR 36" isn't "PR 37".
+    static func isSameJob(_ firstText: String, _ secondText: String) -> Bool {
+        func words(_ text: String) -> Set<String> {
+            Set(text.lowercased().components(separatedBy: CharacterSet.alphanumerics.inverted)
+                .filter { $0.count > 2 || $0.contains(where: \.isNumber) })
+        }
+        let firstWords = words(firstText), secondWords = words(secondText)
+        guard !firstWords.isEmpty, !secondWords.isEmpty else { return false }
+        let sharedFraction = Double(firstWords.intersection(secondWords).count) / Double(min(firstWords.count, secondWords.count))
+        guard sharedFraction >= 0.75 else { return false }
+        let firstContentWords = contentWords(firstText), secondContentWords = contentWords(secondText)
+        return firstContentWords.isSubset(of: secondContentWords) || secondContentWords.isSubset(of: firstContentWords)
+    }
+
     /// Whether a how-to Dottie learned by watching fits a job. The job
     /// must share a word with what the how-to is about (its name and goal,
     /// leaving out the app's own name), and either be in the how-to's app

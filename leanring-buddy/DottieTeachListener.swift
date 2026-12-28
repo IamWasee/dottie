@@ -69,7 +69,6 @@ final class DottieTeachListener {
             audioEngine.stop()
         }
         audioEngine = nil
-        audioMixer.reset()
         wordClock = DottieSpokenWordClock()
     }
 
@@ -128,15 +127,13 @@ final class DottieTeachListener {
         guard shouldHear != isMicrophoneHeard else { return }
         isMicrophoneHeard = shouldHear
         guard shouldHear, let forwarder = speechSide?.audioForwarder else {
-            audioMixer.setLiveListeners(microphone: nil, computer: nil)
+            audioMixer.setListeners(microphone: nil, computer: nil)
             return
         }
-        audioMixer.setLiveListeners(microphone: { samples in forwarder.send(samples) }, computer: nil)
+        audioMixer.setListeners(microphone: { samples in forwarder.send(samples) }, computer: nil)
     }
 
     private func checkForPause() {
-        // The mixer keeps samples for meeting notes; a lesson only needs them live.
-        audioMixer.reset()
         hearTheMicrophone(!isDottieSpeaking())
         speechSide?.finishSpeechIfPaused(pauseSeconds: Self.pauseSeconds)
     }

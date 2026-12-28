@@ -47,7 +47,7 @@ enum DottieSketchArtist {
 
         let prompt = "Draw: \(description)"
         for attempt in 1...2 {
-            let model = DottieModelPicker.shared.pick(attempt == 1 ? .normal : .tiny)
+            let model = attempt == 1 ? DottieModelPicker.normalModelName : DottieModelPicker.quickModelName
             // A whole drawing is a long answer: the default answer length
             // (1024 tokens on Groq) cut every bigger one short, and a cut
             // JSON draws nothing.

@@ -3,7 +3,7 @@
 //  leanring-buddyTests
 //
 //  Integration tests for the tools voice Dottie told users she didn't have:
-//  typing and copying are declared up front (not hidden behind find_tool),
+//  copying is declared up front, every other tool is found by find_tool,
 //  copy_to_clipboard is registered and declared with its schema, and
 //  running it through the registry really puts the text on the clipboard.
 //
@@ -16,9 +16,9 @@ import Testing
 @MainActor
 struct VoiceToolReachTests {
 
-    @Test func typingCopyingClickingAndOpeningPagesAreDeclaredUpFront() {
-        for toolName in ["type_text", "copy_to_clipboard", "click_on_screen", "open_url", "do_task_on_screen", "write_notes", "explain_on_screen"] {
-            #expect(DottieVoiceToolCatalog.directFunctionNames.contains(toolName), "\(toolName) should be a direct tool")
+    @Test func copyingClickingAndOpeningPagesAreDeclaredUpFront() {
+        for toolName in ["copy_to_clipboard", "click_on_screen", "open_url", "do_task_on_screen", "write_notes", "explain_on_screen"] {
+            #expect(DottieTalkerProtocol.requestToolNames.contains(toolName), "\(toolName) should be a direct tool")
         }
     }
 

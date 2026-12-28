@@ -18,7 +18,7 @@ extension CompanionManager {
     // MARK: - Higher Model Hand-off
 
     /// System prompt for the stronger model that answers send_to_higher_model.
-    /// Its text goes back to Gemini Live, which says it out loud.
+    /// Its text goes back to Claude, which says it out loud.
     private static let higherModelSystemPrompt = """
     you're the careful, thorough brain behind dottie, a voice companion on the user's mac. the fast voice model handed you a question it wanted a closer look at. you get full screenshots of every screen. your answer goes back to the voice model, which will say it out loud to the user.
 
@@ -31,43 +31,11 @@ extension CompanionManager {
     pointing: if pointing at one ui element would help, append a tag at the very end: [POINT:x,y:label] with integer pixel coordinates in that screenshot's coordinate space (top-left is 0,0; images are labeled with their dimensions), and :screenN if it isn't on the cursor screen. otherwise append [POINT:none].
     """
 
-    /// Answers a hand-off from Gemini Live with a stronger model and fresh
-    /// screenshots. Points the cursor if the answer says to, and returns the
-    /// text for Live to speak. Errors come back as instructions for Live to
-    /// relay, so the user always hears something.
-    /// Answered the box and text probes in about 2s when the default models
-    /// stalled (checked on a Mac runner, Oct 2026).
-    nonisolated private static let quickBackupModel = DottieModelPicker.normalModelName
-
-    /// Runs primary; if it hasn't answered after backupAfterSeconds, starts
-    /// backup too and returns whichever answers first.
-    nonisolated private static func firstAnswer<Answer: Sendable>(
-        backupAfterSeconds: Double,
-        primary: @escaping @Sendable () async throws -> Answer,
-        backup: @escaping @Sendable () async throws -> Answer
-    ) async throws -> Answer {
-        try await withThrowingTaskGroup(of: Answer.self) { group in
-            group.addTask { try await primary() }
-            group.addTask {
-                try await Task.sleep(nanoseconds: UInt64(backupAfterSeconds * 1_000_000_000))
-                return try await backup()
-            }
-            var firstError: Error?
-            while !group.isEmpty {
-                do {
-                    let nextAnswer = try await group.next()
-                    if let nextAnswer {
-                        group.cancelAll()
-                        return nextAnswer
-                    }
-                } catch {
-                    if firstError == nil { firstError = error }
-                }
-            }
-            throw firstError ?? CancellationError()
-        }
-    }
-
+    /// Answers a question Claude hands over with send_to_higher_model: the
+    /// Worker's stronger model (`"provider": "boss"`), with fresh, sharp
+    /// screenshots. It used to name a "higher" model the Worker threw away,
+    /// so the same one answered again (the teardown, 27 Dec). Errors come
+    /// back as instructions, so the user always hears something.
     func answerWithHigherModel(question: String) async -> String {
         DottieLog.notice("🧠 Higher model hand-off: \(question)")
         ClickyAnalytics.trackHigherModelHandoff()
@@ -83,30 +51,15 @@ extension CompanionManager {
                 (userPlaceholder: entry.userTranscript, assistantResponse: entry.assistantResponse)
             }
 
-            // The smart model sometimes sits in Google's queue for a minute
-            // or more; if it hasn't answered in 20s, a quick model races it.
-            let geminiAPI = self.geminiAPI
-            let higherModelSystemPrompt = Self.higherModelSystemPrompt
-            let askModel: @Sendable (String) async throws -> (text: String, duration: TimeInterval) = { modelName in
-                try await geminiAPI.analyzeImageStreaming(
-                    images: labeledImages,
-                    systemPrompt: higherModelSystemPrompt,
-                    conversationHistory: historyForAPI,
-                    userPrompt: question,
-                    modelOverride: modelName,
-                    maxOutputTokens: 2048,
-                    onTextChunk: { _ in }
-                )
-            }
-            // The fastest model that's good enough and not busy right now.
-            let primaryModel = DottieModelPicker.shared.pick(await DottieModelPicker.tier(forQuestion: question))
-            let backupModel = DottieModelPicker.shared.isCoolingDown(Self.quickBackupModel)
-                ? DottieModelPicker.shared.pick(.normal, avoiding: [primaryModel])
-                : Self.quickBackupModel
-            let (fullResponseText, responseDuration) = try await Self.firstAnswer(
-                backupAfterSeconds: 20,
-                primary: { try await askModel(primaryModel) },
-                backup: { try await askModel(backupModel) }
+            // The Worker tries a second model itself when the first is slow.
+            let (fullResponseText, responseDuration) = try await geminiAPI.analyzeImageStreaming(
+                images: labeledImages,
+                systemPrompt: Self.higherModelSystemPrompt,
+                conversationHistory: historyForAPI,
+                userPrompt: question,
+                provider: "boss",
+                maxOutputTokens: 2048,
+                onTextChunk: { _ in }
             )
             DottieLog.notice("🧠 Higher model answered in \(Int(responseDuration * 1000))ms")
 
@@ -118,7 +71,7 @@ extension CompanionManager {
                 }
                 return screenCaptures.first(where: { $0.isCursorScreen })
             }()
-            if let pointCoordinate = parseResult.coordinate, let targetScreenCapture, isLiveTurnInFlight {
+            if let pointCoordinate = parseResult.coordinate, let targetScreenCapture, currentResponseTask != nil {
                 detectedElementScreenLocation = Self.globalScreenLocation(
                     forScreenshotPixel: pointCoordinate,
                     in: targetScreenCapture
@@ -201,6 +154,7 @@ extension CompanionManager {
                 let turnAnnotation = inputKind == .voice ? currentTurnAnnotation : nil
                 let personalityLine = selectedPersonality.promptSection
                 let now = Date()
+                let turnNotes = takeNotesForThisTurn()
                 // The plan's voice asks for the month (Wasee, 19 Dec): once
                 // they're used up, Dottie says so instead of asking a model.
                 // Dottie's own turns (a job's result) don't count.
@@ -212,7 +166,8 @@ extension CompanionManager {
                     talkDecision = .request(needsScreen: true)
                 } else {
                     talkDecision = await DottieTalker.decide(transcript: transcript, historyContents: contextWindow.contentsForTalker(), personalityLine: personalityLine,
-                                                             lastScreenJobLine: lastScreenJob?.talkerLine(now: now) ?? "")
+                                                             lastScreenJobLine: [lastScreenJob?.talkerLine(now: now) ?? "", turnNotes]
+                                                                .filter { !$0.isEmpty }.joined(separator: "\n"))
                 }
 
                 guard !Task.isCancelled else { return }
@@ -220,6 +175,8 @@ extension CompanionManager {
                 var screenCaptures: [CompanionScreenCapture] = []
                 // What Claude's tools did, for the tags under the answer in Home.
                 var toolCallRecords: [ConversationToolCallRecord] = []
+                // The same calls whole, to learn a shortcut from.
+                var finishedToolCalls: [DottieInstantLane.FinishedToolCall] = []
                 let fullResponseText: String
                 switch talkDecision {
                 case .say(let talkerAnswer):
@@ -244,7 +201,10 @@ extension CompanionManager {
                         historyContents: contextWindow.contentsForRequest(),
                         labeledImages: labeledImages,
                         systemPrompt: DottieTalkerProtocol.requestSystemPrompt(personalityLine: personalityLine, profile: brain.profileForPrompt,
-                                                                               lastScreenJobSection: lastScreenJob?.requestPromptSection(now: now) ?? ""),
+                                                                               lastScreenJobSection: [lastScreenJob?.requestPromptSection(now: now) ?? "", turnNotes]
+                                                                                   .filter { !$0.isEmpty }.joined(separator: "\n"),
+                                                                               privacySection: DottiePrivacyFacts.promptSection(forQuestion: transcript),
+                                                                               knowHowSection: requestKnowHowSection()),
                         toolDeclarations: requestToolDeclarations,
                         runTool: { functionName, functionArguments in
                             let toolResponse = await liveToolRunner.runTool(functionName: functionName, arguments: functionArguments)
@@ -252,6 +212,11 @@ extension CompanionManager {
                                 functionName: functionName, arguments: functionArguments, response: toolResponse
                             ) {
                                 toolCallRecords.append(toolCallRecord)
+                            }
+                            if let finishedToolCall = DottieInstantLane.finishedToolCall(
+                                functionName: functionName, arguments: functionArguments, response: toolResponse
+                            ) {
+                                finishedToolCalls.append(finishedToolCall)
                             }
                             return toolResponse
                         }
@@ -261,7 +226,12 @@ extension CompanionManager {
                 guard !Task.isCancelled else { return }
 
                 let parseResult = Self.parsePointingCoordinates(from: fullResponseText)
-                let spokenText = parseResult.spokenText
+                // Whoever answered, a false promise about the user's data is
+                // never said or saved (Denise's test, 27 Dec).
+                let spokenText = DottiePrivacyFacts.truthfulAnswer(parseResult.spokenText, question: transcript)
+                if spokenText != parseResult.spokenText {
+                    DottieLog.warning("⚠️ An answer made a false promise about privacy; the true line was said instead")
+                }
 
                 // Switch to idle BEFORE setting the location so the triangle
                 // becomes visible and can fly to the target. The spinner
@@ -294,6 +264,9 @@ extension CompanionManager {
                     actionTags: ConversationActionTagPlan.tags(for: toolCallRecords)
                 )
                 notchPresenter.updateLiveCaption(spokenText)
+                if !isDottiesOwnTurn {
+                    learnShortcut(fromRequest: transcript, finishedToolCalls: finishedToolCalls, modelReply: spokenText)
+                }
 
                 // Keep the spinner until audio actually starts playing.
                 if !spokenText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -315,6 +288,23 @@ extension CompanionManager {
                 notchPresenter.showFinishedResponse(notchPresenter.liveCaptionText)
                 scheduleTransientHideIfNeeded()
             }
+        }
+    }
+
+    /// A turn done only with direct Mac actions is kept under the user's
+    /// words, so the next time it's done on the Mac with no AI. Nothing
+    /// called this since Gemini Live left, so no shortcut was ever learned
+    /// (the teardown, 27 Dec).
+    private func learnShortcut(fromRequest requestText: String, finishedToolCalls: [DottieInstantLane.FinishedToolCall], modelReply: String) {
+        let namedShortcutName = DottieInstantLane.shared.namedShortcutRequest(in: requestText)?.name
+        guard let savedPhrase = DottieInstantLane.shared.learnFromFinishedTurn(
+            requestTexts: [requestText], finishedToolCalls: finishedToolCalls,
+            modelReply: modelReply, namedShortcutName: namedShortcutName
+        ) else { return }
+        DottieLog.notice("⚡️ Learned a shortcut from this turn: \(savedPhrase)")
+        // Only a shortcut the user asked for is worth interrupting for.
+        if namedShortcutName != nil {
+            notchPresenter.showCard(title: "Saved", text: "Say \u{201C}\(savedPhrase)\u{201D} and I\u{2019}ll do that.")
         }
     }
 

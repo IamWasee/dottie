@@ -179,7 +179,8 @@ describe("model prices", () => {
 
   it("skips entries that aren't model=in/out", () => {
     const prices = modelPrices("broken, =1/2, glm=abc/1, glm-x=1, , qwen/qwen3.8-27b=0.1/0.2");
-    expect(Object.keys(prices).sort()).toEqual(["claude-haiku-5-5", "claude-opus-5-6", "claude-sonnet-5-6", "glm-5.3-flash", "qwen/qwen3.8-27b"]);
+    expect(Object.keys(prices).sort()).toEqual(["claude-haiku-5-5", "claude-opus-5-6", "claude-sonnet-5-6", "glm-5.3-flash", "openai/gpt-oss-120b", "openai/gpt-oss-20b", "qwen/qwen3.8-27b"]);
+    expect(prices["qwen/qwen3.8-27b"]).toEqual({ inputDollarsPerMillion: 0.1, outputDollarsPerMillion: 0.2 });
   });
 
   it("matches model names whatever their case", () => {
@@ -194,7 +195,8 @@ describe("answer usage", () => {
   });
 
   it("says the cost is unknown for a model without a price", () => {
-    expect(answerUsage("groq", "openai/gpt-oss-20b", { promptTokenCount: 10, candidatesTokenCount: 5 }, 800).estimatedDollars).toBeNull();
+    expect(answerUsage("nim", "deepseek-ai/deepseek-v4.1-flash", { promptTokenCount: 10, candidatesTokenCount: 5 }, 800).estimatedDollars).toBeNull();
+    expect(answerUsage("groq", "openai/gpt-oss-120b", { promptTokenCount: 1_000_000, candidatesTokenCount: 1_000_000 }, 800).estimatedDollars).toBeCloseTo(1.04);
     // GLM-5.3-Flash has its regular price built in now.
     expect(answerUsage("glm", "glm-5.3-flash", { promptTokenCount: 1_000_000, candidatesTokenCount: 1_000_000 }, 800).estimatedDollars).toBeCloseTo(0.65);
   });

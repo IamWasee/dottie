@@ -49,7 +49,7 @@ enum DottieReadClosely {
         Look twice at small superscripts: 3 versus 2, + versus −, 1 versus l or 7. Don't solve or explain anything. Reply with only the copied text.
         """
         let requestBody: [String: Any] = [
-            "model": DottieModelPicker.shared.pick(.normal),
+            "model": DottieModelPicker.normalModelName,
             "contents": [[
                 "role": "user",
                 "parts": [
@@ -121,9 +121,5 @@ enum DottieReadCloselyTools: DottieToolModule {
                 }
             )
         ]
-    }
-
-    static var voicePromptSection: String {
-        "reading math or small print: before explaining or solving anything with exponents, fractions, formulas, signs or small text on screen, call read_closely on that part and work from what it returns; the frame you see is shrunk and small digits and signs get misread."
     }
 }

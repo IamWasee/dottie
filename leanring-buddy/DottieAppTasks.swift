@@ -1090,6 +1090,13 @@ final class DottieAppTasks: ObservableObject {
         saveCards()
     }
 
+    func forgetAll() {
+        tasks = []
+        cardsByPlace = [:]
+        saveTasks()
+        saveCards()
+    }
+
     /// What the user answered about a lesson, kept with its tasks.
     func addTip(_ tip: String, toTasksNamed taskNames: [String], places: [String]) {
         let wantedNames = Set(taskNames.map { $0.lowercased() })

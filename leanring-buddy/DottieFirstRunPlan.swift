@@ -4,7 +4,7 @@
 //
 //  The pure parts of the revamp's first run (design step 8, flow A in
 //  98f-flows.js): the pages in order (Pick a plan, Welcome, Let me see and help, Dottie
-//  will reopen, Pick a voice, Say hi), the five must-have permissions with
+//  will reopen, Pick a voice, Learn your apps, Say hi), the five must-have permissions with
 //  the reason each is asked for, which one the Allow button asks for next,
 //  and where to pick up after macOS reopens Dottie for Screen Recording.
 //  Foundation only, so it can be unit tested.
@@ -19,6 +19,7 @@ enum DottieFirstRunPlan {
         case permissions
         case reopenNotice
         case voice
+        case learnApps
         case sayHi
     }
 
@@ -78,7 +79,8 @@ enum DottieFirstRunPlan {
         case .welcome: return .permissions
         case .permissions: return .voice
         case .reopenNotice: return .permissions
-        case .voice: return .sayHi
+        case .voice: return .learnApps
+        case .learnApps: return .sayHi
         case .sayHi: return nil
         }
     }

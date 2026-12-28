@@ -156,8 +156,8 @@ struct ClaudesOrderTests {
         #expect(Talk.moves(for: nil, requestText: "x").isEmpty)
     }
 
-    @Test func anOrderNeverAddsKeysThatQuitOrDelete() {
-        for keys in ["cmd+q", "cmd+w", "cmd+delete"] {
+    @Test func anOrderNeverAddsKeysThatQuitDeleteOrSend() {
+        for keys in ["cmd+q", "cmd+w", "cmd+delete", "cmd+return"] {
             #expect(Talk.moves(for: Talk.Order(text: "x", keys: keys), requestText: "tidy up").isEmpty, "\(keys)")
         }
     }

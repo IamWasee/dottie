@@ -407,7 +407,7 @@ struct NotchRootView: View {
     private func riskyCountdownRow(_ countdownLine: String) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
-                Image(systemName: "timer")
+                Image(systemName: riskyCountdown.isQuestion ? "questionmark.circle" : "timer")
                     .foregroundColor(DS.Colors.floatNeedsYou)
                 Text(countdownLine)
                     .dottieTextStyle(.bodyEmphasised)
@@ -417,9 +417,9 @@ struct NotchRootView: View {
                     .monospacedDigit()
             }
             HStack(spacing: 8) {
-                NotchCardButton(title: "Cancel", kind: .danger) { riskyCountdown.cancel() }
+                NotchCardButton(title: riskyCountdown.isQuestion ? "Don\u{2019}t" : "Cancel", kind: .danger) { riskyCountdown.cancel() }
                     .help("Don't do it (or press Escape)")
-                NotchCardButton(title: "Do it now", kind: .primary) { riskyCountdown.doItNow() }
+                NotchCardButton(title: riskyCountdown.isQuestion ? "Do it" : "Do it now", kind: .primary) { riskyCountdown.doItNow() }
             }
         }
         .padding(10)

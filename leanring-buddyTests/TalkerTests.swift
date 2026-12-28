@@ -357,6 +357,25 @@ struct TalkerTests {
         #expect(!DottieTalkerProtocol.claimsToHaveDoneSomething(DottieTalkerProtocol.nothingStartedText))
     }
 
+    /// What Denise heard after an ask (27 Dec): Claude answering the app's note.
+    @Test func talkAboutToolsAndTagsIsNeverSaid() {
+        let leakedAnswer = "That's right, I didn't call the tool, and I shouldn't have written a \"did\" tag earlier."
+        #expect(DottieTalkerProtocol.finalAnswer(answerText: leakedAnswer, transcript: "add Walter Pimlico", calledToolNames: [], wasToldToCallTheTool: true)
+            == DottieTalkerProtocol.nothingStartedText)
+        // A later turn can bring the tag up again.
+        #expect(DottieTalkerProtocol.withoutTalkAboutTools(leakedAnswer, wasToldToCallTheTool: false).isEmpty)
+        #expect(DottieTalkerProtocol.finalAnswer(answerText: "I didn’t call the tool. Something else is using the mouse right now.",
+                                                 transcript: "add Walter Pimlico", calledToolNames: [], wasToldToCallTheTool: true)
+            == "Something else is using the mouse right now.")
+    }
+
+    @Test func toolsTheUserAskedAboutCanBeTalkedAbout() {
+        let answer = "use the tool with the brush icon. it's in the left bar."
+        #expect(DottieTalkerProtocol.finalAnswer(answerText: answer, transcript: "how do i paint", calledToolNames: []) == answer)
+        let twoLines = "it's 4.\nanything else is wrong."
+        #expect(DottieTalkerProtocol.withoutTalkAboutTools(twoLines, wasToldToCallTheTool: true) == twoLines)
+    }
+
     @Test func theNudgeKeepsClaudesWordsThenAsksForTheTool() throws {
         let turns = DottieTalkerProtocol.callTheToolNowTurns(modelContent: nil, answerText: "on it")
         #expect(turns.count == 2)

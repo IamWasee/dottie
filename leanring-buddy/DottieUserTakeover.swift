@@ -91,9 +91,15 @@ final class DottieUserTakeover {
         DottieUserTakeoverPlan.isSettingOn(storedValue: UserDefaults.standard.object(forKey: DottieUserTakeoverPlan.settingKey))
     }
 
-    /// True while the user has used the Mac in the last two seconds (and the setting is on).
+    /// A guide is showing the user something: a running job's moves wait
+    /// until it ends, whatever the setting says.
+    var isHeldForGuide = false
+
+    /// True while a running job's moves should wait: the user has used the
+    /// Mac in the last two seconds (and the setting is on), or a guide runs.
     var isUserBusy: Bool {
-        isSettingOn && currentJobNumber != nil && DottieUserTakeoverPlan.isUserBusy(lastUserInputAt: lastUserInputAt, now: Date())
+        guard currentJobNumber != nil else { return false }
+        return isHeldForGuide || (isSettingOn && DottieUserTakeoverPlan.isUserBusy(lastUserInputAt: lastUserInputAt, now: Date()))
     }
 
     func beginJob(jobNumber: Int) {

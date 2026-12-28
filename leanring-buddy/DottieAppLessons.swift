@@ -41,6 +41,20 @@ final class DottieAppLessons {
         lessons.removeAll { $0.caseInsensitiveCompare(trimmedLesson) == .orderedSame }
         lessons.append(trimmedLesson)
         lessonsByAppName[Self.key(for: appName)] = Array(lessons.suffix(Self.maximumLessonsPerApp))
+        write()
+    }
+
+    func forget(appName: String) {
+        guard lessonsByAppName.removeValue(forKey: Self.key(for: appName)) != nil else { return }
+        write()
+    }
+
+    func forgetAll() {
+        lessonsByAppName = [:]
+        write()
+    }
+
+    private func write() {
         guard let lessonsData = try? JSONEncoder().encode(lessonsByAppName) else { return }
         DottieFileSaver.save(lessonsData, to: fileURL)
     }

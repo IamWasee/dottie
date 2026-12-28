@@ -33,7 +33,7 @@ You need macOS 14.2 or later. Any Mac works, Apple silicon or Intel.
 
 1. **Download** [Dottie.dmg](https://github.com/IamWasee/dottie-releases/releases/latest/download/Dottie.dmg).
 2. **Open it** and drag **Dottie** onto **Applications**.
-3. **Open Dottie** from your Applications folder. The first time, macOS says it can't check Dottie for malware, because Dottie isn't registered with Apple (it's a free app). Click **Done**, then:
+3. **Open Dottie** from your Applications folder. The first time, macOS says it can't check Dottie for malware, because Dottie isn't registered with Apple. Click **Done**, then:
    - Open **System Settings → Privacy & Security**.
    - Scroll down to the message that says Dottie was blocked and click **Open Anyway**.
    - Enter your password, then click **Open**.
@@ -44,7 +44,7 @@ You need macOS 14.2 or later. Any Mac works, Apple silicon or Intel.
 
 That's it. Some more things to try:
 
-- **Dictate anywhere:** hold the **right Option** key, speak, and let go. Dottie types the cleaned-up text where your cursor is.
+- **Dictate anywhere:** hold the **right Option** key, speak, and let go. Dottie types the words where your cursor is.
 - **Hand work off:** say "have a Dot research …" and a background helper works on it and reports back in the notch. The first time, Dottie downloads what Dots need (about 70 MB) by itself.
 - **Settings, Dots and history:** click the menu bar icon and open Home.
 

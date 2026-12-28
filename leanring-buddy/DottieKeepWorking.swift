@@ -319,10 +319,4 @@ enum DottieKeepWorkingTools: DottieToolModule {
             }
         ]
     }
-
-    static var voicePromptSection: String {
-        """
-        locked screen: helpers and non-screen tools work as usual, but screen jobs wait and start by themselves when the user unlocks. say so if asked from the phone.
-        """
-    }
 }

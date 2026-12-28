@@ -121,7 +121,7 @@ describe("a spoken request and its screen job, with usage", () => {
     ]);
 
     const talk = await sseJSON(await callWorker("/chat", { body: { provider: "talk", contents: [userText("open notes")] } }));
-    expect(talk.dottieUsage).toMatchObject({ provider: "groq", estimatedDollars: null });
+    expect(talk.dottieUsage).toMatchObject({ provider: "groq", estimatedDollars: expect.any(Number) });
 
     const request = await sseJSON(await callWorker("/chat", { body: { provider: "request", contents: [userText("open notes")] } }));
     expect(request.dottieUsage).toMatchObject({ provider: "claude", model: "claude-haiku-5-5", inputTokens: 2000, outputTokens: 20 });
