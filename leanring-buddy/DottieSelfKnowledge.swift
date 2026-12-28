@@ -714,6 +714,14 @@ extension DottieSelfKnowledge {
                 whereToFind: "By voice. Running watches show when you hover the notch."
             ),
             Feature(
+                id: "getting-started",
+                title: "Getting started",
+                keywords: ["getting started", "checklist", "first steps", "new here", "ask me tomorrow", "every weekday"],
+                summary: "Five first steps in Home → Conversation: say hi, ask me one small thing, show me a job you do most days, let me try it while you watch, and pick a time tomorrow when I ask for the details in the notch and do it with you. After that I can ask every weekday. The ⋯ menu in Conversation brings the checklist back or stops the asking.",
+                whereToFind: "Home → Conversation, for people who are new to me.",
+                place: Place(section: .conversation)
+            ),
+            Feature(
                 id: "teaching-me",
                 title: "Teach me an app",
                 keywords: ["teach you", "teach me mode", "lesson", "show you how", "learn an app", "watch me", "point while talking"],

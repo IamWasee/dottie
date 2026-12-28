@@ -72,6 +72,7 @@ enum DottieForgetting {
         let place = DottieForgottenPlace(placeKey: placeKey, appName: appName)
         DottieAppNotes.shared.forgetEverything(aboutPlace: placeKey)
         DottieAppLessons.shared.forget(appName: place.appName)
+        DottieGettingStarted.shared.forgetJob(inPlace: placeKey)
         DottieScreenLessons.shared.forget(place)
         for replay in DottieReplayStore.shared.replays where place.isWhere(address: replay.siteHost, bundleIdentifier: replay.appBundleIdentifier) {
             DottieReplayStore.shared.forget(replay.id)
@@ -94,6 +95,7 @@ enum DottieForgetting {
         DottieAppNotes.shared.forgetAll()
         DottieWatchAndLearn.shared.forgetAll()
         DottieLessons.shared.forgetAll()
+        DottieGettingStarted.shared.forgetJob(inPlace: nil)
         DottieAppLessons.shared.forgetAll()
         DottieScreenLessons.shared.forgetAll()
         DottieReplayStore.shared.forgetAll()

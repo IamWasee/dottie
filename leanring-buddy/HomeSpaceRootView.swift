@@ -1052,6 +1052,9 @@ final class HomeWindowManager: NSObject, NSWindowDelegate {
         // active app, so it has to activate for the window to come forward
         // and take keyboard focus.
         NSApp.activate(ignoringOtherApps: true)
+        if homeWindow?.isMiniaturized == true {
+            homeWindow?.deminiaturize(nil)
+        }
         homeWindow?.makeKeyAndOrderFront(nil)
     }
 }

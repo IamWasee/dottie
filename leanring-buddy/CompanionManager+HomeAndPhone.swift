@@ -394,6 +394,7 @@ extension CompanionManager {
         configureMeetingMode()
         configurePhoneBridge()
         DottieFunPack.shared.attach(to: self)
+        DottieGettingStarted.shared.attach(to: self)
         configureSpeedPack()
         clickyRoster.onAgentTurnFinished = { [weak self] turnResult in
             self?.handleFinishedHelperTurn(turnResult)
@@ -411,6 +412,9 @@ extension CompanionManager {
         }
         dotNotifications.onOpenDailyCostReport = { [weak self] in
             self?.openSettingsWindow(showingGroup: DottieSettingsPage.usageGroupTitle)
+        }
+        dotNotifications.onOpenBookedAsk = { [weak self] in
+            self?.openHomeWindow()
         }
         DottieDailyCostReporter.start(notifications: dotNotifications)
         dotNotifications.onAnswerComputerUseRequest = { [weak self] agentID, isAllowed in

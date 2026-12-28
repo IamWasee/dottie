@@ -116,6 +116,8 @@ struct NotchRootView: View {
             screenTaskContent
         case .meetingHelp:
             meetingHelpContent
+        case .ask:
+            NotchAskSurface(notchPresenter: notchPresenter)
         }
     }
 

@@ -21,6 +21,7 @@ struct HomeConversationView: View {
     /// What Dottie holds of this conversation: the header's meter, and the
     /// line and dimming in the thread.
     @ObservedObject var contextWindow: DottieContextWindow
+    @ObservedObject private var gettingStarted = DottieGettingStarted.shared
     @State private var typedMessage = ""
     /// How many of the newest messages the thread draws; "Show earlier
     /// messages" raises it.
@@ -52,7 +53,18 @@ struct HomeConversationView: View {
     var body: some View {
         VStack(spacing: 0) {
             pageHeader
-            if conversationStore.entries.isEmpty {
+            if gettingStarted.state?.isStripShown == true {
+                HomeGettingStartedStrip(gettingStarted: gettingStarted, companionManager: companionManager)
+            }
+            if conversationStore.entries.isEmpty && isChecklistInThePage {
+                ScrollView {
+                    HomeGettingStartedChecklist(gettingStarted: gettingStarted, companionManager: companionManager)
+                        .padding(.top, 72)
+                        .padding(.bottom, 24)
+                        .padding(.horizontal, 24)
+                        .frame(maxWidth: .infinity)
+                }
+            } else if conversationStore.entries.isEmpty {
                 emptyState
             } else {
                 messageThread
@@ -109,6 +121,7 @@ struct HomeConversationView: View {
                 }
             }
             Menu {
+                gettingStartedMenuItems
                 Button("Clear conversation…") { isConfirmingClearHistory = true }
                     .disabled(conversationStore.entries.isEmpty)
             } label: {
@@ -123,6 +136,32 @@ struct HomeConversationView: View {
             .fixedSize()
             .help("More (clear history)")
             .pointerCursor()
+        }
+    }
+
+    /// The full checklist; with only tomorrow's ask left it's the strip.
+    private var isChecklistInThePage: Bool {
+        guard let gettingStartedState = gettingStarted.state else { return false }
+        return gettingStartedState.isChecklistShown && !gettingStartedState.isStripShown
+    }
+
+    @ViewBuilder
+    private var gettingStartedMenuItems: some View {
+        if let gettingStartedState = gettingStarted.state {
+            if gettingStartedState.isHidden && !gettingStartedState.isFinished {
+                Button("Show getting started") { withAnimation(DottieMotion.page) { gettingStarted.showAgain() } }
+            }
+            if gettingStartedState.isFinished, let job = gettingStartedState.job {
+                let jobInSentence = DottieGettingStartedPlan.inSentence(job.name)
+                if gettingStartedState.jobAsk == nil {
+                    Button("Ask me to \(jobInSentence) every weekday") { gettingStarted.askAboutJobEveryWeekday() }
+                } else {
+                    Button("Stop asking me to \(jobInSentence)") { gettingStarted.stopAskingAboutJob() }
+                }
+            }
+            if gettingStartedState.calendarAsk != nil {
+                Button("Stop showing my calendar") { gettingStarted.stopShowingCalendar() }
+            }
         }
     }
 
@@ -199,6 +238,11 @@ struct HomeConversationView: View {
                                 ))
                             }
                         }
+                        if isChecklistInThePage && searchText.isEmpty {
+                            HomeGettingStartedChecklist(gettingStarted: gettingStarted, companionManager: companionManager)
+                                .padding(.top, 8)
+                                .frame(maxWidth: .infinity)
+                        }
                     }
                     .animation(DottieMotion.appear, value: shownEntries.count)
                     .frame(maxWidth: Self.messageColumnWidth)
@@ -216,6 +260,11 @@ struct HomeConversationView: View {
                 scrollToBottom(using: scrollProxy, animated: false)
             }
             .onChange(of: conversationStore.entries.count) { _, _ in
+                guard searchText.isEmpty else { return }
+                scrollToBottom(using: scrollProxy, animated: true)
+            }
+            .onChange(of: gettingStarted.state?.stepsDone) { _, _ in
+                // The next step opens at the end of the thread.
                 guard searchText.isEmpty else { return }
                 scrollToBottom(using: scrollProxy, animated: true)
             }

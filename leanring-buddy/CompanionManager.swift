@@ -414,6 +414,11 @@ final class CompanionManager: ObservableObject {
         // Post notification so the panel manager can dismiss the panel
         NotificationCenter.default.post(name: .clickyDismissPanel, object: nil)
 
+        // The checklist is for people who are new, not for a second run.
+        if !hasCompletedOnboarding {
+            DottieGettingStarted.shared.begin()
+        }
+
         // Mark onboarding as completed so the Start button won't appear
         // again on future launches — the cursor will auto-show instead
         hasCompletedOnboarding = true
@@ -1899,6 +1904,7 @@ final class CompanionManager: ObservableObject {
         }
         currentScreenTaskText = taskText
         currentScreenJob = job
+        DottieGettingStarted.shared.noteScreenJobStarted(taskText)
         if let replayID = job.replayID {
             screenTaskRunner.requestedReplay = (id: replayID, taskText: taskText)
         }
@@ -2293,12 +2299,15 @@ final class CompanionManager: ObservableObject {
             }
             resultText = DottieScreenJobResultLine.failurePrefix + reason
         case .stopped:
+            DottieGettingStarted.shared.noteScreenJobEnded(taskText, result: .stopped)
             scheduleTransientHideIfNeeded()
             return
         }
         brain.record(.screenJob, "did on screen: \(taskText). result: \(resultText)")
         var jobSucceeded = false
         if case .finished = outcome { jobSucceeded = true }
+        let isFinishDoubted = browserMoveSummaries == nil && screenTaskRunner.lastFinishWasDoubted
+        DottieGettingStarted.shared.noteScreenJobEnded(taskText, result: jobSucceeded && !isFinishDoubted ? .worked : .failed)
         lastScreenJob = DottieLastScreenJob(taskText: taskText, resultText: resultText, succeeded: jobSucceeded,
                                             moveSummaries: browserMoveSummaries ?? screenTaskRunner.lastJobMoveSummaries, endedAt: Date(),
                                             howItWent: DottieLastScreenJob.howItWent(jevStats: browserMoveSummaries == nil ? screenTaskRunner.lastJobJevStats : nil))
