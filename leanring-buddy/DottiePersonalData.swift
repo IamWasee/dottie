@@ -59,6 +59,23 @@ final class DottiePersonalData {
 
     // MARK: - Calendar
 
+    /// Asks macOS for the calendars if it hasn't been asked before.
+    func allowCalendar() async -> Bool {
+        await ensureCalendarAccess()
+    }
+
+    /// Today's events in order, or nil when the calendars aren't allowed.
+    /// Never asks for them.
+    func eventsTodayIfAllowed() -> [DottieCalendarGlance]? {
+        guard EKEventStore.authorizationStatus(for: .event) == .fullAccess else { return nil }
+        let startOfToday = Calendar.current.startOfDay(for: Date())
+        guard let startOfTomorrow = Calendar.current.date(byAdding: .day, value: 1, to: startOfToday) else { return nil }
+        let predicate = eventStore.predicateForEvents(withStart: startOfToday, end: startOfTomorrow, calendars: nil)
+        return eventStore.events(matching: predicate)
+            .sorted { $0.startDate < $1.startDate }
+            .map { DottieCalendarGlance(title: $0.title ?? "Untitled", startsAt: $0.startDate, isAllDay: $0.isAllDay) }
+    }
+
     func schedule(startText: String?, endText: String?) async -> String {
         guard await ensureCalendarAccess() else { return Self.noAccessMessage("calendars") }
         let calendar = Calendar.current

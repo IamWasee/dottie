@@ -30,6 +30,8 @@ final class ClickyNotifications: NSObject {
     var onOpenDot: ((UUID) -> Void)?
     /// Clicked the daily cost report: show Settings → Usage.
     var onOpenDailyCostReport: (() -> Void)?
+    /// Clicked the reminder of something Dottie asks at a picked time.
+    var onOpenBookedAsk: (() -> Void)?
     /// Answered a computer-use request from the notification's buttons.
     var onAnswerComputerUseRequest: ((_ agentID: UUID, _ isAllowed: Bool) -> Void)?
 
@@ -91,6 +93,39 @@ final class ClickyNotifications: NSObject {
         content.body = Self.shortened(body)
         content.threadIdentifier = Self.dailyCostReportIdentifier
         notificationCenter.add(UNNotificationRequest(identifier: Self.dailyCostReportIdentifier, content: content, trigger: nil))
+    }
+
+    // MARK: - Reminders of a booked ask
+
+    nonisolated private static let bookedAskIdentifierPrefix = "dottie-booked-ask-"
+
+    /// Reminds the user at `date` when the notch couldn't ask by then (the
+    /// notch is off, they're busy or Dottie isn't open). macOS keeps it, so
+    /// it also comes when Dottie was quit. Replaces the one before.
+    func remindOfBookedAsk(named askName: String, title: String, at date: Date) {
+        guard Self.isEnabled, date > Date() else { return }
+        notificationCenter.requestAuthorization(options: [.alert, .sound]) { [weak self] isGranted, _ in
+            guard isGranted else { return }
+            Task { @MainActor in self?.addBookedAskReminder(named: askName, title: title, at: date) }
+        }
+    }
+
+    private func addBookedAskReminder(named askName: String, title: String, at date: Date) {
+        let content = UNMutableNotificationContent()
+        content.title = title
+        content.body = "You asked me to check with you now."
+        content.sound = .default
+        let dateParts = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute, .second], from: date)
+        notificationCenter.add(UNNotificationRequest(
+            identifier: Self.bookedAskIdentifierPrefix + askName,
+            content: content,
+            trigger: UNCalendarNotificationTrigger(dateMatching: dateParts, repeats: false)
+        ))
+    }
+
+    func cancelBookedAskReminder(named askName: String) {
+        notificationCenter.removePendingNotificationRequests(withIdentifiers: [Self.bookedAskIdentifierPrefix + askName])
+        notificationCenter.removeDeliveredNotifications(withIdentifiers: [Self.bookedAskIdentifierPrefix + askName])
     }
 
     private func post(agentID: UUID, title: String, body: String, isComputerUseRequest: Bool) {
@@ -175,6 +210,11 @@ extension ClickyNotifications: UNUserNotificationCenterDelegate {
         let agentIDString = response.notification.request.content.userInfo[Self.agentIDUserInfoKey] as? String
         if response.notification.request.identifier == Self.dailyCostReportIdentifier {
             Task { @MainActor in self.onOpenDailyCostReport?() }
+            completionHandler()
+            return
+        }
+        if response.notification.request.identifier.hasPrefix(Self.bookedAskIdentifierPrefix) {
+            Task { @MainActor in self.onOpenBookedAsk?() }
             completionHandler()
             return
         }

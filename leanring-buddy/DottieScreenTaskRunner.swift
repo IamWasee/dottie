@@ -148,7 +148,7 @@ final class DottieScreenTaskRunner {
     private var jevHeldBackAFinish = false
     /// The job ended while a check still said it wasn't done: nothing of it
     /// is kept as a way that works (DottieFinishDoubt).
-    private var lastFinishWasDoubted = false
+    private(set) var lastFinishWasDoubted = false
     /// The job running now repeats a task (several rounds).
     private var isRepeatedJobRunning = false
     private static let maximumFinishRejections = 2

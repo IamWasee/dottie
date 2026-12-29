@@ -72,6 +72,8 @@ final class NotchWindowManager {
     private var mouseTrackingTimer: Timer?
     /// Whether the mouse is over the shape, as last decided by trackMouse.
     private var isMouseOverShape = false
+    /// The surface the panel was last sized for.
+    private var lastSizedSurface: NotchPresenter.Surface = .compact
     private var mouseLeftShapeAt: Date?
     /// Leaving the shape only counts after this long, so brushing past the
     /// edge doesn't snap the peek shut.
@@ -201,12 +203,33 @@ final class NotchWindowManager {
             notchPresenter.shapeSize = targetShapeSize
         }
 
-        if surface == .textInput {
+        switch Self.keyboardFocusChange(from: lastSizedSurface, to: surface) {
+        case .take:
             // Take keyboard focus for typing without activating the app, so
             // whatever the user was working in stays frontmost.
             panel.makeKey()
-        } else if panel.isKeyWindow {
-            panel.resignKey()
+        case .giveBack:
+            if panel.isKeyWindow { panel.resignKey() }
+        case .leave:
+            break
+        }
+        lastSizedSurface = surface
+    }
+
+    enum KeyboardFocusChange {
+        case take
+        case giveBack
+        case leave
+    }
+
+    /// A question that shows up by itself never takes the keyboard from the
+    /// app the user is typing in; a click in its box does, and then the box
+    /// keeps it while the island is only resized.
+    static func keyboardFocusChange(from previousSurface: NotchPresenter.Surface, to surface: NotchPresenter.Surface) -> KeyboardFocusChange {
+        switch surface {
+        case .textInput: return .take
+        case .ask where previousSurface == .ask: return .leave
+        default: return .giveBack
         }
     }
 
@@ -272,6 +295,8 @@ final class NotchWindowManager {
         case .meetingHelp:
             // A heading, up to three suggested lines and the talking points.
             contentSize = CGSize(width: max(geometry.notchWidth + 260, 460), height: geometry.notchHeight + 136)
+        case .ask:
+            contentSize = CGSize(width: max(geometry.notchWidth + 240, 440), height: geometry.notchHeight + (notchPresenter.currentAsk?.cardHeight ?? 0))
         }
 
         let shoulderWidth = 2 * Self.shoulderRadius(for: presentation)

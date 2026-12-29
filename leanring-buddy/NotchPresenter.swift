@@ -46,6 +46,46 @@ struct NotchStatusLine: Identifiable, Equatable {
     let text: String
 }
 
+/// A question Dottie asks in the notch at a time the user picked, with a few
+/// buttons and, for some, a box to type in. It stays until it's answered.
+struct NotchAsk: Equatable {
+    enum ButtonKind: Equatable {
+        case primary
+        case secondary
+        case plain
+    }
+
+    struct Button: Equatable, Identifiable {
+        let id: String
+        let title: String
+        let kind: ButtonKind
+        /// Off until something is typed in the box.
+        var needsText = false
+    }
+
+    let id: String
+    let title: String
+    let detail: String
+    var lines: [String] = []
+    var fieldPlaceholder: String?
+    var showsFullProgressBar = false
+    let buttons: [Button]
+
+    /// Longer titles wrap to a second line in the card's width.
+    private static let titleCharactersPerLine = 46
+
+    /// How far the card reaches below the notch, so the island grows to
+    /// just what this question needs.
+    var cardHeight: CGFloat {
+        var height: CGFloat = 8 + (title.count > Self.titleCharactersPerLine ? 36 : 18)
+        if !detail.isEmpty { height += 16 }
+        height += CGFloat(lines.count) * 20 + (lines.isEmpty ? 0 : 10)
+        if fieldPlaceholder != nil { height += 46 }
+        if showsFullProgressBar { height += 14 }
+        return height + 10 + 28 + 14
+    }
+}
+
 @MainActor
 final class NotchPresenter: ObservableObject {
     enum Surface: Equatable {
@@ -67,6 +107,9 @@ final class NotchPresenter: ObservableObject {
         /// Live help during a meeting: suggested answers to what the other
         /// people just asked, and what's being discussed.
         case meetingHelp
+        /// A question at a time the user picked ("Ready to add a new
+        /// client?"), waiting for an answer.
+        case ask
     }
 
     /// How the island shows the current surface, like the Dynamic Island:
@@ -153,7 +196,7 @@ final class NotchPresenter: ObservableObject {
             // A plain "thinking" fits beside the notch; a label like
             // "looking at your picture" needs the card to be read.
             return activityLabel == Self.defaultThinkingLabel ? .wings : .expanded
-        case .speaking, .textInput, .textResponse, .screenTask, .meetingHelp:
+        case .speaking, .textInput, .textResponse, .screenTask, .meetingHelp, .ask:
             return .expanded
         }
     }
@@ -203,6 +246,11 @@ final class NotchPresenter: ObservableObject {
     @Published private(set) var isMeetingHelpThinking = false
     /// Set by CompanionManager.
     var onAskMeetingHelp: (() -> Void)?
+
+    /// The question waiting in the notch, and what's typed in its box.
+    @Published private(set) var currentAsk: NotchAsk?
+    @Published var askDraftText = ""
+    private var onAnswerAsk: ((_ buttonID: String, _ typedText: String) -> Void)?
 
     /// The brain's screen journal is on: the closed notch shows a small
     /// light so the user always knows.
@@ -284,6 +332,44 @@ final class NotchPresenter: ObservableObject {
         if surface == .compact && isMeetingHelpRunning && !isMeetingHelpHidden {
             surface = .meetingHelp
         }
+        if surface == .compact && currentAsk != nil {
+            surface = .ask
+        }
+    }
+
+    // MARK: - Asking at a time the user picked
+
+    /// Shows the question if the notch is free. False when it isn't, so the
+    /// caller tries again later.
+    func showAsk(_ ask: NotchAsk, onAnswer: @escaping (_ buttonID: String, _ typedText: String) -> Void) -> Bool {
+        guard surface == .compact, currentAsk == nil else { return false }
+        currentAsk = ask
+        askDraftText = ""
+        onAnswerAsk = onAnswer
+        surface = .ask
+        return true
+    }
+
+    func canPressAskButton(_ button: NotchAsk.Button) -> Bool {
+        !button.needsText || !askDraftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    func answerAsk(_ button: NotchAsk.Button) {
+        guard currentAsk != nil, canPressAskButton(button) else { return }
+        let typedText = askDraftText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let answerHandler = onAnswerAsk
+        withdrawAsk()
+        answerHandler?(button.id, typedText)
+    }
+
+    /// Takes the question away without an answer.
+    func withdrawAsk() {
+        currentAsk = nil
+        askDraftText = ""
+        onAnswerAsk = nil
+        if surface == .ask {
+            collapse()
+        }
     }
 
     // MARK: - Meeting live help
@@ -350,7 +436,7 @@ final class NotchPresenter: ObservableObject {
     }
 
     static func screenTaskTakesOver(from currentSurface: Surface) -> Bool {
-        [.compact, .thinking, .textResponse].contains(currentSurface)
+        [.compact, .thinking, .textResponse, .ask].contains(currentSurface)
     }
 
     /// A long screen job made or moved on in its plan.
@@ -456,8 +542,10 @@ final class NotchPresenter: ObservableObject {
     }
 
     private func showNextPendingAgentUpdateIfIdle() {
-        // Cards also show over live help's card, which comes back after.
-        guard surface == .compact || surface == .meetingHelp, !pendingAgentUpdates.isEmpty else { return }
+        // Cards also show over live help's card and a waiting question,
+        // which come back after, but never while the user types an answer.
+        let isAskFreeToCover = surface == .ask && askDraftText.isEmpty
+        guard surface == .compact || surface == .meetingHelp || isAskFreeToCover, !pendingAgentUpdates.isEmpty else { return }
         let nextUpdate = pendingAgentUpdates.removeFirst()
         lastResponseText = nextUpdate.text
         lastResponseTitle = nextUpdate.title
