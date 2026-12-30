@@ -110,13 +110,23 @@ struct TalkerTests {
     }
 
     @Test func userTurnPutsLabeledScreensBeforeTheWords() throws {
-        let turn = DottieTalkerProtocol.requestUserTurn(transcript: "what's this?", labeledImages: [(data: Data([1, 2]), label: "screen 1")])
+        let turn = DottieTalkerProtocol.requestUserTurn(transcript: "what's this?", labeledImages: [(data: Data([1, 2]), label: "screen 1")],
+                                                        nowLine: "(right now it's Wednesday.)")
         let parts = try #require(turn["parts"] as? [[String: Any]])
-        #expect(parts.count == 3)
+        #expect(parts.count == 4)
         #expect(parts[0]["text"] as? String == "screen 1")
         #expect((parts[1]["inlineData"] as? [String: String])?["data"] == Data([1, 2]).base64EncodedString())
-        #expect(parts[2]["text"] as? String == "what's this?")
+        #expect(parts[2]["text"] as? String == "(right now it's Wednesday.)")
+        #expect(parts[3]["text"] as? String == "what's this?")
         #expect(DottieTalkerProtocol.requestUserTurn(transcript: "hi", labeledImages: []).count == 2)
+    }
+
+    /// "friday at 3 pm" needs today's date, which only the turn carries.
+    @Test func everyRequestSaysWhatDayItIs() throws {
+        let turn = DottieTalkerProtocol.requestUserTurn(transcript: "put dentist on my calendar for friday", labeledImages: [])
+        let turnText = (try #require(turn["parts"] as? [[String: Any]])).compactMap { $0["text"] as? String }.joined(separator: " ")
+        #expect(turnText.contains("right now it's"))
+        #expect(turnText.contains(String(Calendar.current.component(.year, from: Date()))))
     }
 
     @Test func toolResultsComeBackInOrder() throws {

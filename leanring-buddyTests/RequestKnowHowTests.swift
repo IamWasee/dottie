@@ -63,6 +63,19 @@ struct RequestKnowHowTests {
         }
     }
 
+    /// A tool named in the rules without its required arguments gets them guessed.
+    @Test func everyToolTheRulesNameComesWithItsArguments() {
+        let toldNames = Set(DottieRequestKnowHow.argumentsByToolName.map(\.toolName))
+        let wordsInRules = Set(DottieRequestKnowHow.rules.components(separatedBy: CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "_")).inverted))
+        for declaration in DottieVoiceTools.findableFunctionDeclarations {
+            let toolName = declaration["name"] as? String ?? ""
+            let requiredNames = (declaration["parameters"] as? [String: Any])?["required"] as? [String] ?? []
+            // A plain word ("watch") may be in the rules without meaning the tool.
+            guard toolName.contains("_"), wordsInRules.contains(toolName), !requiredNames.isEmpty else { continue }
+            #expect(toldNames.contains(toolName), "the rules name \(toolName) without its arguments")
+        }
+    }
+
     // MARK: Hidden features
 
     @Test func hiddenFeaturesAreNotOffered() {

@@ -17,9 +17,9 @@ import Foundation
 nonisolated enum DottieRequestKnowHow {
     /// The arguments of the tools the rules name, as use_tool takes them.
     /// Naming a tool without them made Claude skip find_tool and guess
-    /// (the pre-ship check, 30 Dec: "remember" without its fact). A test
-    /// holds each one against the tool's own declaration. The calendar's
-    /// stay out: their dates need the format find_tool gives.
+    /// (the pre-ship check, 30 Dec: "remember" without its fact, then a
+    /// calendar event without its start). Tests hold each one against the
+    /// tool's own declaration, and every tool the rules name to be here.
     static let argumentsByToolName: [(toolName: String, argumentsJSON: String)] = [
         ("guide_user", #"{"goal": "…", "mode": "steps"}"#),
         ("remember", #"{"fact": "…"}"#),
@@ -28,14 +28,20 @@ nonisolated enum DottieRequestKnowHow {
         ("send_to_higher_model", #"{"question": "…"}"#),
         ("check_helper", #"{"helper_name": "…"}"#),
         ("save_app_lesson", #"{"app": "…", "lesson": "…"}"#),
-        ("read_closely", #"{"what": "…"}"#)
+        ("read_closely", #"{"what": "…"}"#),
+        ("get_schedule", #"{"start": "YYYY-MM-DDTHH:MM", "end": "YYYY-MM-DDTHH:MM"}"#),
+        ("add_calendar_event", #"{"title": "…", "start": "YYYY-MM-DDTHH:MM"}"#),
+        ("form_details", #"{"action": "list"}"#),
+        ("watch_and_learn", #"{"action": "start", "note": "…"}"#),
+        ("away_mode", #"{"action": "on"}"#),
+        ("about_me", #"{"action": "how_to", "about": "…"}"#)
     ]
 
     /// The same on every request, so it stays in Claude's prompt cache.
     static let rules = """
     which tool for what (run the ones not in your list with use_tool):
     - "how do i…", "where do i…", "walk me through…" in an app: guide_user, mode steps; a tour or rundown: mode tour. never teach an app from memory, it changes. during a guide, next or done is guide_next, stop is stop_guide.
-    - they correct you about how an app works: save_app_lesson. their own form details: form_details. "remember this": remember. "what was i doing yesterday": recall_memory. their files, folders or repos: ask_brain. their day: get_schedule.
+    - they correct you about how an app works: save_app_lesson. their own form details: form_details. "remember this": remember. "what was i doing yesterday": recall_memory. their files, folders or repos: ask_brain. their day: get_schedule, a new event: add_calendar_event.
     - helpers change without you: call list_helpers or check_helper before saying how one is doing, and give more work on something to the helper that made it. never say a helper is on it without start_helper. on-screen work is never a helper's.
     - "watch me do this": watch_and_learn. doing again what you learned that way is do_task_on_screen. "when i say x, do y": do y now, the app keeps the shortcut.
     - leaving the mac or back: away_mode. about yourself, your settings or a permission: about_me, never a guess. small print or maths on screen: read_closely first. a hard question about what's on screen: send_to_higher_model.
