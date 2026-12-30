@@ -6,6 +6,7 @@
 //  the talker's Claude requests do now that Gemini Live is gone.
 //
 
+import Foundation
 import Testing
 @testable import Dottie
 
