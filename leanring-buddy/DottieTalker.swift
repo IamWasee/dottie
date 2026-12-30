@@ -474,12 +474,17 @@ enum DottieTalkerProtocol {
     }
 
     /// The user's turn for Claude: the screenshots (when sent) then the words.
-    static func requestUserTurn(transcript: String, labeledImages: [(data: Data, label: String)]) -> [String: Any] {
+    /// The day and time ride along here, not in the prompt, which would
+    /// lose its cache every minute. Claude wasn't told them at all, so it
+    /// couldn't turn "friday at 3 pm" into the date the calendar needs.
+    static func requestUserTurn(transcript: String, labeledImages: [(data: Data, label: String)],
+                                nowLine: String = DottiePersonalData.nowLine) -> [String: Any] {
         var parts: [[String: Any]] = []
         for labeledImage in labeledImages {
             parts.append(["text": labeledImage.label])
             parts.append(["inlineData": ["mimeType": "image/jpeg", "data": labeledImage.data.base64EncodedString()]])
         }
+        parts.append(["text": nowLine])
         parts.append(["text": transcript])
         return ["role": "user", "parts": parts]
     }
