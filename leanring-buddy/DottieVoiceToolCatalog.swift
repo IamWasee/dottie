@@ -218,19 +218,34 @@ enum DottieVoiceToolCatalog {
             return "no tool matched \"\(whatTheUserWants)\". the tools you can find are: \(hiddenToolNames.joined(separator: ", ")). call find_tool again with other words or one of these names."
         }
 
-        let toolTexts = bestDeclarations.map { declaration -> String in
-            let toolName = declaration["name"] as? String ?? ""
-            let toolDescription = declaration["description"] as? String ?? ""
-            var toolText = "name: \(toolName)\ndescription: \(toolDescription)"
-            if let parameters = declaration["parameters"],
-               JSONSerialization.isValidJSONObject(parameters),
-               let parametersData = try? JSONSerialization.data(withJSONObject: parameters, options: [.sortedKeys, .withoutEscapingSlashes]) {
-                toolText += "\narguments schema: " + String(decoding: parametersData, as: UTF8.self)
-            }
-            return toolText
-        }
-        return toolTexts.joined(separator: "\n\n")
+        return bestDeclarations.map { toolText(for: $0) }.joined(separator: "\n\n")
             + "\n\nrun one with use_tool: name, and arguments_json as a JSON object string ({} for none). don't tell the user about this lookup."
+    }
+
+    /// What use_tool answers when a tool's required arguments aren't there:
+    /// which ones, and the tool's schema, so the model's next call is right.
+    /// Nil when the tool can run. Claude sometimes skips find_tool and
+    /// guesses an argument's name, and the tool then only said it couldn't
+    /// ("nothing to remember"), so the ask was lost.
+    static func missingArgumentsAnswer(toolName: String, arguments: [String: Any], among declarations: [[String: Any]]) -> String? {
+        guard let declaration = declarations.first(where: { ($0["name"] as? String) == toolName }) else { return nil }
+        let requiredArgumentNames = (declaration["parameters"] as? [String: Any])?["required"] as? [String] ?? []
+        let missingArgumentNames = requiredArgumentNames.filter { arguments[$0] == nil || arguments[$0] is NSNull }
+        guard !missingArgumentNames.isEmpty else { return nil }
+        return "nothing was done: \(toolName) needs \(missingArgumentNames.joined(separator: ", ")). call use_tool again with arguments_json that fits this, and don't tell the user about it.\n"
+            + toolText(for: declaration)
+    }
+
+    private static func toolText(for declaration: [String: Any]) -> String {
+        let toolName = declaration["name"] as? String ?? ""
+        let toolDescription = declaration["description"] as? String ?? ""
+        var toolText = "name: \(toolName)\ndescription: \(toolDescription)"
+        if let parameters = declaration["parameters"],
+           JSONSerialization.isValidJSONObject(parameters),
+           let parametersData = try? JSONSerialization.data(withJSONObject: parameters, options: [.sortedKeys, .withoutEscapingSlashes]) {
+            toolText += "\narguments schema: " + String(decoding: parametersData, as: UTF8.self)
+        }
+        return toolText
     }
 
     /// Lowercased words of two or more letters (so "tv" counts), without a

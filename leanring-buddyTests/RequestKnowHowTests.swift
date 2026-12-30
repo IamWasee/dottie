@@ -49,6 +49,20 @@ struct RequestKnowHowTests {
         #expect(foundNames.contains(toolName), "\(ask) found \(foundNames)")
     }
 
+    /// The argument names Claude is told are the ones the tools take.
+    @Test func theArgumentsClaudeIsToldFitTheTools() {
+        for (toolName, argumentsJSON) in DottieRequestKnowHow.argumentsByToolName {
+            let toolCall = DottieToolCallCheck.ToolCall(name: DottieVoiceToolCatalog.useToolFunctionName,
+                                                        arguments: ["name": toolName, "arguments_json": argumentsJSON])
+            #expect(DottieToolCallCheck.problems(with: toolCall, everyDeclaration: DottieVoiceTools.everyFunctionDeclaration).isEmpty)
+            // Fields the schema doesn't name pass that check, so hold the names too.
+            let declaration = DottieVoiceTools.everyFunctionDeclaration.first { $0["name"] as? String == toolName }
+            let knownNames = Set(((declaration?["parameters"] as? [String: Any])?["properties"] as? [String: Any] ?? [:]).keys)
+            let toldNames = Set((DottieVoiceToolCatalog.parsedToolArguments(from: argumentsJSON) ?? [:]).keys)
+            #expect(!toldNames.isEmpty && toldNames.isSubset(of: knownNames), "\(toolName) doesn't take \(toldNames.subtracting(knownNames))")
+        }
+    }
+
     // MARK: Hidden features
 
     @Test func hiddenFeaturesAreNotOffered() {

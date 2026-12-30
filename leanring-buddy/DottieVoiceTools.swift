@@ -407,6 +407,11 @@ final class DottieVoiceTools {
                                  response: ["error": "arguments_json must be a JSON object like {\"action\": \"start\"}, or {} for none. call use_tool again with valid JSON."])
             return
         }
+        if let missingArgumentsAnswer = DottieVoiceToolCatalog.missingArgumentsAnswer(
+            toolName: requestedToolName, arguments: requestedToolArguments, among: Self.everyFunctionDeclaration) {
+            finishToolCall(functionCallID: functionCallID, functionName: useToolFunctionName, response: ["error": missingArgumentsAnswer])
+            return
+        }
         dispatchFunctionCall(functionName: requestedToolName, functionCallID: functionCallID, functionArguments: requestedToolArguments)
     }
 
